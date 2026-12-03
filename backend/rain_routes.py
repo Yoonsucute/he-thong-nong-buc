@@ -393,8 +393,8 @@ def find_routes(start, end, vehicle, departure):
     except (RouteError, KeyError, TypeError, ValueError, ZoneInfoNotFoundError):
         origin_zone = None
         warnings.append("Chưa xác định được múi giờ điểm đi. Valhalla ước tính hành trình bằng cấu hình mặc định.")
-    costing = "motor_scooter" if vehicle == "motorcycle" else "auto"
-    base_options = {"top_speed": 60, "use_highways": 0} if vehicle == "motorcycle" else {}
+    costing = "motor_scooter"
+    base_options = {"top_speed": 60, "use_highways": 0}
     profiles = [{}, {"shortest": True}, {"use_highways": 0, "use_tolls": 0, "use_ferry": 0}]
     routes, seen = [], set()
     for profile in profiles:
@@ -459,8 +459,8 @@ def geocode():
 def rain_route():
     start, end = coordinate(request.args.get("start", "")), coordinate(request.args.get("end", ""))
     vehicle = request.args.get("vehicle", "motorcycle")
-    if vehicle not in ("motorcycle", "car"):
-        raise RouteError("Phương tiện phải là Xe máy hoặc Ô tô.")
+    if vehicle != "motorcycle":
+        raise RouteError("Tính năng định tuyến tránh nóng bức và mưa chỉ hỗ trợ Xe máy.")
     separation = distance(start, end)
     if separation < .05 or separation > 500:
         raise RouteError("Hai điểm cần cách nhau ít nhất 50m và tối đa 500km theo đường thẳng.")

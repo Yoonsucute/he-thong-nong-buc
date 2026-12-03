@@ -251,10 +251,7 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
-          return IconThemeData(
-            color: selected ? hw.blue : hw.muted,
-            size: 23,
-          );
+          return IconThemeData(color: selected ? hw.blue : hw.muted, size: 23);
         }),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);

@@ -22,6 +22,7 @@ void main() {
       await tester.pumpWidget(
         MyApp(
           api: api,
+          requireAuth: false,
           autoRefresh: false,
           loadMapTiles: false,
           initialThemeMode: ThemeMode.light,
@@ -93,6 +94,7 @@ void main() {
       await tester.pumpWidget(
         MyApp(
           api: api,
+          requireAuth: false,
           autoRefresh: false,
           loadMapTiles: false,
           initialLanguage: AppLanguage.vi,
@@ -146,7 +148,10 @@ void main() {
       await tester.tap(find.text('Weather'));
       await tester.pumpAndSettle();
       expect(find.text('Regional Weather'), findsOneWidget);
-      expect(find.text('Current Weather from Open-Meteo'), findsOneWidget);
+      expect(
+        find.text('Live ESP32 sensor · Rain & routing from Open-Meteo'),
+        findsOneWidget,
+      );
 
       expect(tester.takeException(), isNull);
     },

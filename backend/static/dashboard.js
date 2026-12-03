@@ -5,10 +5,12 @@
   const $ = (id) => document.getElementById(id);
   const csrfToken = $("admin-csrf")?.content || "";
   const publicView = $("public-current")?.dataset?.public === "true";
+  const adminView = Boolean(document.body?.classList?.contains("admin-view"));
   const state = {
     devices: [], selectedId: "", history: [], alerts: [], busy: false, queued: false,
-    generation: 0, editingId: null, forecastStationId: null, historyChart: null, forecastChart: null,
-    filters: { limit: publicView ? "500" : "100", start: "", end: "", hours: 3, date: "" }, map: null, markers: null, thermalLayer: null, showThermal: true,
+    generation: 0, editingId: null, detailDeviceId: null, forecastStationId: null, historyChart: null, forecastChart: null,
+    filters: { limit: "500", start: "", end: "", hours: publicView ? 3 : 12, date: "" }, map: null, markers: null, thermalLayer: null, showThermal: true,
+    activeThermalPoint: null,
     deviceMarkers: new Map(), hasFittedLocations: false, search: "",
     alertSource: null, alertSound: false, alertNotify: false, alertBannerTimer: null,
   };
@@ -128,6 +130,239 @@
     } finally { clearTimeout(timeout); }
   }
 
+  function formatUptime(seconds) {
+    const val = numeric(seconds);
+    if (val === null) return "—";
+    const s = Math.floor(val);
+    const d = Math.floor(s / 86400);
+    const h = Math.floor((s % 86400) / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    if (d > 0) return `${d}d ${h}h ${m}m`;
+    if (h > 0) return `${h}h ${m}m`;
+    if (m > 0) return `${m}m ${s % 60}s`;
+    return `${s}s`;
+  }
+
+  function evaluateHardware(device) {
+    const hw = device?.hardware;
+    const comp = hw?.components || {};
+    const hasHw = Boolean(hw && typeof hw === "object");
+
+    const sht = comp.sht31;
+    const shtState = sht
+      ? (sht.ok === true
+        ? { status: "ok", badge: "Bình thường", detail: `Nhiệt độ ${measure(sht.temp, " °C")} · Độ ẩm ${measure(sht.hum, "%")}` }
+        : { status: "error", badge: "Lỗi đọc", detail: "Không đọc được SHT31 qua I2C (0x44). Kiểm tra dây SDA=21, SCL=22." })
+      : (device?.latest?.temperature != null
+        ? { status: "ok", badge: "Bình thường", detail: `Nhiệt độ ${measure(device.latest.temperature, " °C")} · Độ ẩm ${measure(device.latest.humidity, "%")}` }
+        : { status: "unknown", badge: "Chưa báo cáo", detail: "Chưa có dữ liệu từ cảm biến SHT31." });
+
+    const oled = comp.oled;
+    const oledState = oled
+      ? (oled.ok === true
+        ? { status: "ok", badge: "Bình thường", detail: "SSD1306 128×64 (0x3C) đang hiển thị Nhiệt độ, Độ ẩm & Heat Index." }
+        : { status: "error", badge: "Lỗi I2C", detail: "Không tìm thấy màn hình OLED tại địa chỉ 0x3C." })
+      : { status: "unknown", badge: "Chưa báo cáo", detail: "Chưa có phản hồi trạng thái màn hình OLED." };
+
+    const sim = comp.sim4g;
+    let simState;
+    if (sim) {
+      if (sim.ok === false) {
+        simState = { status: "error", badge: "Lỗi modem", detail: "Modem A7680C không phản hồi lệnh AT (UART2 RX16/TX17)." };
+      } else if (sim.sim_ready === false) {
+        const simMsg = sim.sim_status === "NO_SIM" ? "Chưa gắn SIM hoặc khay SIM tiếp xúc kém"
+          : sim.sim_status === "PIN_LOCKED" ? "SIM đang bị khóa mã PIN"
+          : `Trạng thái SIM: ${sim.sim_status || "Lỗi"}`;
+        simState = { status: "error", badge: "Lỗi SIM", detail: `${simMsg}${sim.model ? ` · ${sim.model}` : ""}` };
+      } else if (sim.lte === false || sim.mqtt === false) {
+        simState = { status: "warn", badge: "Mất kết nối", detail: `LTE: ${sim.lte ? "OK" : "Chưa đăng ký"} · MQTT: ${sim.mqtt ? "OK" : "Mất"} · CSQ: ${sim.csq ?? "—"}` };
+      } else {
+        simState = { status: "ok", badge: "Bình thường", detail: `SIM sẵn sàng · CSQ ${sim.csq ?? "—"} · LTE & MQTT OK${sim.model ? ` · ${sim.model}` : ""}` };
+      }
+    } else if (device) {
+      simState = device.is_online
+        ? { status: "ok", badge: "Đang gửi", detail: "Thiết bị đang gửi dữ liệu qua mạng." }
+        : { status: "warn", badge: "Chưa rõ", detail: "Chưa nhận được gói chẩn đoán modem A7680C." };
+    } else {
+      simState = { status: "unknown", badge: "Chưa báo cáo", detail: "Chưa có dữ liệu." };
+    }
+
+    const gps = comp.gps;
+    let gpsState;
+    if (gps) {
+      if (gps.fix === true) {
+        const hdopTxt = gps.hdop != null ? ` · HDOP ${Number(gps.hdop).toFixed(1)}` : "";
+        gpsState = { status: "ok", badge: "Đã bắt GPS", detail: `${gps.sats ?? 0} vệ tinh${hdopTxt} · Đã nhận ${gps.rx_bytes ?? 0} B` };
+      } else if (gps.receiving === true) {
+        gpsState = { status: "warn", badge: "Đang tìm vệ tinh", detail: `Đã nhận ${gps.rx_bytes ?? 0} bytes NMEA · ${gps.sats ?? 0} vệ tinh (cần ra nơi thoáng)` };
+      } else {
+        gpsState = { status: "error", badge: "Không tín hiệu", detail: "Không nhận được dữ liệu UART từ ATGM336H (GPIO32). Kiểm tra dây TXD/D32 & nguồn." };
+      }
+    } else if (device?.gps_valid === true) {
+      gpsState = { status: "ok", badge: "Đã bắt GPS", detail: `${device.satellites ?? 0} vệ tinh` };
+    } else if (device?.gps_valid === false) {
+      gpsState = { status: "warn", badge: "Chưa có fix", detail: "GPS chưa khóa được vị trí vệ tinh." };
+    } else {
+      gpsState = { status: "unknown", badge: "Chưa báo cáo", detail: "Chưa nhận được trạng thái GPS ATGM336H." };
+    }
+
+    const uv = comp.uv;
+    let uvState;
+    if (uv) {
+      if (uv.ok === true) {
+        uvState = { status: "ok", badge: "Bình thường", detail: `UV ${measure(uv.index, "")} · ${uv.mv ?? "—"} mV (dao động ${uv.spread_mv ?? "—"} mV)` };
+      } else {
+        uvState = { status: "warn", badge: "Nhiễu / Lỏng dây", detail: `Tín hiệu GPIO39 dao động mạnh (${uv.spread_mv ?? "—"} mV). Kiểm tra dây OUT & GND.` };
+      }
+    } else {
+      uvState = { status: "unknown", badge: "Chưa báo cáo", detail: "Chưa có dữ liệu từ cảm biến UV GUVA-S12SD." };
+    }
+
+    const rain = comp.rain;
+    let rainState;
+    if (rain) {
+      if (rain.ok === true) {
+        rainState = { status: "ok", badge: rain.raining ? "Đang mưa" : "Bình thường (Khô)", detail: `DO: ${rain.do_low ? "LOW" : "HIGH"} · AO: ${rain.ao ?? "—"} (dao động ${rain.spread ?? "—"})` };
+      } else {
+        rainState = { status: "warn", badge: "Nhiễu / Lỏng dây", detail: `AO=${rain.ao ?? "—"}, DO=${rain.do_low ? "LOW" : "HIGH"} (dao động ${rain.spread ?? "—"}). Kiểm tra dây AO GPIO34 & GND.` };
+      }
+    } else {
+      rainState = { status: "unknown", badge: "Chưa báo cáo", detail: "Chưa có dữ liệu từ cảm biến mưa LM393." };
+    }
+
+    const dust = comp.dust;
+    let dustState = null;
+    if (dust) {
+      const dustValue = `${measure(dust.ug_m3, " µg/m³")} · ${dust.voltage != null ? Number(dust.voltage).toFixed(2) : "—"} V (ADC ${dust.raw ?? "—"}${dust.spread != null ? `, dao động ${dust.spread}` : ""})`;
+      // Khong khi sach thi Vo ~0 V (ug/m3 = 0); co bui/khoi thi so tu nhay len -> luon coi la binh thuong.
+      const clean = !(Number(dust.ug_m3) > 0);
+      dustState = {
+        status: "ok",
+        badge: "Bình thường",
+        detail: clean ? `Không khí sạch · ${dustValue}` : `Bụi ước tính ${dustValue}`,
+      };
+    }
+
+    const items = [
+      { key: "sht31", name: "Cảm biến SHT31", short: "SHT31", port: "I2C (SDA21 / SCL22 · 0x44)", ...shtState },
+      { key: "oled", name: "Màn hình OLED", short: "OLED", port: "I2C SSD1306 (0x3C)", ...oledState },
+      { key: "sim4g", name: "Module 4G & SIM", short: "4G & SIM", port: "A7680C (RX16 / TX17)", ...simState },
+      { key: "gps", name: "Module GPS", short: "GPS", port: "ATGM336H (RX32 / TX33)", ...gpsState },
+      { key: "uv", name: "Cảm biến tia UV", short: "UV", port: "GUVA-S12SD (GPIO39)", ...uvState },
+      { key: "rain", name: "Cảm biến mưa", short: "Mưa", port: "LM393 (DO25 / AO34)", ...rainState },
+    ];
+    if (dustState) items.push({ key: "dust", name: "Cảm biến bụi", short: "Bụi", port: "GP2Y1010 (LED14 / Vo27)", ...dustState });
+
+    const okCount = items.filter((item) => item.status === "ok").length;
+    const errorCount = items.filter((item) => item.status === "error").length;
+    const warnCount = items.filter((item) => item.status === "warn").length;
+
+    let overallLevel = "normal";
+    let overallLabel = "Tất cả bình thường";
+    if (!device?.enabled) {
+      overallLevel = "neutral";
+      overallLabel = "Thiết bị đã tắt";
+    } else if (!device?.is_online) {
+      overallLevel = "neutral";
+      overallLabel = "Mất kết nối · Dữ liệu lần cuối";
+    } else if (!hasHw) {
+      overallLevel = "neutral";
+      overallLabel = "Firmware cũ · Chưa có gói chẩn đoán";
+    } else if (errorCount > 0) {
+      overallLevel = "danger";
+      overallLabel = `${errorCount} phần cứng lỗi · ${okCount}/${items.length} bình thường`;
+    } else if (warnCount > 0) {
+      overallLevel = "caution";
+      overallLabel = `${warnCount} cần kiểm tra · ${okCount}/${items.length} bình thường`;
+    } else {
+      overallLevel = "normal";
+      overallLabel = `${okCount}/${items.length} phần cứng bình thường`;
+    }
+
+    return { hasHw, okCount, errorCount, warnCount, totalCount: items.length, overallLevel, overallLabel, components: items };
+  }
+
+  function renderAdminHardwareSummary(device) {
+    const strip = $("admin-hw-summary");
+    if (!strip || !adminView) return;
+    if (!device) {
+      strip.hidden = true;
+      strip.replaceChildren();
+      return;
+    }
+    const diag = evaluateHardware(device);
+    strip.hidden = false;
+    const label = node("span", "hw-strip-label", `Phần cứng ESP32 (${diag.okCount}/${diag.totalCount} ổn):`);
+    const chips = diag.components.map((item) => {
+      const chip = node("button", `hw-chip ${item.status}`, `${item.short || item.name}: ${item.badge}`);
+      chip.type = "button";
+      chip.title = `${item.name} — ${item.detail}`;
+      chip.addEventListener("click", () => openDeviceDetailDialog(device.device_id));
+      return chip;
+    });
+    strip.replaceChildren(label, ...chips);
+  }
+
+  function renderDeviceDetailDialog(device) {
+    if (!device) return;
+    const diag = evaluateHardware(device);
+    const hw = device.hardware || {};
+    $("detail-dialog-title").textContent = device.name || device.device_id;
+    $("detail-dialog-id").textContent = `Mã thiết bị: ${device.device_id}`;
+    const overall = $("detail-dialog-overall");
+    overall.textContent = diag.overallLabel;
+    overall.className = `badge-status ${diag.overallLevel}`;
+
+    const metaItems = [
+      ["Kết nối", !device.enabled ? "Đã tạm ngưng" : device.is_online ? "● Đang trực tuyến" : "○ Mất kết nối"],
+      ["Báo cáo phần cứng", hw.reported_at ? `${timeText(hw.reported_at)} · ${relativeTime(hw.reported_at)}` : "Chưa có gói chẩn đoán"],
+      ["Uptime ESP32", formatUptime(hw.uptime_s)],
+      ["RAM trống (Heap)", hw.free_heap != null ? `${Math.round(hw.free_heap / 1024)} KB` : "—"],
+    ];
+    $("detail-dialog-meta").replaceChildren(...metaItems.map(([k, v]) => {
+      const box = node("div", "hw-meta-item");
+      box.append(node("span", "", k), node("strong", "", v));
+      return box;
+    }));
+
+    const reading = device.latest;
+    const uvVal = hw.uv_index != null ? measure(hw.uv_index, "") : "—";
+    const rainVal = hw.rain_detected === true ? "Có mưa" : hw.rain_detected === false ? "Khô ráo" : "—";
+    const readingItems = [
+      ["Chỉ số nóng bức", measure(reading?.heat_index, " °C")],
+      ["Nhiệt độ", measure(reading?.temperature, " °C")],
+      ["Độ ẩm", measure(reading?.humidity, " %")],
+      ["Chỉ số UV", uvVal],
+      ["Cảm biến mưa", rainVal],
+    ];
+    $("detail-dialog-readings").replaceChildren(...readingItems.map(([k, v]) => {
+      const box = node("div", "hw-reading-pill");
+      box.append(node("span", "", k), node("strong", "", v));
+      return box;
+    }));
+
+    $("detail-dialog-components").replaceChildren(...diag.components.map((item) => {
+      const card = node("article", `hw-card ${item.status}`);
+      const head = node("div", "hw-card-head");
+      const titleWrap = node("div");
+      titleWrap.append(node("strong", "", item.name), node("small", "", item.port));
+      const badgeCls = item.status === "ok" ? "normal" : item.status === "warn" ? "caution" : item.status === "error" ? "danger" : "neutral";
+      head.append(titleWrap, badge(item.badge, badgeCls));
+      card.append(head, node("p", "hw-card-detail", item.detail));
+      return card;
+    }));
+  }
+
+  function openDeviceDetailDialog(deviceId) {
+    const dialog = $("device-detail-dialog");
+    if (!dialog) return;
+    const device = state.devices.find((entry) => entry.device_id === deviceId);
+    if (!device) return;
+    state.detailDeviceId = deviceId;
+    renderDeviceDetailDialog(device);
+    if (!dialog.open) dialog.showModal();
+  }
+
   function renderDevices() {
     renderStationList();
     const active = state.devices.filter((device) => device.enabled);
@@ -138,7 +373,7 @@
     const navAlert = $("nav-alert-count");
     if (navAlert) {
       navAlert.textContent = warnings > 99 ? "99+" : String(warnings);
-      if (publicView) navAlert.hidden = warnings <= 0;
+      navAlert.hidden = warnings <= 0;
     }
     const select = $("device-select");
     const options = (publicView ? active : state.devices).map((device) => {
@@ -179,9 +414,18 @@
       const heat = node("td", "", measure(device.latest?.heat_index, " °C"));
       const status = node("td");
       status.append(badge(!device.enabled ? "Đã tắt" : device.is_online ? "Đang kết nối" : "Mất kết nối", !device.enabled || !device.is_online ? "neutral" : "normal"));
+      if (device.hardware) {
+        const hwDiag = evaluateHardware(device);
+        status.append(node("span", "device-id", `${hwDiag.okCount}/${hwDiag.totalCount} phần cứng ổn`));
+      }
       const last = node("td", "", timeText(device.last_seen));
       const actions = node("td");
       const controls = node("div", "device-actions");
+      const detail = node("button", "text-button", "Chi tiết");
+      detail.type = "button";
+      detail.setAttribute("aria-label", `Chi tiết phần cứng ${device.name || device.device_id}`);
+      detail.addEventListener("click", () => openDeviceDetailDialog(device.device_id));
+      controls.append(detail);
       const edit = node("button", "text-button", "Sửa");
       edit.type = "button";
       edit.setAttribute("aria-label", `Sửa ${device.name || device.device_id}`);
@@ -254,9 +498,9 @@
     const forecastStation = publicView && $("weather-forecast-station");
     if (forecastStation) {
       const id = device?.device_id || "";
-      if (state.forecastStationId !== id) {
+      if (state.forecastStationId !== id && !hasOpenMeteoHours()) {
         $("weather-hours").hidden = true;
-        message("weather-forecast-message", id ? "Đang tải dự báo 5 giờ tới…" : "Chưa có điểm đo để xem dự báo.");
+        publicForecastNote(id ? "Đang tải dự báo 5 giờ tới…" : "Chưa có điểm đo để xem dự báo.");
       }
       state.forecastStationId = id;
       forecastStation.hidden = !id;
@@ -284,6 +528,8 @@
     const online = device?.enabled && device?.is_online;
     $("station-status").textContent = !device ? "Chưa chọn điểm đo" : !device.enabled ? "Thiết bị đã tắt" : online ? (publicView ? "Đang đo trực tiếp" : "Đang kết nối") : (publicView ? "Tạm ngừng gửi · Số đo gần nhất" : "Mất kết nối · Bản đo gần nhất");
     $("station-status").className = `badge-status ${online ? "normal" : "neutral"}`;
+    if ($("open-selected-detail")) $("open-selected-detail").disabled = !device;
+    renderAdminHardwareSummary(device);
     if ($("history-subtitle")) $("history-subtitle").textContent = device
       ? (publicView ? `Trạm ${device.name || device.device_id} · Diễn biến nhiệt độ và độ ẩm gần đây` : `Điểm đo: ${device.name || device.device_id} · Thời gian Việt Nam (UTC+7)`)
       : "Dữ liệu của điểm đo đang chọn.";
@@ -358,7 +604,7 @@
       }
       popup.append(stats, node("div", "popup-line", relativeTime(device.last_seen)));
       popup.append(node("div", "popup-line", locationText(device)));
-      const button = node("button", "btn btn-primary btn-sm popup-button", "Xem chi tiết");
+      const button = node("button", "btn btn-primary btn-sm popup-button", publicView ? "Xem số đo" : "Xem chi tiết");
       button.type = "button";
       button.addEventListener("click", () => { void selectDevice(device.device_id, false); state.map?.closePopup(); showStationDetails(); });
       popup.append(button);
@@ -375,6 +621,18 @@
         state.deviceMarkers.set(device.device_id, marker);
       }
     }
+    if (state.showThermal && state.thermalLayer && state.activeThermalPoint) {
+      const { lat, lon, heatIndex } = state.activeThermalPoint;
+      const thermalColor = heatIndex >= 38 ? "#ef4444" : heatIndex >= 32 ? "#f59e0b" : "#14b8a6";
+      L.circle([lat, lon], {
+        radius: 1100, color: thermalColor, fillColor: thermalColor,
+        fillOpacity: 0.16, weight: 1.8, opacity: 0.55, interactive: false,
+      }).addTo(state.thermalLayer);
+      L.circle([lat, lon], {
+        radius: 420, color: thermalColor, fillColor: thermalColor,
+        fillOpacity: 0.28, weight: 0, interactive: false,
+      }).addTo(state.thermalLayer);
+    }
     if (located.length && !state.hasFittedLocations) {
       fitMap();
       state.hasFittedLocations = true;
@@ -386,6 +644,35 @@
     if (points.length) state.map.fitBounds(L.latLngBounds(points), { padding: [40, 40], maxZoom: 13 });
     else state.map.setView([13, 109], 5);
   }
+  window.HeatWatchMapFocus = (lat, lon, label) => {
+    if (!state.map || !Number.isFinite(lat) || !Number.isFinite(lon)) return;
+    if (!state.searchPinLayer) {
+      state.searchPinLayer = L.layerGroup().addTo(state.map);
+    }
+    state.searchPinLayer.clearLayers();
+    const marker = L.circleMarker([lat, lon], {
+      radius: 9,
+      color: "#ffffff",
+      weight: 3,
+      fillColor: "#ea580c",
+      fillOpacity: 1,
+    }).addTo(state.searchPinLayer);
+    if (label) {
+      marker.bindTooltip(String(label), {
+        permanent: true,
+        direction: "top",
+        offset: [0, -10],
+        className: "user-location-tooltip",
+      });
+    }
+    state.hasFittedLocations = true;
+    state.map.setView([lat, lon], 14, { animate: true });
+  };
+  window.HeatWatchSetThermalPoint = (lat, lon, heatIndex, label) => {
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(heatIndex)) return;
+    state.activeThermalPoint = { lat, lon, heatIndex, label: label || "" };
+    renderMap();
+  };
 
   function areaGradient(ctx, colorTop, colorBottom) {
     const area = ctx.chart?.chartArea;
@@ -485,7 +772,26 @@
     const publicHistoryMsg = rows.length
       ? (dateLabel ? `Hiển thị ${rows.length} lần đo trong ngày ${dateLabel}.` : `Hiển thị ${rows.length} lần đo trong ${state.filters.hours || 3} giờ gần nhất.`)
       : (dateLabel ? `Không có dữ liệu đo trong ngày ${dateLabel}.` : "Chưa có dữ liệu lịch sử trong khoảng thời gian này.");
-    message("history-message", publicView ? publicHistoryMsg : (rows.length ? `${rows.length} bản ghi theo bộ lọc đã áp dụng${window.Chart ? "" : " · Không tải được thư viện biểu đồ; dữ liệu vẫn hiển thị trong bảng."}.` : "Chưa có dữ liệu lịch sử trong khoảng thời gian này."));
+    let adminHistoryMsg = "";
+    if (!publicView) {
+      const sDate = state.filters.startDate || "";
+      const eDate = state.filters.endDate || "";
+      const fmtD = (d) => d ? d.split("-").reverse().join("/") : "";
+      if (!rows.length) {
+        adminHistoryMsg = sDate && eDate && sDate === eDate
+          ? `Chưa có dữ liệu đo trong ngày ${fmtD(sDate)}.`
+          : (sDate && eDate ? `Chưa có dữ liệu đo từ ${fmtD(sDate)} đến ${fmtD(eDate)}.` : "Chưa có dữ liệu lịch sử trong khoảng thời gian này.");
+      } else {
+        const firstT = parseTime(rows[0].created_at);
+        const lastT = parseTime(rows[rows.length - 1].created_at);
+        const spanHours = firstT && lastT ? Math.max(0.1, (lastT.getTime() - firstT.getTime()) / 3600000) : 0;
+        const spanNote = sDate && eDate && sDate === eDate && state.filters.hours
+          ? ` · Khung ${state.filters.hours} giờ${spanHours > 0 ? ` (thực tế có ${spanHours < 1 ? `${Math.max(1, Math.round(spanHours * 60))} phút` : `${spanHours.toFixed(1)} giờ`} dữ liệu)` : ""}`
+          : "";
+        adminHistoryMsg = `${rows.length} lần đo${sDate && eDate ? (sDate === eDate ? ` trong ngày ${fmtD(sDate)}` : ` từ ${fmtD(sDate)} đến ${fmtD(eDate)}`) : ""}${spanNote}.`;
+      }
+    }
+    message("history-message", publicView ? publicHistoryMsg : adminHistoryMsg);
     if (!rows.length) {
       if (publicView) $("history-rows").replaceChildren();
       else emptyRow("history-rows", 5, "Chưa có dữ liệu phù hợp");
@@ -568,12 +874,28 @@
     if (isPeak) item.append(node("span", "forecast-peak-tag", "Đỉnh điểm"));
     return item;
   }
+  function hasOpenMeteoHours() {
+    const hours = $("weather-hours");
+    return Boolean(hours && hours.dataset.source === "open-meteo" && hours.children.length);
+  }
+  function publicForecastNote(text, error = false) {
+    const target = $("weather-forecast-message");
+    if (!target) return;
+    target.hidden = !text;
+    message("weather-forecast-message", text, error);
+  }
   function forecastMessage(text, error = false) {
     if ($("forecast-content")) $("forecast-content").hidden = true;
     message("forecast-message", text, error);
     if (publicView && $("weather-hours")) {
-      $("weather-hours").hidden = true;
-      message("weather-forecast-message", text, error);
+      if (hasOpenMeteoHours()) {
+        // Keep the Open-Meteo hours visible and explain why the station LSTM forecast is missing.
+        $("weather-hours").hidden = false;
+        publicForecastNote("Dự báo AI tại trạm chưa sẵn sàng · đang hiển thị dự báo Open-Meteo.");
+      } else {
+        $("weather-hours").hidden = true;
+        publicForecastNote(text, error);
+      }
     }
   }
   function renderForecast(data) {
@@ -585,8 +907,9 @@
     const peakIndex = hours.findIndex((hour) => Number(hour.heat_index) === peak);
     if (publicView && $("weather-hours")) {
       $("weather-hours").replaceChildren(...hours.map((hour, index) => forecastHour(hour, index === peakIndex)));
+      $("weather-hours").dataset.source = "lstm";
       $("weather-hours").hidden = false;
-      message("weather-forecast-message", "");
+      publicForecastNote("");
     }
     if (!$("forecast-content")) return;
     $("forecast-content").hidden = false;
@@ -711,7 +1034,7 @@
     }
     const navBadge = $("nav-alert-count");
     if (navBadge) {
-      if (publicView && navBadge.hidden) {
+      if (navBadge.hidden) {
         navBadge.textContent = "1";
         navBadge.hidden = false;
       }
@@ -752,6 +1075,13 @@
         handleRealtimeAlert(reading);
       } catch (_) { /* ignore malformed event */ }
     });
+    // Mọi bản tin MQTT mới (không vượt ngưỡng): tải lại số đo & chẩn đoán phần cứng ngay.
+    source.addEventListener("reading", () => {
+      clearTimeout(state.liveRefreshTimer);
+      state.liveRefreshTimer = setTimeout(() => {
+        if (!document.hidden && !$("device-dialog")?.open) void refresh();
+      }, 800);
+    });
     source.onerror = () => {
       setAlertLiveStatus("connecting", "Mất kết nối trực tiếp · Đang tự động nối lại…");
     };
@@ -779,8 +1109,23 @@
         params.set("end", anchor.toISOString());
       }
     } else {
-      if (state.filters.start) params.set("start", state.filters.start);
-      if (state.filters.end) params.set("end", state.filters.end);
+      const sDate = state.filters.startDate || "";
+      const eDate = state.filters.endDate || "";
+      if (sDate && eDate && sDate === eDate) {
+        const hours = Number(state.filters.hours) || 12;
+        const dayStart = parseTime(`${sDate}T00:00:00+07:00`);
+        const dayEnd = parseTime(`${sDate}T23:59:59+07:00`);
+        const isToday = sDate === todayIsoDate();
+        const endBound = isToday && dayEnd && Date.now() < dayEnd.getTime() ? new Date() : dayEnd;
+        const startBound = dayStart && endBound
+          ? new Date(Math.max(dayStart.getTime(), endBound.getTime() - hours * 3600 * 1000))
+          : dayStart;
+        if (startBound) params.set("start", startBound.toISOString());
+        if (endBound) params.set("end", endBound.toISOString());
+      } else {
+        if (sDate) params.set("start", `${sDate}T00:00:00+07:00`);
+        if (eDate) params.set("end", `${eDate}T23:59:59+07:00`);
+      }
     }
     const results = await Promise.allSettled([
       api(`/api/sensor/history?${params}`),
@@ -820,6 +1165,10 @@
       renderDevices();
       renderReading(devices.find((device) => device.device_id === state.selectedId));
       renderMap();
+      if (adminView && $("device-detail-dialog")?.open && state.detailDeviceId) {
+        const activeDetail = devices.find((device) => device.device_id === state.detailDeviceId);
+        if (activeDetail) renderDeviceDetailDialog(activeDetail);
+      }
       $("global-error").hidden = true;
       $("connection-status").textContent = publicView ? "Đang hoạt động" : "Đã kết nối máy chủ";
       $("connection-dot").className = "status-dot";
@@ -862,11 +1211,39 @@
 
   function setPublicTab(tab, updateHash = true) {
     if (!publicView) return;
-    const allowed = ["weather", "points", "overview", "alerts"];
+    const allowed = ["weather", "alerts"];
     const target = allowed.includes(tab) ? tab : "weather";
     document.body?.setAttribute?.("data-active-tab", target);
     document.querySelectorAll(".public-header .nav-item").forEach((item) => {
       const itemTab = item.dataset?.tabTarget || item.getAttribute?.("href")?.replace(/^#/, "");
+      item.classList?.toggle("active", itemTab === target);
+    });
+    if (updateHash && window.history?.replaceState) {
+      window.history.replaceState(null, "", `#${target}`);
+    }
+    if (target === "weather") {
+      setTimeout(() => {
+        state.map?.invalidateSize();
+        if (!state.hasFittedLocations) fitMap();
+      }, 60);
+    }
+    window.scrollTo?.({ top: 0, behavior: "instant" });
+  }
+
+  function setAdminTab(tab, updateHash = true) {
+    if (!adminView) return;
+    const titles = {
+      overview: "Tổng quan",
+      devices: "Quản lý thiết bị",
+      history: "Lịch sử & Xuất CSV",
+      forecast: "Dự báo & Đánh giá AI",
+      alerts: "Cảnh báo trực tiếp",
+    };
+    const target = Object.prototype.hasOwnProperty.call(titles, tab) ? tab : "overview";
+    document.body?.setAttribute?.("data-active-tab", target);
+    if ($("admin-page-title")) $("admin-page-title").textContent = titles[target];
+    document.querySelectorAll(".sidebar .nav-item").forEach((item) => {
+      const itemTab = item.dataset?.adminTab || item.getAttribute?.("href")?.replace(/^#/, "");
       item.classList?.toggle("active", itemTab === target);
     });
     if (updateHash && window.history?.replaceState) {
@@ -877,7 +1254,7 @@
         state.map?.invalidateSize();
         if (!state.hasFittedLocations) fitMap();
       }, 60);
-    } else if (target === "points") {
+    } else if (target === "history" || target === "forecast") {
       setTimeout(() => {
         state.historyChart?.resize();
         state.forecastChart?.resize();
@@ -888,7 +1265,9 @@
 
   function showStationDetails() {
     if (publicView) {
-      setPublicTab("points", true);
+      // Trang công khai chỉ còn tab Thời tiết / Cảnh báo: số đo của trạm hiển thị ở thẻ thời tiết.
+      if (document.body?.dataset.activeTab !== "weather") setPublicTab("weather", true);
+      setTimeout(() => $("weather-current")?.scrollIntoView({ behavior: "smooth", block: "center" }), 80);
       return;
     }
     $("station-detail")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -948,11 +1327,22 @@
     } catch (error) { toast(`Không tắt được thiết bị: ${error.message}`); }
     finally { button.disabled = false; }
   }
+  function syncAdminHistoryRangeVisibility() {
+    if (!adminView) return;
+    const startVal = $("history-start")?.value || "";
+    const endVal = $("history-end")?.value || "";
+    const sameDay = Boolean(startVal && endVal && startVal === endVal);
+    const wrap = $("history-range-wrap");
+    if (wrap) wrap.hidden = !sameDay;
+  }
   async function applyHistory(event) {
     event.preventDefault();
-    const start = $("history-start").value, end = $("history-end").value;
-    if (start && end && start > end) { toast("Thời gian bắt đầu cần trước thời gian kết thúc."); return; }
-    state.filters = { limit: $("history-limit").value, start: start ? `${start}:00+07:00` : "", end: end ? `${end}:59+07:00` : "" };
+    const startDate = $("history-start")?.value || "";
+    const endDate = $("history-end")?.value || "";
+    if (startDate && endDate && startDate > endDate) { toast("Ngày bắt đầu cần trước hoặc bằng ngày kết thúc."); return; }
+    syncAdminHistoryRangeVisibility();
+    const rangeVal = Number($("history-limit")?.value) || 12;
+    state.filters = { limit: "500", startDate, endDate, hours: rangeVal, date: "" };
     await selectDevice(state.selectedId, false);
   }
   function exportHistory() {
@@ -998,11 +1388,39 @@
     renderMap();
   });
   $("add-device")?.addEventListener("click", () => openDeviceDialog());
+  $("open-selected-detail")?.addEventListener("click", () => {
+    if (state.selectedId) openDeviceDetailDialog(state.selectedId);
+  });
+  $("close-detail-dialog")?.addEventListener("click", () => $("device-detail-dialog").close());
+  $("detail-dialog-close-btn")?.addEventListener("click", () => $("device-detail-dialog").close());
+  $("detail-dialog-overview")?.addEventListener("click", () => {
+    const id = state.detailDeviceId;
+    $("device-detail-dialog").close();
+    if (id) {
+      setAdminTab("overview", true);
+      void selectDevice(id, true);
+    }
+  });
+  $("detail-dialog-edit")?.addEventListener("click", () => {
+    const device = state.devices.find((entry) => entry.device_id === state.detailDeviceId);
+    $("device-detail-dialog").close();
+    if (device) openDeviceDialog(device);
+  });
   $("close-dialog")?.addEventListener("click", () => $("device-dialog").close());
   $("cancel-dialog")?.addEventListener("click", () => $("device-dialog").close());
   $("device-form")?.addEventListener("submit", saveDevice);
   $("history-filter")?.addEventListener("submit", applyHistory);
-  $("clear-history")?.addEventListener("click", () => { $("history-filter")?.reset(); state.filters = { limit: "100", start: "", end: "" }; void selectDevice(state.selectedId, false); });
+  $("history-start")?.addEventListener("change", syncAdminHistoryRangeVisibility);
+  $("history-end")?.addEventListener("change", syncAdminHistoryRangeVisibility);
+  $("clear-history")?.addEventListener("click", () => {
+    const today = todayIsoDate();
+    if ($("history-start")) $("history-start").value = today;
+    if ($("history-end")) $("history-end").value = today;
+    if ($("history-limit")) $("history-limit").value = "12";
+    syncAdminHistoryRangeVisibility();
+    state.filters = { limit: "500", startDate: today, endDate: today, hours: 12, date: "" };
+    void selectDevice(state.selectedId, false);
+  });
   $("export-history")?.addEventListener("click", exportHistory);
   document.querySelectorAll("[data-history-hours]").forEach((btn) => btn.addEventListener("click", () => {
     const nextHours = Number(btn.dataset.historyHours) || 3;
@@ -1026,7 +1444,7 @@
     });
     if (state.selectedId) void selectDevice(state.selectedId, false);
   });
-  document.querySelectorAll(".nav-item, [data-tab-target]").forEach((link) => link.addEventListener("click", (event) => {
+  document.querySelectorAll(".nav-item, [data-tab-target], [data-admin-tab]").forEach((link) => link.addEventListener("click", (event) => {
     if (publicView) {
       const target = link.dataset?.tabTarget || link.getAttribute?.("href")?.replace(/^#/, "");
       if (["weather", "points", "overview", "alerts"].includes(target)) {
@@ -1035,9 +1453,31 @@
         return;
       }
     }
+    if (adminView) {
+      const target = link.dataset?.adminTab || link.getAttribute?.("href")?.replace(/^#/, "");
+      if (["overview", "devices", "history", "forecast", "alerts"].includes(target)) {
+        event.preventDefault();
+        setAdminTab(target, true);
+        return;
+      }
+    }
     document.querySelectorAll(".nav-item").forEach((item) => item.classList.remove("active"));
     link.classList.add("active");
   }));
+  if (adminView) {
+    const today = todayIsoDate();
+    if ($("history-start")) $("history-start").value = today;
+    if ($("history-end")) $("history-end").value = today;
+    if ($("history-limit")) $("history-limit").value = "12";
+    state.filters = { limit: "500", startDate: today, endDate: today, hours: 12, date: "" };
+    syncAdminHistoryRangeVisibility();
+    const initialAdminTab = (window.location?.hash || "").replace(/^#/, "");
+    setAdminTab(["overview", "devices", "history", "forecast", "alerts"].includes(initialAdminTab) ? initialAdminTab : "overview", false);
+    window.addEventListener?.("hashchange", () => {
+      const nextTab = (window.location?.hash || "").replace(/^#/, "");
+      if (["overview", "devices", "history", "forecast", "alerts"].includes(nextTab)) setAdminTab(nextTab, false);
+    });
+  }
   if (publicView) {
     const today = todayIsoDate();
     state.filters.date = today;
@@ -1047,10 +1487,10 @@
     }
     document.querySelectorAll("[data-history-hours]").forEach((el) => el.classList.remove("active"));
     const initialTab = (window.location?.hash || "").replace(/^#/, "");
-    setPublicTab(["weather", "points", "overview", "alerts"].includes(initialTab) ? initialTab : "weather", false);
+    setPublicTab(["weather", "alerts"].includes(initialTab) ? initialTab : "weather", false);
     window.addEventListener?.("hashchange", () => {
       const nextTab = (window.location?.hash || "").replace(/^#/, "");
-      if (["weather", "points", "overview", "alerts"].includes(nextTab)) setPublicTab(nextTab, false);
+      if (["weather", "alerts"].includes(nextTab)) setPublicTab(nextTab, false);
     });
   }
   $("alert-sound-toggle")?.addEventListener("click", (event) => {
@@ -1087,6 +1527,7 @@
     $("realtime-alert-banner").hidden = true;
     if (targetId && targetId !== state.selectedId) void selectDevice(targetId, false);
     if (publicView) setPublicTab("alerts", true);
+    else if (adminView) setAdminTab("alerts", true);
     else $("alerts")?.scrollIntoView({ behavior: "smooth", block: "start" });
   });
   async function loadModelMetrics() {
@@ -1134,5 +1575,11 @@
   connectAlertStream();
   window.addEventListener("beforeunload", () => { state.alertSource?.close(); });
   setInterval(() => { if (!document.hidden && !$("device-dialog")?.open) void refresh(); }, 15000);
+  // Hộp chẩn đoán đang mở: cập nhật "x giây trước" liên tục giữa các lần đồng bộ.
+  setInterval(() => {
+    if (!adminView || document.hidden || !$("device-detail-dialog")?.open || !state.detailDeviceId) return;
+    const device = state.devices.find((entry) => entry.device_id === state.detailDeviceId);
+    if (device) renderDeviceDetailDialog(device);
+  }, 5000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && !$("device-dialog")?.open) void refresh(); });
 })();

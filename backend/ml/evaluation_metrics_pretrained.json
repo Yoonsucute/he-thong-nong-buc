@@ -1,0 +1,49 @@
+{
+  "trained_at": "2026-11-26T16:36:46+07:00",
+  "source": "csv",
+  "device_id": null,
+  "lookback_hours": 12,
+  "forecast_hours": 5,
+  "total_valid_hours": 279660,
+  "train_samples": 220867,
+  "test_samples": 55217,
+  "metrics": {
+    "overall": {
+      "mae": 1.0088,
+      "rmse": 1.3963,
+      "r2": 0.7682
+    },
+    "per_horizon": [
+      {
+        "horizon_hour": 1,
+        "mae": 0.6036,
+        "rmse": 0.8386,
+        "r2": 0.9164
+      },
+      {
+        "horizon_hour": 2,
+        "mae": 0.8453,
+        "rmse": 1.1575,
+        "r2": 0.8407
+      },
+      {
+        "horizon_hour": 3,
+        "mae": 1.0556,
+        "rmse": 1.4135,
+        "r2": 0.7624
+      },
+      {
+        "horizon_hour": 4,
+        "mae": 1.2083,
+        "rmse": 1.6104,
+        "r2": 0.6916
+      },
+      {
+        "horizon_hour": 5,
+        "mae": 1.3312,
+        "rmse": 1.7646,
+        "r2": 0.6296
+      }
+    ]
+  }
+}

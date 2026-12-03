@@ -69,15 +69,18 @@ void main() {
         );
         addTearDown(api.close);
         await tester.pumpWidget(
-          MyApp(api: api, autoRefresh: false, loadMapTiles: false),
+          MyApp(api: api, requireAuth: false, autoRefresh: false, loadMapTiles: false),
         );
         await tester.pumpAndSettle();
         expect(points, isEmpty);
         await tester.tap(find.text('Thời tiết'));
         await tester.pumpAndSettle();
         expect(points, ['10.77,106.70']);
-        expect(find.text('Thời tiết hiện tại từ Open-Meteo'), findsOneWidget);
-        expect(find.text('29.0 °C'), findsOneWidget);
+        expect(
+          find.text('Số đo trực tiếp từ ESP32 · Mưa & dẫn đường từ Open-Meteo'),
+          findsOneWidget,
+        );
+        expect(find.text('31.2 °C'), findsOneWidget);
         expect(find.text('Khả năng mưa đến 15:00'), findsOneWidget);
         expect(find.text('Dự báo nóng bức 5 giờ tới'), findsOneWidget);
         expect(forecastStations, ['ESP32_01']);
@@ -87,6 +90,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(points.last, '10.76,106.68');
         expect(find.text('Khu vực của bạn'), findsOneWidget);
+        expect(find.text('29.0 °C'), findsOneWidget);
         expect(forecastStations, ['ESP32_01']);
 
         weatherFails = true;
@@ -105,7 +109,7 @@ void main() {
         expect(forecastStations.last, 'ESP32_02');
         expect(find.textContaining('Cần đủ 12 giờ liên tiếp'), findsOneWidget);
         expect(find.text('37.0 °C'), findsNothing);
-        expect(find.text('29.0 °C'), findsOneWidget);
+        expect(find.text('31.2 °C'), findsOneWidget);
         await tester.tap(find.text('Điểm đo'));
         await tester.pumpAndSettle();
         expect(find.text('35.1 °C'), findsWidgets);

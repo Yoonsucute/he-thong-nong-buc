@@ -241,7 +241,10 @@ window.HeatWatchRainRoutes = (() => {
       $("route-departure").required = scheduled;
       status("Đã thay đổi giờ khởi hành. Bấm tìm để đánh giá lại tuyến.");
     });
-    for (const id of ["route-vehicle", "route-departure"]) $(id).addEventListener("change", () => { clearRoute(); status("Đã thay đổi lựa chọn. Bấm tìm để đánh giá lại tuyến."); });
+    for (const id of ["route-vehicle", "route-departure"]) {
+      const el = $(id);
+      if (el) el.addEventListener("change", () => { clearRoute(); status("Đã thay đổi lựa chọn. Bấm tìm để đánh giá lại tuyến."); });
+    }
     $("clear-rain-route").addEventListener("click", () => { clearRoute(); stopPicking(); status("Đã xóa các tuyến. Ghim trạm đo vẫn được giữ trên bản đồ."); });
     $("rain-route-form").addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -258,7 +261,7 @@ window.HeatWatchRainRoutes = (() => {
         if (locations.some(point => !point)) { status("Chọn đúng địa chỉ trong kết quả tìm kiếm cho cả điểm đi và điểm đến."); return; }
         const scheduled = $("route-departure-mode").value === "scheduled";
         const departure = scheduled ? $("route-departure").value + ":00+07:00" : "now";
-        const params = new URLSearchParams({ start: selected.start.point.join(","), end: selected.end.point.join(","), vehicle: $("route-vehicle").value, departure });
+        const params = new URLSearchParams({ start: selected.start.point.join(","), end: selected.end.point.join(","), vehicle: "motorcycle", departure });
         controller = new AbortController();
         const timeout = setTimeout(() => controller?.abort(), 80000);
         let data;

@@ -1627,10 +1627,9 @@ body.theme-dark .location-map-control button:hover { background: #192640; }
 body.public-view [data-tab-panel] {
   display: none !important;
 }
-body.public-view[data-active-tab="overview"] [data-tab-panel="overview"],
-body.public-view[data-active-tab="points"] [data-tab-panel="points"],
-body.public-view[data-active-tab="alerts"] [data-tab-panel="alerts"],
-body.public-view[data-active-tab="weather"] [data-tab-panel="weather"] {
+body.public-view[data-active-tab="weather"] [data-tab-panel="weather"],
+body.public-view[data-active-tab="weather"] [data-tab-panel="overview"],
+body.public-view[data-active-tab="alerts"] [data-tab-panel="alerts"] {
   display: block !important;
   animation: tabFadeIn 0.22s var(--ease);
 }
@@ -2154,3 +2153,218 @@ body.theme-dark .history-stat-tile {
   .history-card-panel { padding: 16px; }
   .history-summary-stats { grid-template-columns: 1fr; }
 }
+
+/* Tìm kiếm địa chỉ & vị trí gần nhất trong mục Thời tiết */
+.weather-search-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+.weather-search-form input[type="search"] {
+  min-width: 220px;
+  max-width: 300px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(255, 255, 255, 0.92);
+  color: #0f172a;
+  font-size: 0.9rem;
+}
+.weather-search-error {
+  margin: 6px 0 0;
+  color: #dc2626;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.weather-search-results {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: #ffffff;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 12px;
+  padding: 6px;
+}
+.weather-search-choice {
+  text-align: left;
+  background: transparent;
+  border: none;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  color: #0f172a;
+  font-size: 0.88rem;
+}
+.weather-search-choice:hover {
+  background: rgba(37, 99, 235, 0.08);
+}
+.weather-recent-wrap {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.weather-recent-label {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #64748b;
+}
+.weather-recent-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.weather-recent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.82rem;
+}
+.weather-recent-chip.active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+.weather-recent-pick,
+.weather-recent-del {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: inherit;
+  padding: 0 2px;
+  font-size: inherit;
+  font-weight: 600;
+}
+
+/* Bố cục 2 cột trên Website: Bản đồ bên trái, Thời tiết & Dự báo 5 giờ bên phải (vừa khít 1 màn hình) */
+@media (min-width: 1080px) {
+  body.public-view[data-active-tab="weather"] .public-main {
+    width: calc(100% - 40px);
+    max-width: 1480px;
+    padding-top: 14px;
+    padding-bottom: 12px;
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 18px;
+    align-items: start;
+  }
+  body.public-view[data-active-tab="weather"] #overview {
+    order: 1;
+    margin-top: 0;
+  }
+  body.public-view[data-active-tab="weather"] #weather {
+    order: 2;
+    margin-top: 0;
+  }
+  body.public-view[data-active-tab="weather"] .section-heading,
+  body.public-view[data-active-tab="weather"] .local-weather-heading {
+    margin-bottom: 8px;
+  }
+  body.public-view[data-active-tab="weather"] .local-weather-heading {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  body.public-view[data-active-tab="weather"] .local-weather-heading h2,
+  body.public-view[data-active-tab="weather"] #overview .section-heading h2 {
+    font-size: 20px;
+    line-height: 1.2;
+  }
+  body.public-view[data-active-tab="weather"] #station-map {
+    height: clamp(380px, calc(100vh - 230px), 500px);
+  }
+  body.public-view[data-active-tab="weather"] .map-panel {
+    padding: 12px;
+  }
+  body.public-view[data-active-tab="weather"] .local-weather-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  body.public-view[data-active-tab="weather"] .current-conditions {
+    padding: 14px 18px;
+  }
+  body.public-view[data-active-tab="weather"] .weather-main-reading {
+    margin-top: 4px;
+  }
+  body.public-view[data-active-tab="weather"] .weather-main-reading strong {
+    font-size: 36px;
+  }
+  body.public-view[data-active-tab="weather"] .weather-now-metrics {
+    margin-top: 10px;
+    gap: 10px;
+  }
+  body.public-view[data-active-tab="weather"] .weather-now-metrics > div {
+    padding: 8px 12px;
+  }
+  body.public-view[data-active-tab="weather"] .weather-time {
+    margin-top: 8px;
+  }
+  body.public-view[data-active-tab="weather"] .weather-hours-panel {
+    padding: 14px 16px;
+  }
+  body.public-view[data-active-tab="weather"] .forecast-hour {
+    padding: 10px 8px;
+  }
+  body.public-view[data-active-tab="weather"] .weather-guide-strip {
+    display: none;
+  }
+  body.public-view[data-active-tab="weather"] .weather-location-actions {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  body.public-view[data-active-tab="weather"] .weather-search-form {
+    flex: 1 1 220px;
+  }
+  body.public-view[data-active-tab="weather"] .weather-search-form input[type="search"] {
+    flex: 1;
+    max-width: none;
+    padding: 7px 11px;
+  }
+}
+
+/* Thanh tab Thời tiết / Cảnh báo: luôn hiện để vào được tab Cảnh báo trên mọi màn hình */
+@media (max-width: 800px) {
+  .public-header nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Ẩn pill trạng thái kết nối máy chủ trên thanh tiêu đề Website */
+.public-header .connection {
+  display: none !important;
+}
+
+/* Ẩn 2 dòng phụ chú dưới Thời tiết hôm nay và Dự báo 5 giờ tới cho gọn giao diện */
+.local-weather-heading .weather-source,
+#weather-hours-subtitle {
+  display: none !important;
+}
+
+/* Căn logo HeatWatch trên header thẳng mép trái với Bản đồ trạm đo */
+@media (min-width: 1080px) {
+  body.public-view[data-active-tab="weather"] .public-header .header-inner {
+    width: calc(100% - 40px);
+    max-width: 1480px;
+    padding-left: 0;
+    padding-right: 0;
+  }
+}
+
+/* ===== UI polish 12/2026: dark search field, readable light-mode labels ===== */
+body.theme-dark .weather-search-form input[type="search"] {
+  background: #0e1627;
+  border-color: #26395c;
+  color: #f3f7fd;
+  color-scheme: dark;
+}
+body.theme-dark .weather-search-form input[type="search"]::placeholder { color: #8aa0bb; }
+body.public-view:not(.theme-dark) .alert-time { color: #5a6e82; }
+body.public-view:not(.theme-dark) .heat-scale .scale-normal,
+body.public-view:not(.theme-dark) .heat-scale .scale-normal small { color: #0b6e64; }
+body.public-view:not(.theme-dark) .heat-scale .scale-caution,
+body.public-view:not(.theme-dark) .heat-scale .scale-caution small { color: #92520a; }

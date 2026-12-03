@@ -30,7 +30,7 @@ class RainRoutePanel extends StatefulWidget {
 class _RainRoutePanelState extends State<RainRoutePanel> {
   final _start = TextEditingController(), _end = TextEditingController();
   LatLng? _startPoint, _endPoint;
-  String _vehicle = 'motorcycle';
+  static const String _vehicle = 'motorcycle';
   bool _busy = false, _scheduled = false;
   bool _originOverridden = false;
   int _revision = 0;
@@ -59,8 +59,7 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
           return;
         }
         final position = widget.defaultOrigin!;
-        if (_startPoint == position.point &&
-            _start.text == 'Vị trí của tôi') {
+        if (_startPoint == position.point && _start.text == 'Vị trí của tôi') {
           return;
         }
         setState(() {
@@ -317,44 +316,29 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
               ],
             ),
             const SizedBox(height: 14),
-            Text(
-              s.vehicleLabel.toUpperCase(),
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.9,
-                color: hw.muted,
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+              decoration: BoxDecoration(
+                color: hw.subtleSurface,
+                borderRadius: BorderRadius.circular(13),
+                border: Border.all(color: hw.cardBorder),
               ),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: _vehicleButton(
-                    hw,
-                    icon: Icons.two_wheeler,
-                    label: s.motorcycle,
-                    selected: _vehicle == 'motorcycle',
-                    onTap: () => setState(() {
-                      _invalidate();
-                      _vehicle = 'motorcycle';
-                    }),
+              child: Row(
+                children: [
+                  Icon(Icons.two_wheeler, size: 18, color: hw.blue),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${s.vehicleLabel}: ${s.motorcycle}',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: hw.ink,
+                      ),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _vehicleButton(
-                    hw,
-                    icon: Icons.directions_car_outlined,
-                    label: s.car,
-                    selected: _vehicle == 'car',
-                    onTap: () => setState(() {
-                      _invalidate();
-                      _vehicle = 'car';
-                    }),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
             const SizedBox(height: 10),
             Container(
@@ -533,50 +517,6 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
     ),
   );
 
-  Widget _vehicleButton(
-    HeatWatchColors hw, {
-    required IconData icon,
-    required String label,
-    required bool selected,
-    required VoidCallback onTap,
-  }) => InkWell(
-    borderRadius: BorderRadius.circular(13),
-    onTap: onTap,
-    child: AnimatedContainer(
-      duration: const Duration(milliseconds: 180),
-      padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 10),
-      decoration: BoxDecoration(
-        gradient: selected
-            ? LinearGradient(colors: [hw.blue, hw.turquoise])
-            : null,
-        color: selected ? null : hw.subtleSurface,
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(
-          color: selected ? Colors.transparent : hw.cardBorder,
-        ),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(icon, size: 18, color: selected ? Colors.white : hw.muted),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: selected ? Colors.white : hw.ink,
-              ),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-
   Widget _segmentTab(
     HeatWatchColors hw, {
     required String label,
@@ -621,9 +561,7 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
       margin: const EdgeInsets.symmetric(vertical: 6),
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: isSelected
-            ? color.withValues(alpha: 0.12)
-            : hw.subtleSurface,
+        color: isSelected ? color.withValues(alpha: 0.12) : hw.subtleSurface,
         border: Border.all(
           color: isSelected ? color : hw.cardBorder,
           width: isSelected ? 1.8 : 1,
@@ -838,9 +776,18 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
   }
 
   Widget _coverageBar(RainRoute route, HeatWatchColors hw) {
-    final esp = (route.heatSources[RouteHeatSource.esp32] ?? 0).clamp(0.0, 100.0);
-    final lstm = (route.heatSources[RouteHeatSource.lstm] ?? 0).clamp(0.0, 100.0);
-    final om = (route.heatSources[RouteHeatSource.openMeteo] ?? 0).clamp(0.0, 100.0);
+    final esp = (route.heatSources[RouteHeatSource.esp32] ?? 0).clamp(
+      0.0,
+      100.0,
+    );
+    final lstm = (route.heatSources[RouteHeatSource.lstm] ?? 0).clamp(
+      0.0,
+      100.0,
+    );
+    final om = (route.heatSources[RouteHeatSource.openMeteo] ?? 0).clamp(
+      0.0,
+      100.0,
+    );
     final total = esp + lstm + om;
     if (total <= 0) return const SizedBox.shrink();
     return ClipRRect(
@@ -877,9 +824,7 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
           ? '$minutes phút'
           : '${minutes ~/ 60} giờ ${minutes % 60} phút';
     }
-    return minutes < 60
-        ? '${minutes}m'
-        : '${minutes ~/ 60}h ${minutes % 60}m';
+    return minutes < 60 ? '${minutes}m' : '${minutes ~/ 60}h ${minutes % 60}m';
   }
 
   String _percentage(double? value, {int digits = 0}) =>
@@ -929,7 +874,9 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
           contentPadding: EdgeInsets.zero,
           leading: CircleAvatar(
             radius: 13,
-            backgroundColor: routeRiskColor(segment.risk).withValues(alpha: 0.14),
+            backgroundColor: routeRiskColor(
+              segment.risk,
+            ).withValues(alpha: 0.14),
             child: Icon(
               Icons.circle,
               size: 10,

@@ -75,3 +75,50 @@ class WeatherTests(unittest.TestCase):
         data = normalize_weather(upstream)
         self.assertIsNone(data["current"]["rain_probability"])
         self.assertNotIn("rain_until", data["current"])
+
+    def test_environment_endpoint_returns_uv_pm25_and_age_18_60_advisory(self):
+        def fake_fetch(url, *, params=None, provider=None, ttl=600, **kwargs):
+            if provider == "air_quality":
+                return {"current": {"pm2_5": 42.5, "pm10": 68.0, "us_aqi": 118, "uv_index": 8.4}}
+            payload = upstream_weather()
+            payload["current"]["temperature_2m"] = 33.0
+            payload["current"]["relative_humidity_2m"] = 65
+            payload["current"]["uv_index"] = 8.4
+            payload["current"]["rain"] = 0.0
+            return payload
+
+        with patch("backend.weather.http_json", side_effect=fake_fetch):
+            res = app.test_client().get("/api/environment?point=10.9756,106.6817&age=55")
+        self.assertEqual(res.status_code, 200)
+        data = res.get_json()
+        self.assertEqual(data["uv_index"], 8.4)
+        self.assertEqual(data["pm2_5"], 42.5)
+        self.assertEqual(data["advisory"]["age_group"], "51-60")
+        self.assertEqual(data["advisory"]["age_range"], "18-60")
+        self.assertTrue(data["advisory"]["recommendations"])
+
+
+class AgeAdvisoryTests(unittest.TestCase):
+    def setUp(self):
+        from .alerts_notifier import personalize_advisory
+        self.advise = personalize_advisory
+
+    def test_no_age_uses_standard_thresholds(self):
+        data = self.advise(heat_index=31.0, uv_index=4.0)
+        self.assertEqual(data["age_group"], "chung")
+        self.assertFalse(data["age_mode"])
+        self.assertEqual(data["heat_thresholds"], {"caution": 32.0, "danger": 38.0})
+        self.assertEqual(data["overall_level"], "normal")
+
+    def test_51_60_gets_uv_advice_one_level_earlier(self):
+        standard = self.advise(uv_index=6.5, age=30)
+        older = self.advise(uv_index=6.5, age=55)
+        self.assertEqual(standard["overall_level"], "normal")
+        self.assertEqual(older["overall_level"], "caution")
+        self.assertIn("UV400", " ".join(older["recommendations"]))
+        self.assertIn("10h–15h", " ".join(older["recommendations"]))
+
+    def test_out_of_range_ages_are_sensitive_not_clamped(self):
+        self.assertEqual(self.advise(age=16)["age_group"], "duoi-18")
+        self.assertEqual(self.advise(age=65)["age_group"], "tren-60")
+        self.assertIn("ngoài độ tuổi 18–60", self.advise(age=65)["recommendations"][0])

@@ -115,7 +115,11 @@ class _StationDetailScreenState extends State<StationDetailScreen>
     final onlineColor = _station.online ? hw.safe : hw.muted;
     return Scaffold(
       appBar: AppBar(
-        title: Text(_station.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text(
+          _station.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: [
           IconButton(
             onPressed: _busy ? null : _load,
@@ -154,7 +158,9 @@ class _StationDetailScreenState extends State<StationDetailScreen>
                                       vertical: 5,
                                     ),
                                     decoration: BoxDecoration(
-                                      color: onlineColor.withValues(alpha: 0.13),
+                                      color: onlineColor.withValues(
+                                        alpha: 0.13,
+                                      ),
                                       borderRadius: BorderRadius.circular(999),
                                     ),
                                     child: Text(
@@ -455,9 +461,7 @@ class _StationDetailScreenState extends State<StationDetailScreen>
                             : hw.subtleSurface,
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(
-                          color: isPeak
-                              ? color
-                              : color.withValues(alpha: 0.3),
+                          color: isPeak ? color : color.withValues(alpha: 0.3),
                           width: isPeak ? 1.6 : 1,
                         ),
                       ),

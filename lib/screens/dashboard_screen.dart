@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 
 import '../l10n/app_strings.dart';
 import '../models/rain_route.dart';
@@ -11,6 +12,7 @@ import '../services/user_location_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/dashboard_widgets.dart';
 import '../widgets/rain_route_panel.dart';
+import '../widgets/settings_panel.dart';
 import '../widgets/station_map.dart';
 import '../widgets/weather_panel.dart';
 import 'station_detail_screen.dart';
@@ -46,11 +48,13 @@ class _DashboardScreenState extends State<DashboardScreen>
   String _query = '';
   _StationFilter _filter = _StationFilter.all;
   final _searchController = TextEditingController();
-  int _tab = 1, _revision = 0;
+  int _tab = 0, _revision = 0;
   bool _loading = true, _refreshing = false, _active = true;
   DateTime? _syncedAt;
   final _locations = UserLocationService();
   UserPosition? _userPosition;
+  LatLng? _searchedPoint;
+  String? _searchedLabel;
   LocationOutcome? _locationOutcome;
   RainPlan? _rainPlan;
   String? _selectedRouteId;
@@ -331,8 +335,6 @@ class _DashboardScreenState extends State<DashboardScreen>
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
     final hw = HeatWatchColors.of(context);
-    final settings = AppScope.maybeOf(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final online = _stations.where((e) => e.online).length;
     final hot = _stations.where((e) => (e.latest?.level ?? -1) > 0).length;
@@ -382,54 +384,12 @@ class _DashboardScreenState extends State<DashboardScreen>
           ],
         ),
         actions: [
-          Tooltip(
-            message: s.languageToggleTooltip,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(10),
-              onTap: settings?.toggleLanguage,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                decoration: BoxDecoration(
-                  color: hw.cardSurface,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: hw.cardBorder),
-                ),
-                child: Text(
-                  s.isVi ? 'VI' : 'EN',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    color: hw.blue,
-                  ),
-                ),
-              ),
-            ),
-          ),
-          IconButton(
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-            padding: EdgeInsets.zero,
-            onPressed: () => settings?.setThemeMode(
-              isDark ? ThemeMode.light : ThemeMode.dark,
-            ),
-            icon: Icon(
-              isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
-              size: 20,
-            ),
-            tooltip: s.themeModeTooltip,
-          ),
           IconButton(
             constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
             padding: EdgeInsets.zero,
             onPressed: _refreshing ? null : _load,
             icon: const Icon(Icons.refresh, size: 21),
             tooltip: s.refreshDataTooltip,
-          ),
-          IconButton(
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-            padding: EdgeInsets.zero,
-            onPressed: _settings,
-            icon: const Icon(Icons.tune, size: 20),
-            tooltip: s.serverSettingsTooltip,
           ),
           const SizedBox(width: 4),
         ],
@@ -459,15 +419,15 @@ class _DashboardScreenState extends State<DashboardScreen>
                               key: ValueKey(_tab),
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Text(
-                                  s.headingForTab(_tab),
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .headlineMedium
-                                      ?.copyWith(fontSize: 26),
-                                ),
-                                const SizedBox(height: 4),
-                                if (_tab != 3)
+                                if (_tab != 0) ...[
+                                  Text(
+                                    s.headingForTab(_tab),
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .headlineMedium
+                                        ?.copyWith(fontSize: 26),
+                                  ),
+                                  const SizedBox(height: 4),
                                   Text(
                                     s.subtitleForTab(_tab),
                                     style: TextStyle(
@@ -475,8 +435,9 @@ class _DashboardScreenState extends State<DashboardScreen>
                                       color: hw.muted,
                                     ),
                                   ),
-                                const SizedBox(height: 18),
-                                if (_tab == 3)
+                                  const SizedBox(height: 18),
+                                ],
+                                if (_tab == 0)
                                   WeatherPanel(
                                     key: ValueKey(_api.baseUrl),
                                     api: _api,
@@ -484,12 +445,29 @@ class _DashboardScreenState extends State<DashboardScreen>
                                     onLocate: () async =>
                                         _userPosition ?? await _locate(),
                                     autoRefresh: widget.autoRefresh,
+                                    onLocationSelected: (point, label) {
+                                      setState(() {
+                                        _searchedPoint = point;
+                                        _searchedLabel = label;
+                                      });
+                                    },
+                                    onLocationCleared: () {
+                                      setState(() {
+                                        _searchedPoint = null;
+                                        _searchedLabel = null;
+                                      });
+                                    },
+                                  )
+                                else if (_tab == 3)
+                                  SettingsPanel(
+                                    serverUrl: _api.baseUrl,
+                                    onOpenServerSettings: _settings,
                                   )
                                 else if (_tab == 1)
                                   _mapSummary(hw, s, online, hot)
                                 else
                                   _summary(hw, s, online, hot),
-                                if (_syncedAt != null)
+                                if (_syncedAt != null && _tab != 3 && _tab != 0)
                                   Padding(
                                     padding: const EdgeInsets.only(top: 10),
                                     child: Row(
@@ -515,7 +493,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                                       ],
                                     ),
                                   ),
-                                if (_error != null)
+                                if (_error != null && _tab != 3 && _tab != 0)
                                   Padding(
                                     padding: const EdgeInsets.only(top: 14),
                                     child: MessageCard(
@@ -524,7 +502,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                                       onRetry: _load,
                                     ),
                                   ),
-                                if (_tab == 3)
+                                if (_tab == 0 || _tab == 3)
                                   const SizedBox.shrink()
                                 else if (_loading)
                                   const Padding(
@@ -533,8 +511,6 @@ class _DashboardScreenState extends State<DashboardScreen>
                                       child: CircularProgressIndicator(),
                                     ),
                                   )
-                                else if (_tab == 0)
-                                  ..._stationList(hw, s)
                                 else if (_tab == 1)
                                   ..._mapContent(hw, s)
                                 else
@@ -561,9 +537,9 @@ class _DashboardScreenState extends State<DashboardScreen>
           onDestinationSelected: (value) => setState(() => _tab = value),
           destinations: [
             NavigationDestination(
-              icon: const Icon(Icons.sensors_outlined),
-              selectedIcon: const Icon(Icons.sensors),
-              label: s.tabStations,
+              icon: const Icon(Icons.wb_cloudy_outlined),
+              selectedIcon: const Icon(Icons.wb_cloudy),
+              label: s.tabWeather,
             ),
             NavigationDestination(
               icon: const Icon(Icons.map_outlined),
@@ -584,9 +560,9 @@ class _DashboardScreenState extends State<DashboardScreen>
               label: s.tabAlerts,
             ),
             NavigationDestination(
-              icon: const Icon(Icons.wb_cloudy_outlined),
-              selectedIcon: const Icon(Icons.wb_cloudy),
-              label: s.tabWeather,
+              icon: const Icon(Icons.settings_outlined),
+              selectedIcon: const Icon(Icons.settings),
+              label: s.tabSettings,
             ),
           ],
         ),
@@ -594,76 +570,78 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  Widget _summary(
-    HeatWatchColors hw,
-    AppStrings s,
-    int online,
-    int hot,
-  ) => Container(
-    padding: const EdgeInsets.all(22),
-    decoration: skyPanelDecoration(hw),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
+  Widget _summary(HeatWatchColors hw, AppStrings s, int online, int hot) =>
+      Container(
+        padding: const EdgeInsets.all(22),
+        decoration: skyPanelDecoration(hw),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              padding: const EdgeInsets.all(7),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Icon(
-                Icons.hub_outlined,
-                color: Color(0xFF99F6E4),
-                size: 18,
-              ),
-            ),
-            const SizedBox(width: 9),
-            Expanded(
-              child: Text(
-                s.networkBannerLabel(_loading, _error != null),
-                style: const TextStyle(
-                  color: Color(0xFFE5F0FF),
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1,
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(7),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(
+                    Icons.hub_outlined,
+                    color: Color(0xFF99F6E4),
+                    size: 18,
+                  ),
                 ),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    s.networkBannerLabel(_loading, _error != null),
+                    style: const TextStyle(
+                      color: Color(0xFFE5F0FF),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Text(
+              s.stationCountHeadline(
+                _stations.length,
+                _loading,
+                _error != null && _stations.isEmpty,
               ),
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 40,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -1.4,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                _heroChip(
+                  '●  ${s.activeCountText(online)}',
+                  const Color(0xFF99F6E4),
+                ),
+                _heroChip(
+                  '●  ${s.warningCountText(hot)}',
+                  const Color(0xFFFDE68A),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              s.autoSyncNote,
+              style: const TextStyle(color: Color(0xFFD5E9FF), fontSize: 11),
             ),
           ],
         ),
-        const SizedBox(height: 16),
-        Text(
-          s.stationCountHeadline(
-            _stations.length,
-            _loading,
-            _error != null && _stations.isEmpty,
-          ),
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 40,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -1.4,
-          ),
-        ),
-        const SizedBox(height: 14),
-        Wrap(
-          spacing: 10,
-          runSpacing: 8,
-          children: [
-            _heroChip('●  ${s.activeCountText(online)}', const Color(0xFF99F6E4)),
-            _heroChip('●  ${s.warningCountText(hot)}', const Color(0xFFFDE68A)),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Text(
-          s.autoSyncNote,
-          style: const TextStyle(color: Color(0xFFD5E9FF), fontSize: 11),
-        ),
-      ],
-    ),
-  );
+      );
 
   Widget _heroChip(String text, Color color) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
@@ -677,37 +655,33 @@ class _DashboardScreenState extends State<DashboardScreen>
     ),
   );
 
-  Widget _mapSummary(
-    HeatWatchColors hw,
-    AppStrings s,
-    int online,
-    int hot,
-  ) => Wrap(
-    spacing: 8,
-    runSpacing: 8,
-    children: [
-      Chip(
-        visualDensity: VisualDensity.compact,
-        avatar: Icon(Icons.memory, size: 16, color: hw.blue),
-        label: Text(s.devicesCountChip(_stations.length, _loading)),
-      ),
-      Chip(
-        visualDensity: VisualDensity.compact,
-        avatar: Icon(Icons.wifi, size: 16, color: hw.safe),
-        label: Text(s.onlineChip(online)),
-      ),
-      if (hot > 0)
-        Chip(
-          visualDensity: VisualDensity.compact,
-          avatar: Icon(
-            Icons.warning_amber_rounded,
-            size: 16,
-            color: hw.caution,
+  Widget _mapSummary(HeatWatchColors hw, AppStrings s, int online, int hot) =>
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          Chip(
+            visualDensity: VisualDensity.compact,
+            avatar: Icon(Icons.memory, size: 16, color: hw.blue),
+            label: Text(s.devicesCountChip(_stations.length, _loading)),
           ),
-          label: Text(s.warningCountText(hot)),
-        ),
-    ],
-  );
+          Chip(
+            visualDensity: VisualDensity.compact,
+            avatar: Icon(Icons.wifi, size: 16, color: hw.safe),
+            label: Text(s.onlineChip(online)),
+          ),
+          if (hot > 0)
+            Chip(
+              visualDensity: VisualDensity.compact,
+              avatar: Icon(
+                Icons.warning_amber_rounded,
+                size: 16,
+                color: hw.caution,
+              ),
+              label: Text(s.warningCountText(hot)),
+            ),
+        ],
+      );
 
   List<Widget> _stationList(HeatWatchColors hw, AppStrings s) {
     final filtered = _stations.where((e) {
@@ -970,6 +944,8 @@ class _DashboardScreenState extends State<DashboardScreen>
       tileProvider: widget.mapTileProvider,
       onSelect: _previewStation,
       userPosition: _userPosition,
+      focusPoint: _searchedPoint,
+      focusLabel: _searchedLabel,
       routePlan: _rainPlan,
       selectedRouteId: _selectedRouteId,
       locating: _locating,
@@ -1059,10 +1035,7 @@ class _DashboardScreenState extends State<DashboardScreen>
               ).withValues(alpha: 0.14),
               child: Icon(
                 Icons.place_outlined,
-                color: adaptiveLevelColor(
-                  context,
-                  station.latest?.level ?? -1,
-                ),
+                color: adaptiveLevelColor(context, station.latest?.level ?? -1),
               ),
             ),
             title: Text(

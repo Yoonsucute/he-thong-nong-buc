@@ -22,6 +22,8 @@ class StationMap extends StatefulWidget {
     this.selectedRouteId,
     this.onLocate,
     this.locating = false,
+    this.focusPoint,
+    this.focusLabel,
   });
   final List<Station> stations;
   final ValueChanged<Station> onSelect;
@@ -33,6 +35,8 @@ class StationMap extends StatefulWidget {
   final String? selectedRouteId;
   final VoidCallback? onLocate;
   final bool locating;
+  final LatLng? focusPoint;
+  final String? focusLabel;
 
   @override
   State<StationMap> createState() => _StationMapState();
@@ -50,6 +54,13 @@ class _StationMapState extends State<StationMap> {
 
   List<Station> get _located =>
       widget.stations.where((e) => e.hasLocation).toList();
+
+  void _focusSearch() {
+    final point = widget.focusPoint;
+    if (!_ready || point == null) return;
+    _hasFittedLocations = true;
+    _controller.move(point, 14);
+  }
 
   void _focusUser() {
     final position = widget.userPosition;
@@ -149,6 +160,13 @@ class _StationMapState extends State<StationMap> {
   void didUpdateWidget(covariant StationMap oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!_ready) return;
+    if (widget.focusPoint != null &&
+        widget.focusPoint != oldWidget.focusPoint) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusSearch();
+      });
+      return;
+    }
     if (widget.userPosition != null &&
         widget.userPosition != oldWidget.userPosition) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -225,6 +243,8 @@ class _StationMapState extends State<StationMap> {
                         _ready = true;
                         if (widget.routePlan != null) {
                           _focusRoute();
+                        } else if (widget.focusPoint != null) {
+                          _focusSearch();
                         } else if (widget.userPosition != null) {
                           _focusUser();
                         } else {
@@ -336,6 +356,63 @@ class _StationMapState extends State<StationMap> {
                             ),
                         ],
                       ),
+                      if (widget.focusPoint != null)
+                        MarkerLayer(
+                          markers: [
+                            Marker(
+                              point: widget.focusPoint!,
+                              width: 170,
+                              height: 54,
+                              alignment: Alignment.topCenter,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if ((widget.focusLabel ?? '').isNotEmpty)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xE60F172A),
+                                        borderRadius: BorderRadius.circular(
+                                          999,
+                                        ),
+                                        border: Border.all(
+                                          color: Colors.white.withValues(
+                                            alpha: 0.3,
+                                          ),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        widget.focusLabel!,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  const SizedBox(height: 3),
+                                  Container(
+                                    width: 16,
+                                    height: 16,
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFEA580C),
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: Colors.white,
+                                        width: 3,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
                       if (widget.userPosition != null)
                         MarkerLayer(
                           markers: [

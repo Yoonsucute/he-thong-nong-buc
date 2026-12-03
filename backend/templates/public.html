@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Cdefs%3E%3ClinearGradient id=%27g%27 x1=%270%27 y1=%270%27 x2=%271%27 y2=%271%27%3E%3Cstop offset=%270%27 stop-color=%27%23155eef%27/%3E%3Cstop offset=%271%27 stop-color=%27%230ea5a4%27/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width=%2764%27 height=%2764%27 rx=%2716%27 fill=%27url(%23g)%27/%3E%3Ctext x=%2729%27 y=%2745%27 font-family=%27Arial%27 font-weight=%27800%27 font-size=%2736%27 fill=%27%23fff%27 text-anchor=%27middle%27%3EH%3C/text%3E%3Ccircle cx=%2750%27 cy=%2716%27 r=%275%27 fill=%27none%27 stroke=%27%23fff%27 stroke-width=%273%27/%3E%3C/svg%3E">
   <meta name="theme-color" content="#0b1221">
   <meta name="description" content="Xem thời tiết, nhiệt độ, độ ẩm, bản đồ trạm đo và cảnh báo nắng nóng quanh bạn.">
   <title>HeatWatch · Thời tiết &amp; Nóng bức quanh bạn</title>
@@ -10,13 +11,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-  <link rel="stylesheet" href="{{ url_for('static', filename='public.css', v='ui-v15') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='public.css', v='ui-v16') }}">
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"></script>
-  <link rel="stylesheet" href="{{ url_for('static', filename='user_location.css', v='ui-v15') }}">
-  <script defer src="{{ url_for('static', filename='user_location.js', v='ui-v15') }}"></script>
-  <script defer src="{{ url_for('static', filename='weather.js', v='ui-v15') }}"></script>
-  <script defer src="{{ url_for('static', filename='dashboard.js', v='ui-v15') }}"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='user_location.css', v='ui-v16') }}">
+  <script defer src="{{ url_for('static', filename='user_location.js', v='ui-v16') }}"></script>
+  <script defer src="{{ url_for('static', filename='weather.js', v='ui-v16') }}"></script>
+  <script defer src="{{ url_for('static', filename='dashboard.js', v='ui-v22') }}"></script>
 </head>
 <body class="public-view theme-dark" data-active-tab="weather">
   <a class="skip-link" href="#main">Đến nội dung chính</a>
@@ -28,8 +29,6 @@
       </a>
       <nav aria-label="Điều hướng chính">
         <a class="nav-item active" href="#weather" data-tab-target="weather"><span class="nav-icon" aria-hidden="true">☀️</span> Thời tiết</a>
-        <a class="nav-item" href="#points" data-tab-target="points"><span class="nav-icon" aria-hidden="true">🌡️</span> Điểm đo</a>
-        <a class="nav-item" href="#overview" data-tab-target="overview"><span class="nav-icon" aria-hidden="true">🗺️</span> Bản đồ</a>
         <a class="nav-item" href="#alerts" data-tab-target="alerts"><span class="nav-bell-wrap" aria-hidden="true"><span class="nav-icon">🔔</span><span id="nav-alert-count" class="nav-count nav-bell-badge" hidden>0</span></span> Cảnh báo</a>
       </nav>
       <div class="header-tools">
@@ -136,15 +135,26 @@
       <div class="local-weather-heading">
         <div>
           <h2 id="weather-title">Thời tiết hôm nay</h2>
-          <p class="weather-source">Xem nhanh nhiệt độ, độ ẩm và mức độ nóng bức quanh bạn.</p>
+          <p class="weather-source">Ưu tiên số đo từ trạm ESP32; tự động dùng Open-Meteo ở khu vực chưa có trạm.</p>
         </div>
         <div class="weather-location-actions">
+          <form id="weather-search-form" class="weather-search-form" autocomplete="off">
+            <label class="visually-hidden" for="weather-search-input">Tìm địa chỉ xem thời tiết</label>
+            <input id="weather-search-input" type="search" placeholder="Nhập địa chỉ cần xem thời tiết…" />
+            <button id="weather-search-btn" class="btn btn-primary" type="submit">Tìm</button>
+          </form>
           <button id="weather-use-location" class="btn btn-soft" type="button" aria-describedby="weather-location-help">
             <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/><circle cx="12" cy="12" r="7"/></svg>
             Vị trí của tôi
           </button>
           <button id="weather-use-station" class="btn btn-soft" type="button" hidden>Xem tại trạm đo</button>
         </div>
+      </div>
+      <p id="weather-search-error" class="weather-search-error" role="status" hidden></p>
+      <div id="weather-search-results" class="weather-search-results" hidden></div>
+      <div id="weather-recent-wrap" class="weather-recent-wrap" hidden>
+        <span class="weather-recent-label">Vị trí gần nhất:</span>
+        <div id="weather-recent-list" class="weather-recent-list"></div>
       </div>
       <p id="weather-location-help" class="weather-source" hidden></p>
       <p id="weather-status" class="weather-status" role="status">Đang tải thời tiết…</p>
@@ -170,9 +180,9 @@
           <div class="hours-panel-head">
             <div>
               <h3 id="weather-hours-title">Dự báo 5 giờ tới</h3>
-              <p class="weather-source">Mức độ nóng bức dự kiến trong những giờ sắp tới</p>
+              <p id="weather-hours-subtitle" class="weather-source">Mức độ nóng bức dự kiến trong những giờ sắp tới</p>
             </div>
-            <span class="ai-pill">5 giờ tới</span>
+            <span id="weather-hours-pill" class="ai-pill">5 giờ tới</span>
           </div>
           <p id="weather-forecast-station" class="weather-forecast-station" hidden></p>
           <p id="weather-forecast-message" class="section-message" role="status">Đang tải dự báo 5 giờ tới…</p>
@@ -196,14 +206,6 @@
           </div>
         </div>
         <div class="guide-shortcuts">
-          <button class="shortcut-card" type="button" data-tab-target="points">
-            <span class="shortcut-icon" aria-hidden="true">🌡️</span>
-            <span><strong>Xem các điểm đo</strong><small>Chi tiết nhiệt độ, độ ẩm từng trạm</small></span>
-          </button>
-          <button class="shortcut-card" type="button" data-tab-target="overview">
-            <span class="shortcut-icon" aria-hidden="true">🗺️</span>
-            <span><strong>Mở bản đồ</strong><small>Xem vị trí các trạm đo quanh bạn</small></span>
-          </button>
           <button class="shortcut-card" type="button" data-tab-target="alerts">
             <span class="shortcut-icon" aria-hidden="true">🔔</span>
             <span><strong>Xem cảnh báo</strong><small>Nhận báo động ngay khi trời quá nóng</small></span>

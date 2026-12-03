@@ -116,7 +116,7 @@ class RainRoutesTests(TestCase):
 
     def test_partial_forecast_never_produces_a_dry_recommendation(self):
         with api.app.app_context(), patch.object(rr, "http_json", side_effect=self.fake_services(incomplete=True)):
-            result = rr.find_routes([10, 106], [10.004, 106], "car", self.departure)
+            result = rr.find_routes([10, 106], [10.004, 106], "motorcycle", self.departure)
         self.assertIsNone(result["recommended_route_id"])
         self.assertIsNone(result["lowest_risk_route_id"])
         self.assertEqual(result["shortest_route_id"], "route-1")
@@ -136,12 +136,12 @@ class RainRoutesTests(TestCase):
         self.assertIsNone(route["rain_score"])
         self.assertTrue(route["geometry"])
 
-    def test_car_uses_origin_timezone_including_dst(self):
+    def test_motorcycle_uses_origin_timezone_including_dst(self):
         def service(url, *, params=None, payload=None, provider, ttl=300):
             if params and params.get("timezone") == "auto":
                 return {"timezone": "America/New_York"}
             self.assertEqual(payload["date_time"]["value"], "2026-11-15T22:30")
-            self.assertEqual(payload["costing"], "auto")
+            self.assertEqual(payload["costing"], "motor_scooter")
             return {"trip": self.short}
         with api.app.app_context(), patch.object(rr, "http_json", side_effect=service), patch.object(rr, "assess_routes"):
             # Supply a completed assessment without invoking another provider.
@@ -149,17 +149,17 @@ class RainRoutesTests(TestCase):
                 for route in routes:
                     route.update(weather_complete=True, combined_exposure_minutes=0)
             with patch.object(rr, "assess_routes", side_effect=assess):
-                result = rr.find_routes([10, 106], [10.004, 106], "car", self.departure)
+                result = rr.find_routes([10, 106], [10.004, 106], "motorcycle", self.departure)
         self.assertEqual(len(result["routes"]), 1)
         self.assertEqual(result["shortest_route_id"], result["recommended_route_id"])
 
     def test_public_read_endpoint_and_input_limits_before_upstream(self):
-        params = {"start": "10,106", "end": "10.1,106.1", "vehicle": "car"}
+        params = {"start": "10,106", "end": "10.1,106.1", "vehicle": "motorcycle"}
         with patch.object(rr, "find_routes", return_value={"routes": []}) as finder:
             self.assertEqual(self.client.get("/api/rain-route", query_string=params).status_code, 200)
             finder.assert_called_once()
         invalid = [{"start": "nan,106"}, {"end": "91,106"}, {"end": "10,106"}, {"end": "0,0"},
-                   {"vehicle": "truck"}, {"departure": "not-a-date"}, {"departure": "2000-01-01T10:00+07:00"},
+                   {"vehicle": "car"}, {"vehicle": "truck"}, {"departure": "not-a-date"}, {"departure": "2000-01-01T10:00+07:00"},
                    {"departure": (rr.utc_now() + timedelta(days=7)).isoformat()}]
         with patch.object(rr, "http_json") as upstream:
             for changes in invalid:
@@ -257,7 +257,7 @@ class RainRoutesTests(TestCase):
             self.assertNotIn("date_time", payload)
             return {"trip": self.short}
         with api.app.app_context(), patch.object(rr, "http_json", side_effect=service):
-            result = rr.find_routes([10, 106], [10.004, 106], "car", self.departure)
+            result = rr.find_routes([10, 106], [10.004, 106], "motorcycle", self.departure)
         self.assertEqual(result["shortest_route_id"], "route-1")
         self.assertIsNone(result["recommended_route_id"])
         self.assertTrue(any("múi giờ" in warning for warning in result["warnings"]))

@@ -174,7 +174,7 @@ void main() {
     final devices = [station('LIVE', 'Trạm cập nhật trực tiếp')];
     final api = fixtureApi(devices: devices);
     addTearDown(api.close);
-    await tester.pumpWidget(MyApp(api: api, loadMapTiles: false));
+    await tester.pumpWidget(MyApp(api: api, requireAuth: false, loadMapTiles: false));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('device-pin-LIVE')));
     await tester.pumpAndSettle();
@@ -194,7 +194,7 @@ void main() {
       final devices = <Map<String, Object?>>[];
       final api = fixtureApi(devices: devices);
       addTearDown(api.close);
-      await tester.pumpWidget(MyApp(api: api, loadMapTiles: false));
+      await tester.pumpWidget(MyApp(api: api, requireAuth: false, loadMapTiles: false));
       await tester.pumpAndSettle();
       final pending = station('AUTO_GPS', 'AUTO_GPS', hasReading: false)
         ..['latitude'] = null
@@ -263,7 +263,7 @@ void main() {
       final api = fixtureApi();
       addTearDown(api.close);
       await tester.pumpWidget(
-        MyApp(api: api, autoRefresh: false, loadMapTiles: false),
+        MyApp(api: api, requireAuth: false, autoRefresh: false, loadMapTiles: false),
       );
       await tester.pumpAndSettle();
       await showStationList(tester);
@@ -285,7 +285,7 @@ void main() {
     );
     addTearDown(api.close);
     await tester.pumpWidget(
-      MyApp(api: api, autoRefresh: false, loadMapTiles: false),
+      MyApp(api: api, requireAuth: false, autoRefresh: false, loadMapTiles: false),
     );
     await tester.pumpAndSettle();
     await showStationList(tester);
@@ -308,7 +308,7 @@ void main() {
     );
     addTearDown(api.close);
     await tester.pumpWidget(
-      MyApp(api: api, autoRefresh: false, loadMapTiles: false),
+      MyApp(api: api, requireAuth: false, autoRefresh: false, loadMapTiles: false),
     );
     await tester.pump();
     expect(find.byType(CircularProgressIndicator), findsWidgets);
@@ -332,7 +332,7 @@ void main() {
       );
       addTearDown(api.close);
       await tester.pumpWidget(
-        MyApp(api: api, autoRefresh: false, loadMapTiles: false),
+        MyApp(api: api, requireAuth: false, autoRefresh: false, loadMapTiles: false),
       );
       await tester.pumpAndSettle();
       await showStationList(tester);
@@ -371,7 +371,7 @@ void main() {
     final api = fixtureApi();
     addTearDown(api.close);
     await tester.pumpWidget(
-      MyApp(api: api, autoRefresh: false, loadMapTiles: false),
+      MyApp(api: api, requireAuth: false, autoRefresh: false, loadMapTiles: false),
     );
     await tester.pumpAndSettle();
     expect(
@@ -395,7 +395,7 @@ void main() {
     final api = fixtureApi(devices: [saved], requests: requests);
     addTearDown(api.close);
     await tester.pumpWidget(
-      MyApp(api: api, autoRefresh: false, loadMapTiles: false),
+      MyApp(api: api, requireAuth: false, autoRefresh: false, loadMapTiles: false),
     );
     await tester.pumpAndSettle();
 
@@ -440,7 +440,7 @@ void main() {
       final api = fixtureApi(devices: [lbs]);
       addTearDown(api.close);
       await tester.pumpWidget(
-        MyApp(api: api, autoRefresh: false, loadMapTiles: false),
+        MyApp(api: api, requireAuth: false, autoRefresh: false, loadMapTiles: false),
       );
       await tester.pumpAndSettle();
       expect(find.text('LBS · Ước lượng'), findsWidgets);
@@ -479,7 +479,7 @@ void main() {
     final api = fixtureApi(devices: [unknown]);
     addTearDown(api.close);
     await tester.pumpWidget(
-      MyApp(api: api, autoRefresh: false, loadMapTiles: false),
+      MyApp(api: api, requireAuth: false, autoRefresh: false, loadMapTiles: false),
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('device-pin-ESP32_NO_GPS')), findsNothing);
@@ -573,7 +573,7 @@ void main() {
     );
     addTearDown(api.close);
     await tester.pumpWidget(
-      MyApp(api: api, autoRefresh: false, loadMapTiles: false),
+      MyApp(api: api, requireAuth: false, autoRefresh: false, loadMapTiles: false),
     );
     await tester.pumpAndSettle();
     expect(find.textContaining('MySQL chưa sẵn sàng'), findsWidgets);

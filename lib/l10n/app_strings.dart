@@ -8,7 +8,7 @@ enum AppLanguage { vi, en }
 
 class AppSettingsController extends ChangeNotifier {
   AppSettingsController({
-    ThemeMode themeMode = ThemeMode.system,
+    ThemeMode themeMode = ThemeMode.dark,
     AppLanguage language = AppLanguage.vi,
   }) : _themeMode = themeMode,
        _language = language;
@@ -19,24 +19,67 @@ class AppSettingsController extends ChangeNotifier {
   ThemeMode get themeMode => _themeMode;
   AppLanguage get language => _language;
 
+  // Cài đặt giao diện/ngôn ngữ lưu riêng theo từng tài khoản (trong MySQL).
+  bool _bound = false;
+  ThemeMode _defaultTheme = ThemeMode.dark;
+  AppLanguage _defaultLanguage = AppLanguage.vi;
+
+  /// Gọi khi người dùng đổi Sáng/Tối hoặc ngôn ngữ để lưu vào tài khoản.
+  void Function(ThemeMode theme, AppLanguage language)? onUserPreferenceChanged;
+
+  /// Áp dụng cài đặt của tài khoản vừa đăng nhập (null = đã đăng xuất).
+  void applyUserSettings(Map<String, dynamic>? settings) {
+    if (settings == null) {
+      if (!_bound) return;
+      _bound = false;
+      _themeMode = _defaultTheme;
+      _language = _defaultLanguage;
+      notifyListeners();
+      return;
+    }
+    if (!_bound) {
+      _defaultTheme = _themeMode;
+      _defaultLanguage = _language;
+    }
+    _bound = true;
+    final theme = settings['theme'];
+    final lang = settings['language'];
+    _themeMode = theme == 'light'
+        ? ThemeMode.light
+        : theme == 'dark'
+        ? ThemeMode.dark
+        : _defaultTheme;
+    _language = lang == 'en'
+        ? AppLanguage.en
+        : lang == 'vi'
+        ? AppLanguage.vi
+        : _defaultLanguage;
+    notifyListeners();
+  }
+
+  void _saveForUser() {
+    if (_bound) onUserPreferenceChanged?.call(_themeMode, _language);
+  }
+
   void setThemeMode(ThemeMode mode) {
     if (_themeMode == mode) return;
     _themeMode = mode;
     notifyListeners();
+    _saveForUser();
   }
 
+  /// Chỉ còn 2 chế độ rõ ràng: Sáng <-> Tối.
   void cycleThemeMode() {
-    setThemeMode(switch (_themeMode) {
-      ThemeMode.system => ThemeMode.light,
-      ThemeMode.light => ThemeMode.dark,
-      ThemeMode.dark => ThemeMode.system,
-    });
+    setThemeMode(
+      _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark,
+    );
   }
 
   void setLanguage(AppLanguage language) {
     if (_language == language) return;
     _language = language;
     notifyListeners();
+    _saveForUser();
   }
 
   void toggleLanguage() {
@@ -72,6 +115,7 @@ class AppStrings {
   String get tabMap => isVi ? 'Bản đồ' : 'Map';
   String get tabAlerts => isVi ? 'Cảnh báo' : 'Alerts';
   String get tabWeather => isVi ? 'Thời tiết' : 'Weather';
+  String get tabSettings => isVi ? 'Cài đặt' : 'Settings';
 
   String get refreshDataTooltip => isVi ? 'Làm mới dữ liệu' : 'Refresh data';
   String get serverSettingsTooltip => 'Kết nối máy chủ';
@@ -93,31 +137,40 @@ class AppStrings {
     true => 'Giao diện Sáng / Tối',
     false => 'Light / Dark Theme',
   };
-  String get preferencesTitle => isVi ? 'Tùy chọn hiển thị' : 'Display Settings';
+  String get preferencesTitle =>
+      isVi ? 'Tùy chọn hiển thị' : 'Display Settings';
   String get languageLabel => isVi ? 'Ngôn ngữ' : 'Language';
   String get themeLabel => isVi ? 'Chế độ giao diện' : 'Appearance';
-  String get themeSystem => isVi ? 'Theo hệ thống' : 'System';
+  String get themeSystem => isVi ? 'Mặc định' : 'Default';
   String get themeLight => isVi ? 'Sáng' : 'Light';
   String get themeDark => isVi ? 'Tối' : 'Dark';
 
-  // Tab headings
+  // Tab headings: 0=Thời tiết, 1=Bản đồ, 2=Cảnh báo, 3=Cài đặt
   String headingForTab(int tab) => switch (tab) {
+    0 => isVi ? 'Thời tiết khu vực' : 'Regional Weather',
     1 => isVi ? 'Bản đồ điểm đo' : 'Station Map',
     2 => isVi ? 'Theo dõi cảnh báo' : 'Heat Alerts',
-    3 => isVi ? 'Thời tiết khu vực' : 'Regional Weather',
-    _ => isVi ? 'Môi trường hôm nay' : 'Environment Today',
+    3 => isVi ? 'Cài đặt & Tài khoản' : 'Settings & Account',
+    _ => isVi ? 'Thời tiết khu vực' : 'Regional Weather',
   };
 
   String subtitleForTab(int tab) => switch (tab) {
-    1 => isVi
-        ? 'Chạm ghim để xem nhanh số đo và kết nối'
-        : 'Tap any pin to view live readings and status',
-    2 => isVi
-        ? 'Nhật ký các lần đo vượt ngưỡng an toàn'
-        : 'Log of sensor readings exceeding thresholds',
-    _ => isVi
-        ? 'Giám sát nóng bức · Dữ liệu từ các trạm IoT'
-        : 'Heat Monitoring · Live IoT Telemetry',
+    1 =>
+      isVi
+          ? 'Chạm ghim để xem nhanh số đo và kết nối'
+          : 'Tap any pin to view live readings and status',
+    2 =>
+      isVi
+          ? 'Nhật ký các lần đo vượt ngưỡng an toàn'
+          : 'Log of sensor readings exceeding thresholds',
+    3 =>
+      isVi
+          ? 'Giao diện, ngôn ngữ, hồ sơ tài khoản và thông tin phiên bản'
+          : 'Appearance, language, account profile and app version',
+    _ =>
+      isVi
+          ? 'Giám sát nóng bức · Dữ liệu từ các trạm IoT'
+          : 'Heat Monitoring · Live IoT Telemetry',
   };
 
   String syncedLabel(DateTime? syncedAt, bool hasError) {
@@ -149,8 +202,7 @@ class AppStrings {
 
   String activeCountText(int online) =>
       isVi ? '$online đang hoạt động' : '$online online';
-  String warningCountText(int hot) =>
-      isVi ? '$hot có cảnh báo' : '$hot alerts';
+  String warningCountText(int hot) => isVi ? '$hot có cảnh báo' : '$hot alerts';
   String get autoSyncNote =>
       isVi ? 'Tự động đồng bộ mỗi 15 giây' : 'Auto-syncs every 15 seconds';
 
@@ -321,7 +373,8 @@ class AppStrings {
   String get thresholdScaleSafe => isVi ? '< 32°C An toàn' : '< 32°C Safe';
   String get thresholdScaleCaution =>
       isVi ? '32–38°C Cảnh báo' : '32–38°C Advisory';
-  String get thresholdScaleDanger => isVi ? '≥ 38°C Nguy hiểm' : '≥ 38°C Danger';
+  String get thresholdScaleDanger =>
+      isVi ? '≥ 38°C Nguy hiểm' : '≥ 38°C Danger';
 
   // Station detail screen
   String get refreshStationTooltip =>
@@ -358,9 +411,8 @@ class AppStrings {
   String get forecastEmptyMessage => isVi
       ? 'Máy chủ chưa trả về kết quả dự báo.'
       : 'Server has not returned forecast values yet.';
-  String forecastGeneratedAt(DateTime? dt) => isVi
-      ? 'Tạo lúc ${displayTime(dt)}'
-      : 'Generated ${displayTime(dt)}';
+  String forecastGeneratedAt(DateTime? dt) =>
+      isVi ? 'Tạo lúc ${displayTime(dt)}' : 'Generated ${displayTime(dt)}';
   String get forecastExperimentalFallback => isVi
       ? 'Mô hình thử nghiệm, được huấn luyện bằng dữ liệu mô phỏng.'
       : 'Experimental model trained on simulated data.';
@@ -374,9 +426,8 @@ class AppStrings {
   String get days7 => isVi ? '7 ngày' : '7 days';
   String get historyLoadErrorTitle =>
       isVi ? 'Không tải được lịch sử' : 'Failed to Load History';
-  String get historyEmptyTitle => isVi
-      ? 'Chưa có dữ liệu trong khoảng này'
-      : 'No Data in This Period';
+  String get historyEmptyTitle =>
+      isVi ? 'Chưa có dữ liệu trong khoảng này' : 'No Data in This Period';
   String get historyEmptyMessage => isVi
       ? 'Chọn khoảng thời gian khác hoặc chờ thiết bị gửi dữ liệu.'
       : 'Try another timeframe or wait for the device to send data.';
@@ -409,14 +460,12 @@ class AppStrings {
   String get useMyLocation => isVi ? 'Dùng vị trí của tôi' : 'Use my location';
   String get useStationWeather =>
       isVi ? 'Về thời tiết trạm' : 'Use station weather';
-  String get refreshWeather =>
-      isVi ? 'Làm mới thời tiết' : 'Refresh weather';
+  String get refreshWeather => isVi ? 'Làm mới thời tiết' : 'Refresh weather';
   String weatherLoadErrorTitle(String label) => isVi
       ? 'Chưa tải được thời tiết tại $label'
       : 'Unable to load weather at $label';
-  String get cachedWeatherNotice => isVi
-      ? 'Đang hiển thị lần tải gần nhất.'
-      : 'Showing last loaded weather.';
+  String get cachedWeatherNotice =>
+      isVi ? 'Đang hiển thị lần tải gần nhất.' : 'Showing last loaded weather.';
   String get currentLabel => isVi ? 'Hiện tại' : 'Now';
   String get rainChance => isVi ? 'Khả năng mưa' : 'Rain chance';
   String rainChanceUntil(String time) =>
@@ -429,9 +478,8 @@ class AppStrings {
       isVi ? 'TP. Hồ Chí Minh · mặc định' : 'Ho Chi Minh City · default';
   String get forecastCardTitle =>
       isVi ? 'Dự báo nóng bức 5 giờ tới' : '5-Hour Heat Forecast';
-  String get forecastCardSubtitle => isVi
-      ? 'Mô hình LSTM thử nghiệm · Số đo ESP32'
-      : 'Experimental LSTM · ESP32 Telemetry';
+  String get forecastCardSubtitle =>
+      isVi ? 'Mô hình LSTM · Số đo ESP32' : 'LSTM Model · ESP32 Telemetry';
   String get loadingForecast =>
       isVi ? 'Đang tải dự báo LSTM…' : 'Loading LSTM forecast…';
   String get noStationForForecast => isVi
@@ -447,9 +495,8 @@ class AppStrings {
       : 'Manual origin or my current location';
   String get routeOriginLabel => isVi ? 'Điểm đi' : 'Origin';
   String get routeDestLabel => isVi ? 'Điểm đến' : 'Destination';
-  String get routeCoordHint => isVi
-      ? 'Địa chỉ hoặc vĩ độ, kinh độ'
-      : 'Address or latitude, longitude';
+  String get routeCoordHint =>
+      isVi ? 'Địa chỉ hoặc vĩ độ, kinh độ' : 'Address or latitude, longitude';
   String get routeOriginDefaultMsg => isVi
       ? 'Điểm đi mặc định là vị trí hiện tại. Có thể sửa lại; tọa độ chỉ được gửi khi bấm Tìm đường.'
       : 'Default origin is your location. Editable; coordinates are sent only on search.';
@@ -477,16 +524,16 @@ class AppStrings {
   String get routeRecommended =>
       isVi ? 'Tuyến phù hợp nhất' : 'Best Recommended';
   String get routeShortest => isVi ? 'Tuyến ngắn nhất' : 'Shortest Route';
-  String get routeLowestRisk => isVi
-      ? 'Tuyến ít nguy cơ nóng bức và mưa'
-      : 'Lowest Heat & Rain Risk';
+  String get routeLowestRisk =>
+      isVi ? 'Tuyến ít nguy cơ nóng bức và mưa' : 'Lowest Heat & Rain Risk';
   String get routeUnavailable => isVi
       ? 'Chưa đủ dữ liệu nóng bức và mưa để xếp hạng'
       : 'Insufficient heat and rain data to rank';
   String get sameAsRecommended =>
       isVi ? 'Trùng với tuyến phù hợp nhất' : 'Same as recommended route';
   String get viewOnMap => isVi ? 'Xem trên bản đồ' : 'Show on map';
-  String get viewingOnMap => isVi ? 'Đang hiển thị trên bản đồ' : 'Shown on map';
+  String get viewingOnMap =>
+      isVi ? 'Đang hiển thị trên bản đồ' : 'Shown on map';
   String otherRoutesLabel(int count) =>
       isVi ? 'Tuyến khác ($count)' : 'Other routes ($count)';
   String get segmentDetailsTitle => isVi

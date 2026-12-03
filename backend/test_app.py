@@ -163,7 +163,8 @@ class ApiTests(TestCase):
         with patch.object(api, "run_lstm_forecast", return_value=[30, 31, 32, 33, 34]) as model:
             response = self.client.get("/api/sensor/forecast?device_id=A")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json["model_status"], "experimental")
+        self.assertIn(response.json["model_status"], ("experimental", "trained"))
+        self.assertTrue(response.json["model_note"])
         self.assertEqual(len(response.json["hourly"]), 5)
         stamps = [datetime.fromisoformat(row["time"]) for row in response.json["hourly"]]
         self.assertEqual(stamps[1]-stamps[0], timedelta(hours=1))
@@ -631,6 +632,101 @@ class ApiTests(TestCase):
             self.assertEqual(ok.status_code, 200)
             self.assertTrue(ok.json["available"])
             self.assertEqual(ok.json["metrics"]["overall"]["r2"], 0.95)
+
+    def test_mqtt_hardware_diagnostics_are_persisted_without_requiring_sht31_reading(self):
+        self.cursor.fetchone.return_value = None
+        payload = {
+            "device_id": "ESP32_DIAG",
+            "lte": "ONLINE",
+            "gps_valid": False,
+            "satellites": 0,
+            "location_source": "gps",
+            "uptime_s": 120,
+            "free_heap": 210000,
+            "hw": {
+                "sht31": {"ok": False, "temp": None, "hum": None},
+                "oled": {"ok": True},
+                "sim4g": {"ok": True, "sim_ready": True, "sim_status": "READY", "lte": True, "mqtt": True, "csq": 21, "model": "A7680C-LANS"},
+                "gps": {"ok": True, "receiving": True, "fix": False, "sats": 0, "hdop": None, "rx_bytes": 512},
+                "uv": {"ok": True, "index": 0.0, "mv": 12, "spread_mv": 10},
+                "rain": {"ok": True, "raining": False, "ao": 4090, "do_low": False, "spread": 14},
+            },
+        }
+        api.on_message(None, None, MagicMock(payload=api.json.dumps(payload).encode("utf-8")))
+        calls = [call.args for call in self.cursor.execute.call_args_list]
+        self.assertTrue(any("INSERT INTO devices" in sql for sql, *_ in calls))
+        self.assertFalse(any("INSERT INTO sensor_logs" in sql for sql, *_ in calls))
+        diag_calls = [call for call in calls if "INSERT INTO device_diagnostics" in call[0]]
+        self.assertEqual(len(diag_calls), 1)
+        stored = api.json.loads(diag_calls[0][1][1])
+        self.assertFalse(stored["components"]["sht31"]["ok"])
+        self.assertTrue(stored["components"]["oled"]["ok"])
+        self.assertEqual(stored["components"]["sim4g"]["csq"], 21)
+        self.connection.commit.assert_called_once()
+
+    def test_mqtt_full_esp32_payload_saves_sensor_log_and_diagnostics(self):
+        device = self.saved_device() | dict(location_source="gps", location_pending=False)
+        payload = {
+            "device_id": "A",
+            "temperature": 31.8,
+            "humidity": 62.0,
+            "uv_index": 0.0,
+            "uv_mv": 18,
+            "rain_detected": False,
+            "rain_ao": 4085,
+            "lte": "ONLINE",
+            "gps_valid": True,
+            "satellites": 7,
+            "latitude": 10.77,
+            "longitude": 106.70,
+            "location_source": "gps",
+            "uptime_s": 300,
+            "free_heap": 205000,
+            "hw": {
+                "sht31": {"ok": True, "temp": 31.8, "hum": 62.0},
+                "oled": {"ok": True},
+                "sim4g": {"ok": True, "sim_ready": True, "sim_status": "READY", "lte": True, "mqtt": True, "csq": 24, "model": "A7680C-LANS"},
+                "gps": {"ok": True, "receiving": True, "fix": True, "sats": 7, "hdop": 1.3, "rx_bytes": 4096},
+                "uv": {"ok": True, "index": 0.0, "mv": 18, "spread_mv": 12},
+                "rain": {"ok": True, "raining": False, "ao": 4085, "do_low": False, "spread": 16},
+            },
+        }
+        self.mqtt_reading_parameters(payload, device)
+        calls = [call.args for call in self.cursor.execute.call_args_list]
+        self.assertTrue(any("INSERT INTO device_diagnostics" in sql for sql, *_ in calls))
+
+    def test_device_list_serializes_hardware_diagnostics_and_online_status(self):
+        diag_payload = api.json.dumps({
+            "uptime_s": 420,
+            "free_heap": 198000,
+            "uv_index": 0.0,
+            "uv_mv": 10,
+            "rain_detected": False,
+            "rain_ao": 4092,
+            "lte": "ONLINE",
+            "components": {
+                "sht31": {"ok": True, "temp": 31.0, "hum": 60.0},
+                "oled": {"ok": True},
+                "sim4g": {"ok": True, "sim_ready": True, "sim_status": "READY", "lte": True, "mqtt": True, "csq": 20, "model": "A7680C-LANS"},
+                "gps": {"ok": True, "receiving": True, "fix": False, "sats": 0, "hdop": None, "rx_bytes": 1200},
+                "uv": {"ok": True, "index": 0.0, "mv": 10, "spread_mv": 8},
+                "rain": {"ok": True, "raining": False, "ao": 4092, "do_low": False, "spread": 10},
+            },
+        })
+        self.cursor.fetchall.side_effect = [
+            [dict(device_id="ESP32_01", name="Trạm 1", enabled=1, latitude=None, longitude=None,
+                  diagnostics_json=diag_payload, diagnostics_updated_at=self.now)],
+            [],
+        ]
+        response = self.client.get("/api/devices")
+        self.assertEqual(response.status_code, 200)
+        item = response.json[0]
+        self.assertTrue(item["is_online"])
+        self.assertIsNotNone(item["hardware"])
+        self.assertEqual(item["hardware"]["uptime_s"], 420)
+        self.assertEqual(item["hardware"]["free_heap"], 198000)
+        self.assertTrue(item["hardware"]["components"]["oled"]["ok"])
+        self.assertEqual(item["hardware"]["components"]["sim4g"]["model"], "A7680C-LANS")
 
 if __name__ == "__main__":
     main()

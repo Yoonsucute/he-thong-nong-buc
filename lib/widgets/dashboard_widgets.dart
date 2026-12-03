@@ -73,11 +73,7 @@ BoxDecoration elevatedCardDecoration(
   borderRadius: BorderRadius.circular(radius),
   border: Border.all(color: borderColor ?? hw.cardBorder),
   boxShadow: [
-    BoxShadow(
-      color: hw.cardShadow,
-      blurRadius: 18,
-      offset: const Offset(0, 6),
-    ),
+    BoxShadow(color: hw.cardShadow, blurRadius: 18, offset: const Offset(0, 6)),
   ],
 );
 

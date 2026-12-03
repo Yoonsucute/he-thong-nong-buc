@@ -98,9 +98,7 @@ window.HeatWatchLocation = (() => {
     map = targetMap;
     onLocate = locatedCallback;
     const invitation = $("location-invitation");
-    let invited = false;
-    try { invited = sessionStorage.getItem("heatwatch.location.invited") === "1"; } catch (_) {}
-    if (!invited) { invitation.hidden = false; invitation.showModal(); }
+    invitation.hidden = true;
     $("enable-user-location").addEventListener("click", () => { void requestPosition(); });
     function defer() {
       pending?.cancel();
@@ -126,6 +124,12 @@ window.HeatWatchLocation = (() => {
       return container;
     };
     control.addTo(map);
+    // Tự động định vị người dùng ngay khi vừa mở trang
+    setTimeout(() => {
+      void requestPosition({ focusMap: false }).then((pos) => {
+        if (pos) window.HeatWatchWeather?.setUserPosition?.(pos);
+      });
+    }, 250);
   }
   return { init, getPosition, requestPosition };
 })();

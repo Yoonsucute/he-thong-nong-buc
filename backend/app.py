@@ -14,12 +14,21 @@ from flask_cors import CORS
 import pymysql
 try:
     from .admin_auth import admin_required, init_admin_auth
-    from .rain_routes import init_rain_routes
+    from .alerts_notifier import dispatch_alert_async, personalize_advisory
+    from . import email_otp
+    from .email_otp import email_otp_api, load_env_file
+    from .user_accounts import email_registered, init_user_accounts, reset_password_for
+    from .rain_routes import http_json, init_rain_routes
     from .weather import weather_api
 except ImportError:
     from admin_auth import admin_required, init_admin_auth
-    from rain_routes import init_rain_routes
+    from alerts_notifier import dispatch_alert_async, personalize_advisory
+    import email_otp
+    from email_otp import email_otp_api, load_env_file
+    from user_accounts import email_registered, init_user_accounts, reset_password_for
+    from rain_routes import http_json, init_rain_routes
     from weather import weather_api
+load_env_file()
 try:
     from .ml.ml_service import calculate_heat_index, run_lstm_forecast, ForecastUnavailable
 except ImportError:
@@ -28,6 +37,7 @@ except ImportError:
 app = Flask(__name__, instance_path=str(Path(__file__).resolve().parent / "instance"))
 init_admin_auth(app)
 app.register_blueprint(weather_api)
+app.register_blueprint(email_otp_api)
 app.logger.setLevel(os.getenv("LOG_LEVEL", "INFO"))
 app.json.ensure_ascii = False
 CORS(app, resources={r"/api/*": {"origins": os.getenv("CORS_ORIGINS", "*").split(",")}})
@@ -43,6 +53,10 @@ MQTT_BROKER = os.getenv("MQTT_BROKER", "broker.emqx.io")
 MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
 MQTT_TOPIC = os.getenv("MQTT_TOPIC", "iot/heatindex/tien01/data")
 ONLINE_SECONDS = int(os.getenv("DEVICE_ONLINE_SECONDS", "120"))
+# Tai khoan app Flutter: moi tai khoan mot luong du lieu rieng trong MySQL.
+init_user_accounts(app, DB_CONFIG)
+email_otp.account_exists = email_registered
+email_otp.apply_password_reset = reset_password_for
 LOCATION_MAX_AGE_SECONDS = 600
 LOCATION_SOURCES = ("manual", "lbs", "gnss", "gps", "unknown")
 GPS_SOURCES = ("gps", "atgm336h", "gps_atgm336h", "atgm336h_gps")
@@ -56,6 +70,12 @@ mqtt_client = None
 
 def publish_realtime_alert(payload):
     """Đẩy cảnh báo vượt ngưỡng tức thời tới tất cả client đang mở SSE."""
+    publish_realtime_event("alert", payload)
+
+
+def publish_realtime_event(event, payload):
+    """Đẩy một sự kiện SSE (alert / reading) tới tất cả client đang mở luồng."""
+    payload = (event, payload)
     with _alert_lock:
         subscribers = list(_alert_subscribers)
     for subscriber in subscribers:
@@ -109,6 +129,11 @@ def ensure_schema(connection):
                 gps_valid BOOLEAN NULL, satellites TINYINT UNSIGNED NULL, gps_reported_at DATETIME NULL,
                 created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+                ) CHARACTER SET utf8mb4""")
+            cursor.execute("""CREATE TABLE IF NOT EXISTS device_diagnostics (
+                device_id VARCHAR(100) PRIMARY KEY,
+                payload TEXT NOT NULL,
+                updated_at DATETIME NOT NULL
                 ) CHARACTER SET utf8mb4""")
             # Add only missing columns, including on installations with old tables.
             cursor.execute("SHOW COLUMNS FROM devices LIKE 'location_pending'")
@@ -280,9 +305,155 @@ def health():
     return jsonify(status="ok", server_time=datetime.now(LOCAL_TZ).isoformat(timespec="seconds"),
                    mqtt_connected=bool(mqtt_client and mqtt_client.is_connected()))
 
+def _clean_number(value, minimum=-1e9, maximum=1e9):
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        parsed = float(value)
+    except (ValueError, TypeError):
+        return None
+    if not math.isfinite(parsed) or not (minimum <= parsed <= maximum):
+        return None
+    return parsed
+
+
+def _clean_int(value, minimum=0, maximum=2_000_000_000):
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        parsed = int(value)
+    except (ValueError, TypeError):
+        return None
+    return parsed if minimum <= parsed <= maximum else None
+
+
+def _clean_bool(value):
+    return value if isinstance(value, bool) else None
+
+
+def _clean_text(value, max_len=64):
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return text[:max_len] if text else None
+
+
+def extract_hardware_diagnostics(data):
+    """Chuẩn hóa thông tin chẩn đoán phần cứng ESP32 từ bản tin MQTT."""
+    if not isinstance(data, dict):
+        return None
+    diag_keys = ("hw", "uv_index", "uv_mv", "rain_detected", "rain_ao", "lte", "uptime_s", "free_heap")
+    if not any(key in data for key in diag_keys):
+        return None
+
+    raw_hw = data.get("hw") if isinstance(data.get("hw"), dict) else {}
+    components = {}
+
+    if isinstance(raw_hw.get("sht31"), dict):
+        s = raw_hw["sht31"]
+        components["sht31"] = {
+            "ok": _clean_bool(s.get("ok")),
+            "temp": _clean_number(s.get("temp"), -80, 100),
+            "hum": _clean_number(s.get("hum"), 0, 100),
+        }
+
+    if isinstance(raw_hw.get("oled"), dict):
+        o = raw_hw["oled"]
+        components["oled"] = {"ok": _clean_bool(o.get("ok"))}
+
+    if isinstance(raw_hw.get("sim4g"), dict):
+        m = raw_hw["sim4g"]
+        components["sim4g"] = {
+            "ok": _clean_bool(m.get("ok")),
+            "sim_ready": _clean_bool(m.get("sim_ready")),
+            "sim_status": _clean_text(m.get("sim_status"), 32),
+            "lte": _clean_bool(m.get("lte")),
+            "mqtt": _clean_bool(m.get("mqtt")),
+            "csq": _clean_int(m.get("csq"), 0, 99),
+            "model": _clean_text(m.get("model"), 64),
+        }
+
+    if isinstance(raw_hw.get("gps"), dict):
+        g = raw_hw["gps"]
+        components["gps"] = {
+            "ok": _clean_bool(g.get("ok")),
+            "receiving": _clean_bool(g.get("receiving")),
+            "fix": _clean_bool(g.get("fix")),
+            "sats": _clean_int(g.get("sats"), 0, 99),
+            "hdop": _clean_number(g.get("hdop"), 0, 100),
+            "rx_bytes": _clean_int(g.get("rx_bytes"), 0, 2_000_000_000),
+        }
+
+    if isinstance(raw_hw.get("uv"), dict):
+        u = raw_hw["uv"]
+        components["uv"] = {
+            "ok": _clean_bool(u.get("ok")),
+            "index": _clean_number(u.get("index"), 0, 30),
+            "mv": _clean_int(u.get("mv"), 0, 5000),
+            "spread_mv": _clean_int(u.get("spread_mv"), 0, 5000),
+        }
+
+    if isinstance(raw_hw.get("rain"), dict):
+        r = raw_hw["rain"]
+        components["rain"] = {
+            "ok": _clean_bool(r.get("ok")),
+            "raining": _clean_bool(r.get("raining")),
+            "ao": _clean_int(r.get("ao"), 0, 4095),
+            "do_low": _clean_bool(r.get("do_low")),
+            "spread": _clean_int(r.get("spread"), 0, 4095),
+        }
+
+    if isinstance(raw_hw.get("dust"), dict):
+        d = raw_hw["dust"]
+        components["dust"] = {
+            "ok": _clean_bool(d.get("ok")),
+            "raw": _clean_int(d.get("raw"), 0, 4095),
+            "spread": _clean_int(d.get("spread"), 0, 4095),
+            "voltage": _clean_number(d.get("voltage"), 0, 10),
+            "ug_m3": _clean_number(d.get("ug_m3"), 0, 5000),
+        }
+
+    return {
+        "uptime_s": _clean_int(data.get("uptime_s"), 0, 2_000_000_000),
+        "free_heap": _clean_int(data.get("free_heap"), 0, 16_000_000),
+        "uv_index": _clean_number(data.get("uv_index"), 0, 30),
+        "uv_mv": _clean_int(data.get("uv_mv"), 0, 5000),
+        "rain_detected": _clean_bool(data.get("rain_detected")),
+        "rain_ao": _clean_int(data.get("rain_ao"), 0, 4095),
+        "lte": _clean_text(data.get("lte"), 16),
+        "components": components,
+    }
+
+
+def hardware_json(row):
+    raw = row.get("diagnostics_json")
+    if not raw:
+        return None
+    try:
+        parsed = raw if isinstance(raw, dict) else json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    return {
+        "reported_at": iso_datetime(row.get("diagnostics_updated_at")),
+        "uptime_s": parsed.get("uptime_s"),
+        "free_heap": parsed.get("free_heap"),
+        "uv_index": parsed.get("uv_index"),
+        "uv_mv": parsed.get("uv_mv"),
+        "rain_detected": parsed.get("rain_detected"),
+        "rain_ao": parsed.get("rain_ao"),
+        "lte": parsed.get("lte"),
+        "components": parsed.get("components") if isinstance(parsed.get("components"), dict) else {},
+    }
+
+
 def load_devices():
     with database() as connection, connection.cursor() as cursor:
-        cursor.execute("SELECT * FROM devices ORDER BY enabled DESC, name, device_id")
+        cursor.execute("""SELECT d.*, diag.payload AS diagnostics_json, diag.updated_at AS diagnostics_updated_at
+            FROM devices d
+            LEFT JOIN device_diagnostics diag ON d.device_id = diag.device_id
+            ORDER BY d.enabled DESC, d.name, d.device_id""")
         records = cursor.fetchall()
         cursor.execute("""SELECT s.* FROM sensor_logs s INNER JOIN
             (SELECT device_id, MAX(id) id FROM sensor_logs GROUP BY device_id) latest ON s.id=latest.id""")
@@ -291,14 +462,16 @@ def load_devices():
     for row in records:
         latest = readings.get(row["device_id"])
         seen = max(filter(None, (local_datetime(latest["created_at"]) if latest else None,
-                                 local_datetime(row.get("gps_reported_at")))), default=None)
+                                 local_datetime(row.get("gps_reported_at")),
+                                 local_datetime(row.get("diagnostics_updated_at")))), default=None)
         output.append({"device_id": row["device_id"], "name": row["name"], "enabled": bool(row["enabled"]),
                        **location_json(row, now),
                        **gps_json(row),
                        "location_pending": bool(row.get("location_pending", False)),
                        "last_seen": iso_datetime(seen),
                        "is_online": bool(row["enabled"] and seen and 0 <= (now-seen).total_seconds() <= ONLINE_SECONDS),
-                       "latest": latest})
+                       "latest": latest,
+                       "hardware": hardware_json(row)})
     return output
 
 
@@ -441,9 +614,10 @@ def alerts_stream():
                 except queue.Empty:
                     yield ": keepalive\n\n"
                     continue
+                event, payload = payload
                 if device_id and payload.get("device_id") != device_id:
                     continue
-                yield f"event: alert\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                yield f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
         finally:
             with _alert_lock:
                 _alert_subscribers.discard(subscriber)
@@ -455,21 +629,152 @@ def alerts_stream():
     }
     return Response(stream_with_context(generate()), mimetype="text/event-stream", headers=headers)
 
-@app.get("/api/model/metrics")
-def model_metrics():
+def load_model_evaluation_report():
     metrics_file = Path(__file__).resolve().parent / "ml" / "evaluation_metrics.json"
     if not metrics_file.is_file():
+        return None
+    try:
+        report = json.loads(metrics_file.read_text(encoding="utf-8"))
+        if not isinstance(report, dict) or "metrics" not in report:
+            return None
+        return report
+    except (OSError, ValueError):
+        return None
+
+
+def forecast_model_metadata():
+    report = load_model_evaluation_report()
+    if not report or report.get("source") == "synthetic":
+        return (
+            "experimental",
+            "Mô hình hiện tại được huấn luyện bằng dữ liệu mô phỏng; cần đánh giá bằng dữ liệu thực tế.",
+        )
+    overall = (report.get("metrics") or {}).get("overall") or {}
+    source_label = "dữ liệu lịch sử CSV" if report.get("source") == "csv" else "dữ liệu cảm biến MySQL"
+    mae = overall.get("mae")
+    rmse = overall.get("rmse")
+    r2 = overall.get("r2")
+    if all(isinstance(v, (int, float)) for v in (mae, rmse, r2)):
+        note = f"Mô hình LSTM đã huấn luyện bằng {source_label} (MAE {mae:.2f} °C · RMSE {rmse:.2f} °C · R² {r2:.2f})."
+    else:
+        note = f"Mô hình LSTM đã huấn luyện bằng {source_label}."
+    return "trained", note
+
+
+@app.get("/api/model/metrics")
+def model_metrics():
+    report = load_model_evaluation_report()
+    if report is None:
         return jsonify(
             available=False,
             message="Chưa có báo cáo đánh giá. Chạy train_model.py để tạo chỉ số MAE, RMSE và R².",
         )
-    try:
-        report = json.loads(metrics_file.read_text(encoding="utf-8"))
-        if not isinstance(report, dict) or "metrics" not in report:
-            raise ValueError("Invalid metrics file")
-        return jsonify(available=True, **report)
-    except (OSError, ValueError):
-        return jsonify(available=False, message="Không đọc được tệp evaluation_metrics.json.")
+    return jsonify(available=True, **report)
+
+
+def impute_missing_hours(rows, latest):
+    """Bù các giờ khuyết trong chuỗi 12 giờ bằng nội suy ngắn hoặc Open-Meteo tại tọa độ thiết bị."""
+    if not latest:
+        return rows, 0
+    seen = local_datetime(latest.get("created_at"))
+    if not seen:
+        return rows, 0
+    end_hour = seen.replace(minute=0, second=0, microsecond=0)
+    target_hours = [end_hour - timedelta(hours=i) for i in range(12)]
+
+    by_hour = {}
+    for row in rows or []:
+        h = local_datetime(row.get("hour"))
+        if h is not None:
+            by_hour[h.replace(minute=0, second=0, microsecond=0)] = row
+
+    if all(h in by_hour for h in target_hours):
+        return [by_hour[h] for h in target_hours], 0
+
+    # Bước 1: kéo Open-Meteo past_days=2 nếu thiết bị có tọa độ để bù các khoảng trống dài
+    om_by_hour = {}
+    lat, lon = latest.get("latitude"), latest.get("longitude")
+    if lat is not None and lon is not None:
+        try:
+            data = http_json(
+                app.config.get("OPEN_METEO_URL", "https://api.open-meteo.com/v1/forecast"),
+                params={
+                    "latitude": f"{float(lat):.4f}",
+                    "longitude": f"{float(lon):.4f}",
+                    "hourly": "temperature_2m,relative_humidity_2m",
+                    "past_days": 2,
+                    "forecast_days": 1,
+                    "timezone": "Asia/Ho_Chi_Minh",
+                },
+                provider="imputation",
+                ttl=600,
+            )
+            hourly = (data or {}).get("hourly") or {}
+            for t_str, t_val, h_val in zip(
+                hourly.get("time") or [],
+                hourly.get("temperature_2m") or [],
+                hourly.get("relative_humidity_2m") or [],
+            ):
+                if t_val is None or h_val is None:
+                    continue
+                dt = datetime.fromisoformat(t_str).replace(tzinfo=LOCAL_TZ)
+                om_by_hour[dt] = (float(t_val), float(h_val))
+        except Exception:
+            om_by_hour = {}
+
+    # Tính sai lệch (offset) trung bình giữa cảm biến và Open-Meteo tại các giờ trùng nhau
+    t_diffs, h_diffs = [], []
+    for h, row in by_hour.items():
+        if h in om_by_hour and row.get("temperature") is not None and row.get("humidity") is not None:
+            om_t, om_h = om_by_hour[h]
+            t_diffs.append(float(row["temperature"]) - om_t)
+            h_diffs.append(float(row["humidity"]) - om_h)
+    t_offset = sum(t_diffs) / len(t_diffs) if t_diffs else 0.0
+    h_offset = sum(h_diffs) / len(h_diffs) if h_diffs else 0.0
+
+    filled = []
+    imputed_count = 0
+    for h in target_hours:
+        if h in by_hour:
+            filled.append(by_hour[h])
+        elif h in om_by_hour:
+            om_t, om_h = om_by_hour[h]
+            adj_t = round(om_t + t_offset, 1)
+            adj_h = round(max(0.0, min(100.0, om_h + h_offset)), 1)
+            filled.append({
+                "hour": h.strftime("%Y-%m-%d %H:00:00"),
+                "temperature": adj_t,
+                "humidity": adj_h,
+                "heat_index": calculate_heat_index(adj_t, adj_h),
+                "imputed": True,
+            })
+            imputed_count += 1
+        else:
+            filled.append(None)
+
+    # Bước 2: nội suy tuyến tính cho khoảng trống nhỏ còn sót lại nếu có hai đầu mút
+    for idx in range(len(filled)):
+        if filled[idx] is not None:
+            continue
+        left = next((j for j in range(idx - 1, -1, -1) if filled[j] is not None), None)
+        right = next((j for j in range(idx + 1, len(filled)) if filled[j] is not None), None)
+        if left is not None and right is not None and (right - left) <= 3:
+            ratio = (idx - left) / (right - left)
+            l_hi = float(filled[left].get("heat_index") or calculate_heat_index(float(filled[left]["temperature"]), float(filled[left]["humidity"])))
+            r_hi = float(filled[right].get("heat_index") or calculate_heat_index(float(filled[right]["temperature"]), float(filled[right]["humidity"])))
+            interp_hi = round(l_hi + ratio * (r_hi - l_hi), 1)
+            filled[idx] = {
+                "hour": target_hours[idx].strftime("%Y-%m-%d %H:00:00"),
+                "temperature": filled[left].get("temperature"),
+                "humidity": filled[left].get("humidity"),
+                "heat_index": interp_hi,
+                "imputed": True,
+            }
+            imputed_count += 1
+
+    if any(item is None for item in filled):
+        return rows, 0
+    return filled, imputed_count
 
 
 @app.get("/api/sensor/forecast")
@@ -477,6 +782,11 @@ def get_ai_forecast():
     device_id = request.args.get("device_id")
     if device_id:
         valid_device_id(device_id)
+    allow_imputation = (
+        request.args.get("allow_imputation") == "1"
+        or os.getenv("FORECAST_IMPUTATION", "0") == "1"
+    )
+    age_param = request.args.get("age")
     with database() as connection, connection.cursor() as cursor:
         if not device_id:
             cursor.execute("SELECT device_id FROM sensor_logs ORDER BY id DESC LIMIT 1")
@@ -491,13 +801,31 @@ def get_ai_forecast():
         rows = cursor.fetchall()
         cursor.execute("SELECT * FROM sensor_logs WHERE device_id=%s ORDER BY id DESC LIMIT 1", (device_id,))
         latest = cursor.fetchone()
+
+    imputed_hours = 0
+    if allow_imputation and latest:
+        rows, imputed_hours = impute_missing_hours(rows, latest)
+
     hourly = forecast_hourly(rows, latest)
     predictions = [point["heat_index"] for point in hourly]
     level, warning = warning_for(max(predictions))
-    return jsonify(device_id=device_id, current_heat_index=reading_json(latest)["heat_index"],
-                   forecast_next_5_hours=predictions, hourly=hourly, warning_status=warning,
-                   warning_level=level, generated_at=datetime.now(LOCAL_TZ).isoformat(timespec="seconds"),
-                   model_status="experimental", model_note="Mô hình hiện tại được huấn luyện bằng dữ liệu mô phỏng; cần đánh giá bằng dữ liệu thực tế.")
+    model_status, model_note = forecast_model_metadata()
+    payload = dict(
+        device_id=device_id,
+        current_heat_index=reading_json(latest)["heat_index"],
+        forecast_next_5_hours=predictions,
+        hourly=hourly,
+        warning_status=warning,
+        warning_level=level,
+        generated_at=datetime.now(LOCAL_TZ).isoformat(timespec="seconds"),
+        model_status=model_status,
+        model_note=model_note,
+        imputed_hours=imputed_hours,
+        data_source="sensor+open_meteo_imputation" if imputed_hours > 0 else "sensor",
+    )
+    if age_param is not None:
+        payload["advisory"] = personalize_advisory(heat_index=max(predictions), age=age_param)
+    return jsonify(**payload)
 
 
 def forecast_hourly(rows, latest):
@@ -638,6 +966,14 @@ def on_message(client, userdata, msg):
             if is_gps:
                 cursor.execute("UPDATE devices SET gps_valid=%s,satellites=%s,gps_reported_at=%s WHERE device_id=%s",
                                (gps_valid, satellites, received_at_db, device_id))
+            diagnostics = extract_hardware_diagnostics(data)
+            if diagnostics is not None:
+                cursor.execute(
+                    """INSERT INTO device_diagnostics (device_id, payload, updated_at)
+                    VALUES (%s, %s, %s)
+                    ON DUPLICATE KEY UPDATE payload=VALUES(payload), updated_at=VALUES(updated_at)""",
+                    (device_id, json.dumps(diagnostics, ensure_ascii=False), received_at_db),
+                )
             alert_event = None
             if has_reading:
                 hi = calculate_heat_index(temperature, humidity)
@@ -665,6 +1001,13 @@ def on_message(client, userdata, msg):
             connection.commit()
             if alert_event is not None:
                 publish_realtime_alert(alert_event)
+                dispatch_alert_async(device_id, alert_event)
+            else:
+                # Mọi bản tin khác: báo cho giao diện tải lại số đo & chẩn đoán phần cứng ngay.
+                publish_realtime_event("reading", {
+                    "device_id": device_id,
+                    "received_at": received_at.isoformat(timespec="seconds"),
+                })
             app.logger.info("MQTT saved device=%s location=%s pending=%s received_at=%s",
                             device_id, source, pending, received_at.isoformat())
     except (ValueError, TypeError, AttributeError, ApiError, pymysql.MySQLError):
