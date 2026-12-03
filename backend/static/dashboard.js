@@ -12,7 +12,7 @@
     filters: { limit: "500", start: "", end: "", hours: publicView ? 3 : 12, date: "" }, map: null, markers: null, thermalLayer: null, showThermal: true,
     activeThermalPoint: null,
     deviceMarkers: new Map(), hasFittedLocations: false, search: "",
-    alertSource: null, alertSound: false, alertNotify: false, alertBannerTimer: null,
+    alertSource: null, alertSound: false, alertNotify: false,
   };
   const timeZone = "Asia/Ho_Chi_Minh";
   const clockFormat = new Intl.DateTimeFormat("vi-VN", { timeZone, hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
@@ -1023,27 +1023,6 @@
       setTimeout(() => { ctx.close?.().catch(() => {}); }, 700);
     } catch (_) { /* ignore audio errors */ }
   }
-  function showRealtimeAlertBanner(reading) {
-    const banner = $("realtime-alert-banner");
-    if (!banner) return;
-    const level = warning(reading);
-    banner.className = `realtime-alert-banner ${level.level}`;
-    const badgeEl = $("realtime-alert-badge");
-    if (badgeEl) {
-      badgeEl.textContent = level.label;
-      badgeEl.className = `badge-status ${level.level}`;
-    }
-    const stationLabel = reading.device_name && reading.device_name !== reading.device_id
-      ? `${reading.device_name} (${reading.device_id})`
-      : reading.device_id;
-    $("realtime-alert-title").textContent = `${stationLabel} · Heat Index ${measure(reading.heat_index, " °C")}`;
-    $("realtime-alert-body").textContent = `Nhiệt độ ${measure(reading.temperature, " °C")} · Độ ẩm ${measure(reading.humidity, "%")}. Vừa nhận trực tiếp từ ESP32.`;
-    $("realtime-alert-time").textContent = timeText(reading.created_at);
-    banner.dataset.deviceId = reading.device_id || "";
-    banner.hidden = false;
-    clearTimeout(state.alertBannerTimer);
-    state.alertBannerTimer = setTimeout(() => { banner.hidden = true; }, 10000);
-  }
   const ALERT_POPUP_INTERVAL_MS = 10 * 60 * 1000;
   const ALERT_POPUP_KEY = "heatwatch.lastAlertPopup";
   function shouldPopAlert(level, now = Date.now()) {
@@ -1074,11 +1053,10 @@
       void navBadge.offsetWidth;
       navBadge.classList.add("pulse");
     }
-    // Popup, tiếng bíp, thông báo trình duyệt: tối đa 10 phút/lần (trừ khi mức cảnh báo tăng lên).
+    // Không hiện thanh cảnh báo nổi. Tiếng bíp, thông báo trình duyệt (nếu bật): tối đa 10 phút/lần (trừ khi mức cảnh báo tăng lên).
     // Danh sách cảnh báo và số trên chuông vẫn cập nhật mỗi lần.
     void refresh();
     if (!shouldPopAlert(warning(reading).level)) return;
-    showRealtimeAlertBanner(reading);
     playAlertBeep(warning(reading).level);
     if (state.alertNotify && "Notification" in window && Notification.permission === "granted") {
       try {
@@ -1556,18 +1534,6 @@
     btn.setAttribute("aria-pressed", String(state.alertNotify));
     btn.textContent = state.alertNotify ? "🔔 Thông báo: Bật" : "🔔 Thông báo";
     toast(state.alertNotify ? "Đã bật thông báo trình duyệt cho cảnh báo nóng bức." : "Chưa được cấp quyền thông báo trình duyệt.");
-  });
-  $("realtime-alert-close")?.addEventListener("click", () => {
-    $("realtime-alert-banner").hidden = true;
-    clearTimeout(state.alertBannerTimer);
-  });
-  $("realtime-alert-open")?.addEventListener("click", () => {
-    const targetId = $("realtime-alert-banner")?.dataset?.deviceId;
-    $("realtime-alert-banner").hidden = true;
-    if (targetId && targetId !== state.selectedId) void selectDevice(targetId, false);
-    if (publicView) setPublicTab("alerts", true);
-    else if (adminView) setAdminTab("alerts", true);
-    else $("alerts")?.scrollIntoView({ behavior: "smooth", block: "start" });
   });
   async function loadModelMetrics() {
     const panel = $("model-metrics-panel");

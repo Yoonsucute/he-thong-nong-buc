@@ -204,17 +204,6 @@ body.theme-dark .theme-toggle .icon-moon { display: none; }
 .live-pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: adminDotPulse 1.6s infinite; }
 @keyframes adminDotPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
 .alert-live-controls { display: flex; gap: 8px; flex-wrap: wrap; }
-.realtime-alert-banner {
-  position: fixed; right: 20px; bottom: 20px; z-index: 1200; width: min(370px, calc(100vw - 28px));
-  background: #ffffff; color: #0f2942; border: 1px solid #f59e0b; border-left: 5px solid #f59e0b;
-  border-radius: 16px; padding: 15px 16px; box-shadow: 0 18px 42px rgba(10, 22, 46, 0.28);
-}
-.realtime-alert-banner.danger { border-color: #ef4444; border-left-color: #ef4444; }
-.realtime-alert-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-.realtime-alert-close { border: 0; background: transparent; color: #64748b; font-size: 20px; cursor: pointer; }
-.realtime-alert-banner strong { display: block; font-size: 14px; font-weight: 800; margin-bottom: 4px; }
-.realtime-alert-banner p { font-size: 12px; color: #5b7591; margin: 0 0 12px; }
-.realtime-alert-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 11px; color: #64748b; }
 
 /* ============================================================
    Stitch Midnight Navy Dark Mode for /admin
@@ -274,8 +263,7 @@ body.admin-view.theme-dark .connection {
 }
 body.admin-view.theme-dark .panel,
 body.admin-view.theme-dark .summary-card,
-body.admin-view.theme-dark .reading-card:not(.heat-index),
-body.admin-view.theme-dark .realtime-alert-banner {
+body.admin-view.theme-dark .reading-card:not(.heat-index) {
   background: #131d31 !important;
   border: 1px solid #233352 !important;
   color: #f3f7fd !important;

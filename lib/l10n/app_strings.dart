@@ -163,10 +163,6 @@ class AppStrings {
       isVi
           ? 'Nhật ký các lần đo vượt ngưỡng an toàn'
           : 'Log of sensor readings exceeding thresholds',
-    3 =>
-      isVi
-          ? 'Giao diện, ngôn ngữ, hồ sơ tài khoản và thông tin phiên bản'
-          : 'Appearance, language, account profile and app version',
     _ =>
       isVi
           ? 'Giám sát nóng bức · Dữ liệu từ các trạm IoT'

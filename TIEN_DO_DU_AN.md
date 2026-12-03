@@ -60,7 +60,8 @@ Cập nhật: 03/12/2026 (tối). Dựa trên mã nguồn hiện tại và cấu
 - [x] Bật bù dữ liệu thiếu cho dự báo (`FORECAST_IMPUTATION=1` trong `backend/.env`).
 - [x] Nhãn trạm trên bản đồ app chỉ còn mã thiết bị và nhiệt độ. Web công khai bỏ popup cảnh báo ở góc phải.
 - [x] Vùng nhiệt trên bản đồ (web và app) không còn chồng lên nhau. Bán kính mỗi vùng tối đa 450 m nhưng không quá nửa khoảng cách tới trạm gần nhất, nên mỗi chỗ chỉ mang màu của trạm gần nó nhất. Điểm đang xem thời tiết Open-Meteo chỉ vẽ vòng nét đứt, không tô màu đè lên.
-- [x] Thông báo cảnh báo bật lên (popup web, tiếng bíp, thông báo trình duyệt, SnackBar trên app) tối đa 10 phút một lần cho mọi trạm. Nếu mức cảnh báo tăng lên thì báo ngay. Danh sách trong tab Cảnh báo vẫn cập nhật đầy đủ.
+- [x] Bỏ hẳn thanh/popup cảnh báo nổi ở cả app (SnackBar "△ Cảnh báo nóng · …  Xem") và web (trang công khai lẫn trang quản trị); cảnh báo chỉ hiện trong tab/mục Cảnh báo và số trên chuông. Tiếng bíp và thông báo trình duyệt trên web (chỉ khi người dùng bật) tối đa 10 phút một lần; mức cảnh báo tăng lên thì báo ngay.
+- [x] Tab Cài đặt trong app bỏ tiêu đề "Cài đặt & Tài khoản" và dòng mô tả.
 - [x] Trang quản trị, mục Lịch sử & CSV: có ô chọn thiết bị. Mặc định chọn thiết bị thật (không phải trạm ảo); `/api/devices` có thêm cờ `is_virtual`.
 - [x] Khôi phục tìm kiếm trạm theo tên/mã và lọc (tất cả / online / cảnh báo) trong tab Bản đồ của app. Đây là yêu cầu của đề tài, bị mất khi bỏ tab Điểm đo.
 - [x] Sửa tài liệu: `README.md` (mô hình huấn luyện bằng CSV thật, mô tả tìm đường trên web, các tab app), `firmware/README.md` (sơ đồ chân GPIO32/33 cùng UV, mưa, bụi), `HUONG_DAN_CHAY.md` (dùng `app-release.apk`, thêm phần trạm ảo).
