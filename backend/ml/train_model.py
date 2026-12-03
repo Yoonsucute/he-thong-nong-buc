@@ -40,6 +40,11 @@ try:
 except ImportError:
     sys.path.insert(0, BASE_DIR)
     from ml_service import calculate_heat_index
+try:
+    from ..virtual_devices import LEGACY_PREFIX, VIRTUAL_IDS
+except ImportError:
+    sys.path.insert(0, os.path.dirname(BASE_DIR))
+    from virtual_devices import LEGACY_PREFIX, VIRTUAL_IDS
 
 
 def get_db_config():
@@ -70,10 +75,14 @@ def load_from_mysql(device_id=None):
                     (device_id,),
                 )
             else:
+                # Bỏ số đo của trạm ảo (tool/virtual_devices.py) để mô hình chỉ học dữ liệu thật.
+                placeholders = ",".join(["%s"] * len(VIRTUAL_IDS))
                 cursor.execute(
-                    """SELECT created_at, temperature, humidity, heat_index
+                    f"""SELECT created_at, temperature, humidity, heat_index
                        FROM sensor_logs
-                       ORDER BY created_at ASC, id ASC"""
+                       WHERE device_id NOT IN ({placeholders}) AND device_id NOT LIKE %s
+                       ORDER BY created_at ASC, id ASC""",
+                    (*VIRTUAL_IDS, LEGACY_PREFIX.replace("_", r"\_") + "%"),
                 )
             rows = cursor.fetchall()
     finally:

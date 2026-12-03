@@ -249,8 +249,8 @@ void main() {
       await tester.pump(const Duration(seconds: 15));
       await tester.pumpAndSettle();
       expect(pin, findsOneWidget);
+      // Nhãn trên bản đồ chỉ còn mã thiết bị và nhiệt độ; nguồn vị trí xem ở danh sách/chi tiết.
       expect(find.textContaining('Vị trí gần nhất'), findsWidgets);
-      expect(find.text('GPS ATGM336H'), findsWidgets);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
@@ -443,7 +443,6 @@ void main() {
         MyApp(api: api, autoRefresh: false, loadMapTiles: false),
       );
       await tester.pumpAndSettle();
-      expect(find.text('LBS · Ước lượng'), findsWidgets);
       final pin = find.byKey(const ValueKey('device-pin-ESP32_LBS'));
       await tester.ensureVisible(pin);
       await tester.tap(pin);

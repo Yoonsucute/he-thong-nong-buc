@@ -36,15 +36,32 @@ python tool/manage_admin.py --username admin --replace
 
 Xem thêm [hướng dẫn quản trị](QUAN_TRI.md).
 
-### Thử tìm đường với 8 trạm ảo
+### 8 trạm ảo quanh trạm thật
 
-Khi chưa có nhiều ESP32 thật, chạy script sau trong một cửa sổ PowerShell khác và để nó chạy trong lúc thử (trạm chỉ được dùng khi số đo mới hơn 2 phút):
+Khi mới có 1 ESP32 thật, có thể bật thêm 8 trạm ảo `ESP32_11` … `ESP32_18`. Các trạm này:
+- rải lộn xộn quanh trạm thật, cách khoảng 450 m tới 1,2 km (vẫn trong bán kính 2 km mà chỉ đường dùng), và tự đi theo khi trạm thật đổi chỗ;
+- khi trạm thật đang bật (có số đo trong 2 phút), nhiệt độ và độ ẩm bám theo trạm thật, mỗi trạm lệch nhẹ (±0,6 °C, ±2,5 %). Khi trạm thật tắt thì lấy Open-Meteo tại vị trí từng trạm (gọi lại sau mỗi 10 phút);
+- UV và mưa lấy của trạm thật nếu cảm biến đó hoạt động, không thì lấy Open-Meteo;
+- gửi bản tin giống firmware, đủ trạng thái phần cứng (SHT31, OLED, SIM 4G, GPS, UV, mưa, bụi);
+- hiện trên app và web như trạm thật, kể cả cảnh báo trực tiếp;
+- không gửi Telegram/Zalo, và không được dùng khi huấn luyện lại LSTM.
+
+**Cách 1 – chạy cùng Flask (mặc định trên máy này):** đặt `VIRTUAL_DEVICES=1` trong `backend/.env` rồi khởi động lại Flask. Đặt `0` để tắt. Các tùy chọn khác:
+
+| Biến | Mặc định | Ý nghĩa |
+| --- | --- | --- |
+| `VIRTUAL_AROUND` | trạm thật mới nhất | mã trạm thật làm tâm, ví dụ `ESP32_01` |
+| `VIRTUAL_RADIUS_M` | `1200` | khoảng cách xa nhất tới trạm thật (m) |
+| `VIRTUAL_INTERVAL` | `30` | số giây giữa 2 lượt gửi |
+| `VIRTUAL_CENTER` | (trống) | tâm cố định `vĩ_độ,kinh_độ`, không theo trạm thật |
+
+**Cách 2 – chạy riêng** trong một cửa sổ PowerShell khác:
 
 ```powershell
 python tool/virtual_devices.py
 ```
 
-Dùng `--off` để ẩn 8 trạm ảo khỏi bản đồ, `--purge` để xóa hẳn trạm ảo và số đo của chúng (nên làm trước khi huấn luyện lại LSTM).
+Thêm `--around ESP32_01`, `--radius 2000` hoặc `--center 10.97,106.68` nếu cần. `--off` ẩn trạm ảo khỏi bản đồ; `--purge` xóa hẳn trạm ảo (kể cả các trạm `VIRTUAL_` đời cũ) cùng số đo của chúng.
 
 ## 3. Cài app Android và kết nối
 

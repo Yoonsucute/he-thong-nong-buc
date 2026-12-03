@@ -22,7 +22,7 @@ Cập nhật: 03/12/2026 (tối). Dựa trên mã nguồn hiện tại và cấu
 - [x] Tìm đường xe máy tránh nóng và mưa: tuyến lấy từ Valhalla; nhiệt lấy từ ESP32, rồi LSTM, rồi Open-Meteo; có xếp hạng tuyến.
 - [x] Đăng nhập quản trị: có CSRF, chặn sau 10 lần sai, phiên 8 giờ.
 - [x] Tự nạp `backend/.env` khi khởi động (`backend/env_file.py`).
-- [x] 96 test backend đều qua.
+- [x] 108 test backend đều qua.
 
 ### Website (`/` và `/admin`)
 - [x] Trang công khai: bản đồ vệ tinh (giữ nhãn Hoàng Sa, Trường Sa), danh sách trạm, chi tiết trạm, tình trạng phần cứng.
@@ -44,7 +44,12 @@ Cập nhật: 03/12/2026 (tối). Dựa trên mã nguồn hiện tại và cấu
 - [x] Cảnh báo UV áp dụng chung cho mọi người, không còn theo tuổi.
 - [x] Xóa tuổi / năm sinh.
 - [x] Xóa đăng nhập, đăng ký, quên mật khẩu (OTP Gmail) của người dùng app. Chỉ giữ đăng nhập quản trị `/admin`.
-- [x] Script 8 trạm ảo quanh trung tâm TP.HCM để thử chỉ đường: `python tool/virtual_devices.py`. Dùng `--off` để ẩn, `--purge` để xóa hẳn. Script cũng gửi UV, mưa, bụi giả lập.
+- [x] **8 trạm ảo `ESP32_11`..`ESP32_18` rải lộn xộn quanh trạm thật, cách 450 m – 1,2 km** (`backend/virtual_devices.py`):
+  - Đi theo vị trí GPS của trạm thật. Khi trạm thật đang bật, nhiệt độ và độ ẩm bám theo trạm thật, lệch ±0,6 °C và ±2,5 %. Khi trạm thật tắt thì lấy Open-Meteo tại vị trí từng trạm, cache 10 phút. UV và mưa lấy của trạm thật nếu cảm biến hoạt động, không thì lấy Open-Meteo. Gửi bản tin giống firmware, đủ khối phần cứng.
+  - Hiện trên app/web như trạm thật, kể cả cảnh báo trực tiếp. Không gửi Telegram/Zalo và không được dùng khi huấn luyện LSTM.
+  - Chạy cùng Flask khi có `VIRTUAL_DEVICES=1` (đã bật trong `backend/.env`), hoặc chạy riêng bằng `python tool/virtual_devices.py`.
+  - 8 trạm `VIRTUAL_01..08` đời đầu đã được ẩn, vẫn giữ lịch sử; `--purge` xóa hẳn.
+  - 12 test trong `backend/test_virtual_devices.py`; tổng cộng 108 test backend đều qua.
 - [x] **Website đã có tìm đường** (khung "Tìm đường tránh nóng/mưa" dưới bản đồ, `public.html`). Đã thử với trạm ảo: ra 2 tuyến, 100 % đoạn đường dùng nhiệt từ ESP32, giao diện tối hiển thị đúng.
 - [x] **Số đo UV, mưa, bụi của ESP32 đã được dùng thật:**
   - Lưu vào `sensor_logs` qua 3 cột mới `uv_index`, `rain_detected`, `dust_ug_m3`; MySQL tự thêm cột khi khởi động.
@@ -53,6 +58,10 @@ Cập nhật: 03/12/2026 (tối). Dựa trên mã nguồn hiện tại và cấu
   - `/api/environment` ưu tiên UV và mưa của trạm ESP32 gần nhất: trạm trong bán kính 2 km, số đo không quá 10 phút. Không có trạm thì dùng Open-Meteo, và kết quả trả về ghi rõ nguồn.
   - App: chi tiết trạm có ô UV / Mưa / Bụi tại trạm. Thẻ Thời tiết ghi "UV tại trạm", "Mưa tại trạm" khi dùng số đo ESP32.
 - [x] Bật bù dữ liệu thiếu cho dự báo (`FORECAST_IMPUTATION=1` trong `backend/.env`).
+- [x] Nhãn trạm trên bản đồ app chỉ còn mã thiết bị và nhiệt độ. Web công khai bỏ popup cảnh báo ở góc phải.
+- [x] Vùng nhiệt trên bản đồ (web và app) không còn chồng lên nhau. Bán kính mỗi vùng tối đa 450 m nhưng không quá nửa khoảng cách tới trạm gần nhất, nên mỗi chỗ chỉ mang màu của trạm gần nó nhất. Điểm đang xem thời tiết Open-Meteo chỉ vẽ vòng nét đứt, không tô màu đè lên.
+- [x] Thông báo cảnh báo bật lên (popup web, tiếng bíp, thông báo trình duyệt, SnackBar trên app) tối đa 10 phút một lần cho mọi trạm. Nếu mức cảnh báo tăng lên thì báo ngay. Danh sách trong tab Cảnh báo vẫn cập nhật đầy đủ.
+- [x] Trang quản trị, mục Lịch sử & CSV: có ô chọn thiết bị. Mặc định chọn thiết bị thật (không phải trạm ảo); `/api/devices` có thêm cờ `is_virtual`.
 - [x] Khôi phục tìm kiếm trạm theo tên/mã và lọc (tất cả / online / cảnh báo) trong tab Bản đồ của app. Đây là yêu cầu của đề tài, bị mất khi bỏ tab Điểm đo.
 - [x] Sửa tài liệu: `README.md` (mô hình huấn luyện bằng CSV thật, mô tả tìm đường trên web, các tab app), `firmware/README.md` (sơ đồ chân GPIO32/33 cùng UV, mưa, bụi), `HUONG_DAN_CHAY.md` (dùng `app-release.apk`, thêm phần trạm ảo).
 - [x] Dọn code: bỏ `_stationList` thừa, bỏ chú thích cũ về ảnh đại diện trong `admin_auth.py`, bỏ phần SMTP/APP_ADMIN trong `.env.example`.
@@ -61,6 +70,7 @@ Cập nhật: 03/12/2026 (tối). Dựa trên mã nguồn hiện tại và cấu
 ## ❌ Chưa làm được / chưa xong
 
 ### Chức năng
+- [ ] **Cảm biến UV của `ESP32_01` đang báo lỗi** (`hw.uv.ok = false`, 0 mV, dao động 1813 mV). Kiểm tra dây nối GPIO39 và nguồn cảm biến.
 - [ ] **Cảm biến bụi mới dùng thông số danh định, chưa hiệu chuẩn.** Cần đo song song với máy đo chuẩn rồi chỉnh hệ số trong firmware. Cách làm có trong `firmware/README.md`.
 - [ ] **Chưa có cảnh báo Telegram/Zalo.** Code có sẵn; cần thêm `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` hoặc `ZALO_WEBHOOK_URL` vào `backend/.env`. Người dùng tự thêm vì đây là mã bí mật.
 - [ ] **Mô hình LSTM mới ở mức khá (R² 0,61).** Cần thêm dữ liệu đo thật rồi huấn luyện lại.
@@ -73,16 +83,17 @@ Cập nhật: 03/12/2026 (tối). Dựa trên mã nguồn hiện tại và cấu
 - [ ] **Chưa triển khai lên máy chủ thật;** đang chạy `python backend/app.py` trên máy cá nhân.
 
 ### Việc dang dở trên máy
-- [ ] **Chưa commit** các thay đổi ngày 03/12/2026.
-- [ ] **Khởi động lại Flask** (cổng 5000) để chạy code backend mới: cột UV/mưa/bụi, tìm đường trên web, bù dữ liệu dự báo.
+- [x] Đã commit các thay đổi ngày 03/12/2026 (`f95674b`).
+- [ ] **Khởi động lại Flask** (cổng 5000) để chạy code backend mới: cột UV/mưa/bụi, tìm đường trên web, bù dữ liệu dự báo, trạm ảo chạy cùng máy chủ.
 - [ ] **Build lại APK** để app trên điện thoại có tìm kiếm trạm và ô UV/mưa/bụi tại trạm. Chạy `tool/check_flutter.ps1`.
-- [ ] **`flutter test` đang crash** vì công cụ Flutter lỗi khi tạo thư mục build (`W:\`); chưa chạy được test giao diện. `flutter analyze` không báo lỗi.
+- [x] Sửa lỗi `flutter test` bị crash: cache `.dart_tool/hooks_runner/objective_c` còn ghi ổ `W:\` cũ. Đã chuyển cache ra chỗ khác; test chạy lại được qua `tool/check_flutter.ps1`.
+- [ ] **16/49 test Flutter đang hỏng từ trước** (bản commit `f95674b` cũng hỏng đúng 16 test này). Test được viết theo giao diện cũ nên tìm chữ, nút hoặc thứ tự gọi API không còn nữa. Cần sửa lại test theo giao diện hiện tại. Các file: `test/widget_test.dart`, `theme_l10n_test.dart`, `weather_widget_test.dart`.
 - [ ] Bảng `app_users`, `app_sessions` và cột `birth_year` vẫn còn trong MySQL dù code không dùng nữa. Phải hỏi người dùng trước khi xóa.
 - [ ] Biến `SMTP_*` trong `backend/.env` không còn dùng, có thể xóa. Người dùng tự xóa.
 
 ## Thứ tự ưu tiên đề xuất
-1. Khởi động lại Flask, chạy `python tool/virtual_devices.py` để thử tìm đường trên web.
-2. Commit để giữ lại công việc.
+1. Khởi động lại Flask (trạm ảo tự chạy theo), mở app để xem 8 trạm quanh `ESP32_01` và thử tìm đường.
+2. Commit các thay đổi tiếp theo.
 3. Build lại APK.
 4. Thêm Telegram/Zalo (người dùng tự điền mã).
 5. Hiệu chuẩn cảm biến bụi; thu thêm dữ liệu thật rồi huấn luyện lại LSTM.

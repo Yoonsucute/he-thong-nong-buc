@@ -40,6 +40,29 @@ class StationMap extends StatefulWidget {
 
   @override
   State<StationMap> createState() => _StationMapState();
+
+  /// Bán kính vùng nhiệt: tối đa 450 m nhưng không quá nửa khoảng cách tới
+  /// trạm gần nhất, để các vùng không chồng lên nhau và mỗi chỗ trên bản đồ chỉ
+  /// mang màu của trạm gần nó nhất.
+  static List<double> thermalZoneRadii(
+    List<LatLng> points, {
+    double maxRadius = 450,
+    double minRadius = 10,
+  }) {
+    const distance = Distance();
+    return [
+      for (var i = 0; i < points.length; i++)
+        () {
+          var nearest = double.infinity;
+          for (var j = 0; j < points.length; j++) {
+            if (i == j) continue;
+            final meters = distance.as(LengthUnit.Meter, points[i], points[j]);
+            if (meters < nearest) nearest = meters;
+          }
+          return (nearest / 2).clamp(minRadius, maxRadius).toDouble();
+        }(),
+    ];
+  }
 }
 
 class _StationMapState extends State<StationMap> {
@@ -54,6 +77,39 @@ class _StationMapState extends State<StationMap> {
 
   List<Station> get _located =>
       widget.stations.where((e) => e.hasLocation).toList();
+
+  List<CircleMarker> _thermalZones() {
+    final located = _located;
+    final points = [
+      for (final station in located)
+        LatLng(station.mapLatitude!, station.mapLongitude!),
+    ];
+    final radii = StationMap.thermalZoneRadii(points);
+    return [
+      for (var i = 0; i < located.length; i++) ...[
+        CircleMarker(
+          point: points[i],
+          radius: radii[i],
+          useRadiusInMeter: true,
+          color: levelColor(
+            located[i].latest?.level ?? -1,
+          ).withValues(alpha: 0.18),
+          borderColor: levelColor(
+            located[i].latest?.level ?? -1,
+          ).withValues(alpha: 0.7),
+          borderStrokeWidth: 1.5,
+        ),
+        CircleMarker(
+          point: points[i],
+          radius: radii[i] * 0.4,
+          useRadiusInMeter: true,
+          color: levelColor(
+            located[i].latest?.level ?? -1,
+          ).withValues(alpha: 0.22),
+        ),
+      ],
+    ];
+  }
 
   void _focusSearch() {
     final point = widget.focusPoint;
@@ -280,38 +336,7 @@ class _StationMapState extends State<StationMap> {
                         ),
                       PolylineLayer(polylines: _routeLines()),
                       if (_located.isNotEmpty)
-                        CircleLayer(
-                          circles: [
-                            for (final station in _located) ...[
-                              CircleMarker(
-                                point: LatLng(
-                                  station.mapLatitude!,
-                                  station.mapLongitude!,
-                                ),
-                                radius: 450,
-                                useRadiusInMeter: true,
-                                color: levelColor(
-                                  station.latest?.level ?? -1,
-                                ).withValues(alpha: 0.16),
-                                borderColor: levelColor(
-                                  station.latest?.level ?? -1,
-                                ).withValues(alpha: 0.48),
-                                borderStrokeWidth: 1.5,
-                              ),
-                              CircleMarker(
-                                point: LatLng(
-                                  station.mapLatitude!,
-                                  station.mapLongitude!,
-                                ),
-                                radius: 170,
-                                useRadiusInMeter: true,
-                                color: levelColor(
-                                  station.latest?.level ?? -1,
-                                ).withValues(alpha: 0.24),
-                              ),
-                            ],
-                          ],
-                        ),
+                        CircleLayer(circles: _thermalZones()),
                       if (widget.userPosition != null)
                         CircleLayer(
                           circles: [
@@ -349,8 +374,8 @@ class _StationMapState extends State<StationMap> {
                                 station.mapLatitude!,
                                 station.mapLongitude!,
                               ),
-                              width: 112,
-                              height: 110,
+                              width: 96,
+                              height: 82,
                               alignment: Alignment.topCenter,
                               child: _stationMarker(context, hw, s, station),
                             ),
@@ -597,10 +622,11 @@ class _StationMapState extends State<StationMap> {
         onTap: () => widget.onSelect(station),
         child: Column(
           children: [
+            // Nhãn gọn: chỉ mã thiết bị và nhiệt độ; chi tiết xem khi bấm vào.
             Container(
-              height: 70,
-              width: 112,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              height: 42,
+              width: 96,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               decoration: BoxDecoration(
                 color: hw.cardSurface,
                 borderRadius: BorderRadius.circular(13),
@@ -621,6 +647,7 @@ class _StationMapState extends State<StationMap> {
                 ],
               ),
               child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Text(
                     station.id,
@@ -633,37 +660,15 @@ class _StationMapState extends State<StationMap> {
                     ),
                   ),
                   Text(
-                    station.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 10, color: hw.muted),
-                  ),
-                  Text(
-                    station.locationSource == 'lbs'
-                        ? (s.isVi ? 'LBS · Ước lượng' : 'LBS · Approx')
-                        : s.locationSourceLabel(station.locationSource),
+                    station.online
+                        ? measurement(station.latest?.temperature)
+                        : (s.isVi ? 'Mất tín hiệu' : 'Offline'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 9,
-                      fontWeight: FontWeight.w600,
-                      color: hw.caution,
-                    ),
-                  ),
-                  Text(
-                    station.isLastKnown
-                        ? (s.isVi ? 'Vị trí gần nhất' : 'Last known')
-                        : station.online
-                        ? measurement(station.latest?.heatIndex)
-                        : (s.isVi
-                              ? 'Mất tín hiệu · Vị trí đã lưu'
-                              : 'Offline · Saved fix'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 9,
-                      fontWeight: FontWeight.w700,
-                      color: station.online ? pinColor : hw.offline,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: activePin ? pinColor : hw.offline,
                     ),
                   ),
                 ],

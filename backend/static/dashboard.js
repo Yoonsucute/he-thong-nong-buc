@@ -568,6 +568,19 @@
       });
     }
   }
+  // Bán kính vùng nhiệt của từng trạm: tối đa 450 m nhưng không quá nửa khoảng cách tới trạm gần nhất,
+  // để các vùng không chồng lên nhau và mỗi chỗ trên bản đồ chỉ mang màu của trạm gần nó nhất.
+  function thermalZoneRadii(positions, maxRadius = 450, minRadius = 10) {
+    return positions.map((position, index) => {
+      let nearest = Infinity;
+      positions.forEach((other, otherIndex) => {
+        if (otherIndex === index) return;
+        nearest = Math.min(nearest, L.latLng(position.latitude, position.longitude)
+          .distanceTo([other.latitude, other.longitude]));
+      });
+      return Math.max(minRadius, Math.min(maxRadius, nearest / 2));
+    });
+  }
   function renderMap() {
     const active = state.devices.filter((entry) => entry.enabled);
     const located = active.map((device) => ({ device, position: trustedPosition(device) })).filter((entry) => entry.position);
@@ -582,17 +595,20 @@
     for (const [id, marker] of state.deviceMarkers) {
       if (!ids.has(id)) { state.markers.removeLayer(marker); state.deviceMarkers.delete(id); }
     }
-    for (const { device, position } of located) {
+    const zoneRadius = thermalZoneRadii(located.map(({ position }) => position));
+    located.forEach(({ device, position }, index) => {
       const heatLevel = warning(device.latest).level;
       if (state.showThermal && state.thermalLayer) {
+        // Mỗi vùng thuộc đúng 1 trạm (trạm gần nhất), không chồng lên vùng khác nên màu không bị pha.
         const thermalColor = heatLevel === "danger" ? "#ef4444" : heatLevel === "caution" ? "#f59e0b" : heatLevel === "normal" ? "#14b8a6" : "#64748b";
+        const radius = zoneRadius[index];
         L.circle([position.latitude, position.longitude], {
-          radius: 450, color: thermalColor, fillColor: thermalColor,
-          fillOpacity: 0.16, weight: 1.5, opacity: 0.48, interactive: false,
+          radius, color: thermalColor, fillColor: thermalColor,
+          fillOpacity: 0.18, weight: 1.5, opacity: 0.7, interactive: false,
         }).addTo(state.thermalLayer);
         L.circle([position.latitude, position.longitude], {
-          radius: 170, color: thermalColor, fillColor: thermalColor,
-          fillOpacity: 0.24, weight: 0, interactive: false,
+          radius: radius * 0.4, color: thermalColor, fillColor: thermalColor,
+          fillOpacity: 0.22, weight: 0, interactive: false,
         }).addTo(state.thermalLayer);
       }
       const pin = node("div", `station-pin ${device.is_online && position.status !== "last_known" ? warning(device.latest).level : "offline"}`);
@@ -623,17 +639,14 @@
         if (publicView) marker.on?.("click", () => { void selectDevice(device.device_id, false); });
         state.deviceMarkers.set(device.device_id, marker);
       }
-    }
+    });
     if (state.showThermal && state.thermalLayer && state.activeThermalPoint) {
+      // Điểm đang xem thời tiết (Open-Meteo): chỉ vẽ vòng nét đứt, không tô màu đè lên vùng của trạm đo.
       const { lat, lon, heatIndex } = state.activeThermalPoint;
       const thermalColor = heatIndex >= 38 ? "#ef4444" : heatIndex >= 32 ? "#f59e0b" : "#14b8a6";
       L.circle([lat, lon], {
-        radius: 1100, color: thermalColor, fillColor: thermalColor,
-        fillOpacity: 0.16, weight: 1.8, opacity: 0.55, interactive: false,
-      }).addTo(state.thermalLayer);
-      L.circle([lat, lon], {
-        radius: 420, color: thermalColor, fillColor: thermalColor,
-        fillOpacity: 0.28, weight: 0, interactive: false,
+        radius: 150, color: thermalColor, fill: false,
+        weight: 2, opacity: 0.85, dashArray: "6 6", interactive: false,
       }).addTo(state.thermalLayer);
     }
     if (located.length && !state.hasFittedLocations) {
@@ -1031,6 +1044,19 @@
     clearTimeout(state.alertBannerTimer);
     state.alertBannerTimer = setTimeout(() => { banner.hidden = true; }, 10000);
   }
+  const ALERT_POPUP_INTERVAL_MS = 10 * 60 * 1000;
+  const ALERT_POPUP_KEY = "heatwatch.lastAlertPopup";
+  function shouldPopAlert(level, now = Date.now()) {
+    const rank = { normal: 0, caution: 1, danger: 2 }[level] ?? 0;
+    let last = null;
+    try { last = JSON.parse(localStorage.getItem(ALERT_POPUP_KEY) || "null"); } catch (_) { last = null; }
+    const show = !last || !Number.isFinite(last.at) || now - last.at >= ALERT_POPUP_INTERVAL_MS
+      || now < last.at || rank > (last.rank ?? 0);
+    if (show) {
+      try { localStorage.setItem(ALERT_POPUP_KEY, JSON.stringify({ at: now, rank })); } catch (_) { /* chế độ riêng tư */ }
+    }
+    return show;
+  }
   function handleRealtimeAlert(reading) {
     if (!reading || numeric(reading.heat_index) === null) return;
     const key = alertKey(reading);
@@ -1048,6 +1074,10 @@
       void navBadge.offsetWidth;
       navBadge.classList.add("pulse");
     }
+    // Popup, tiếng bíp, thông báo trình duyệt: tối đa 10 phút/lần (trừ khi mức cảnh báo tăng lên).
+    // Danh sách cảnh báo và số trên chuông vẫn cập nhật mỗi lần.
+    void refresh();
+    if (!shouldPopAlert(warning(reading).level)) return;
     showRealtimeAlertBanner(reading);
     playAlertBeep(warning(reading).level);
     if (state.alertNotify && "Notification" in window && Notification.permission === "granted") {
@@ -1058,7 +1088,6 @@
         });
       } catch (_) { /* ignore notification errors */ }
     }
-    void refresh();
   }
   function connectAlertStream() {
     if (typeof window.EventSource !== "function") {
@@ -1167,7 +1196,11 @@
       const devices = await api("/api/devices");
       if (!Array.isArray(devices)) throw new Error("Danh sách thiết bị không hợp lệ.");
       state.devices = devices;
-      if (!devices.some((device) => device.device_id === state.selectedId && (!publicView || device.enabled))) state.selectedId = devices.find((device) => device.enabled)?.device_id || (publicView ? "" : devices[0]?.device_id) || "";
+      // Mặc định chọn thiết bị thật (không phải trạm ảo) đang bật, rồi mới tới trạm khác.
+      if (!devices.some((device) => device.device_id === state.selectedId && (!publicView || device.enabled))) {
+        state.selectedId = devices.find((device) => device.enabled && !device.is_virtual)?.device_id
+          || devices.find((device) => device.enabled)?.device_id || (publicView ? "" : devices[0]?.device_id) || "";
+      }
       renderDevices();
       renderReading(devices.find((device) => device.device_id === state.selectedId));
       renderMap();

@@ -17,12 +17,14 @@ try:
     from .alerts_notifier import dispatch_alert_async, health_advisory
     from .env_file import load_env_file
     from .rain_routes import http_json, init_rain_routes
+    from .virtual_devices import is_virtual
     from .weather import weather_api
 except ImportError:
     from admin_auth import admin_required, init_admin_auth
     from alerts_notifier import dispatch_alert_async, health_advisory
     from env_file import load_env_file
     from rain_routes import http_json, init_rain_routes
+    from virtual_devices import is_virtual
     from weather import weather_api
 load_env_file()
 try:
@@ -479,6 +481,7 @@ def load_devices():
                                  local_datetime(row.get("gps_reported_at")),
                                  local_datetime(row.get("diagnostics_updated_at")))), default=None)
         output.append({"device_id": row["device_id"], "name": row["name"], "enabled": bool(row["enabled"]),
+                       "is_virtual": is_virtual(row["device_id"]),
                        **location_json(row, now),
                        **gps_json(row),
                        "location_pending": bool(row.get("location_pending", False)),
@@ -1016,7 +1019,8 @@ def on_message(client, userdata, msg):
             connection.commit()
             if alert_event is not None:
                 publish_realtime_alert(alert_event)
-                dispatch_alert_async(device_id, alert_event)
+                if not is_virtual(device_id):  # không gửi Telegram/Zalo cho trạm ảo
+                    dispatch_alert_async(device_id, alert_event)
             else:
                 # Mọi bản tin khác: báo cho giao diện tải lại số đo & chẩn đoán phần cứng ngay.
                 publish_realtime_event("reading", {
@@ -1043,9 +1047,37 @@ def start_mqtt():
     except (ImportError, OSError):
         app.logger.exception("MQTT chưa sẵn sàng; REST API vẫn hoạt động")
 
+def start_virtual_devices():
+    """VIRTUAL_DEVICES=1: chạy 8 trạm ảo rải quanh trạm thật (xa nhất 1,2 km) trong luồng nền."""
+    if os.getenv("VIRTUAL_DEVICES", "0").lower() not in ("1", "true", "yes"):
+        return None
+    import sys
+    try:
+        from . import virtual_devices
+    except ImportError:
+        import virtual_devices
+    api = sys.modules[__name__]
+    center = None
+    if os.getenv("VIRTUAL_CENTER"):
+        lat, lon = (float(part) for part in os.getenv("VIRTUAL_CENTER").split(","))
+        center = (lat, lon)
+    stop = threading.Event()
+    thread = threading.Thread(
+        target=virtual_devices.run_forever, name="virtual-devices", daemon=True,
+        kwargs=dict(api=api, stop_event=stop,
+                    interval=int(os.getenv("VIRTUAL_INTERVAL", "30")),
+                    radius_m=float(os.getenv("VIRTUAL_RADIUS_M", "1200")),
+                    anchor_id=os.getenv("VIRTUAL_AROUND") or None,
+                    center=center, logger=app.logger))
+    thread.start()
+    app.logger.info("Đã bật 8 trạm ảo quanh trạm thật (VIRTUAL_DEVICES=1)")
+    return stop
+
+
 init_rain_routes(app, load_devices, route_station_forecast)
 
 
 if __name__ == "__main__":
     start_mqtt()
+    start_virtual_devices()
     app.run(host="0.0.0.0", port=int(os.getenv("PORT", "5000")), debug=os.getenv("FLASK_DEBUG", "0")=="1", use_reloader=False, threaded=True)

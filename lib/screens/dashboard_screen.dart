@@ -7,6 +7,7 @@ import 'package:latlong2/latlong.dart';
 import '../l10n/app_strings.dart';
 import '../models/rain_route.dart';
 import '../models/sensor.dart';
+import '../services/alert_throttle.dart';
 import '../services/api_service.dart';
 import '../services/user_location_service.dart';
 import '../theme/app_theme.dart';
@@ -40,6 +41,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   late bool _ownsApi;
   Timer? _timer;
   StreamSubscription<Reading>? _alertSub;
+  final _alertPopups = AlertPopupThrottle();
   Timer? _sseRetryTimer;
   List<Station> _stations = [];
   final _stationsSignal = ValueNotifier<List<Station>>([]);
@@ -110,6 +112,9 @@ class _DashboardScreenState extends State<DashboardScreen>
       _alerts = [reading, ...filtered].take(100).toList();
       _alertError = null;
     });
+    unawaited(_load());
+    // Thông báo bật lên tối đa 10 phút/lần (trừ khi mức cảnh báo tăng lên).
+    if (!_alertPopups.shouldShow(reading.level, DateTime.now())) return;
     final s = AppStrings.of(context);
     final isDanger = reading.level == 2;
     final hiText = reading.heatIndex != null
@@ -142,7 +147,6 @@ class _DashboardScreenState extends State<DashboardScreen>
           ),
         ),
       );
-    unawaited(_load());
   }
 
   @override
