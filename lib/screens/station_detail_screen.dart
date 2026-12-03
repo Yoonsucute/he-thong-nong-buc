@@ -197,6 +197,11 @@ class _StationDetailScreenState extends State<StationDetailScreen>
                               ),
                               const SizedBox(height: 14),
                               Metrics(reading: _station.latest),
+                              if (_station.latest?.hasEnvironmentSensors ??
+                                  false) ...[
+                                const SizedBox(height: 10),
+                                _sensorRow(hw, s, _station.latest!),
+                              ],
                               const SizedBox(height: 14),
                               _metadataCard(hw, s),
                               if (_currentError != null)
@@ -663,6 +668,49 @@ class _StationDetailScreenState extends State<StationDetailScreen>
           ),
         ],
       ),
+    );
+  }
+
+  /// UV, mưa, bụi đo trực tiếp tại trạm (cảm biến GUVA-S12SD, LM393, Sharp).
+  Widget _sensorRow(HeatWatchColors hw, AppStrings s, Reading reading) {
+    final uv = reading.uvIndex;
+    final uvColor = uv == null
+        ? hw.muted
+        : uv >= 8
+        ? hw.danger
+        : uv >= 6
+        ? hw.caution
+        : hw.safe;
+    final rain = reading.rainDetected;
+    return Row(
+      children: [
+        _statPill(
+          hw,
+          s.isVi ? 'UV tại trạm' : 'Station UV',
+          uv == null ? '—' : uv.toStringAsFixed(1),
+          uvColor,
+        ),
+        const SizedBox(width: 8),
+        _statPill(
+          hw,
+          s.isVi ? 'Mưa tại trạm' : 'Station rain',
+          rain == null
+              ? '—'
+              : rain
+              ? (s.isVi ? 'Có mưa' : 'Raining')
+              : (s.isVi ? 'Không mưa' : 'Dry'),
+          rain == true ? hw.blue : hw.ink,
+        ),
+        const SizedBox(width: 8),
+        _statPill(
+          hw,
+          s.isVi ? 'Bụi (ước tính)' : 'Dust (est.)',
+          reading.dust == null
+              ? '—'
+              : '${reading.dust!.toStringAsFixed(0)} µg/m³',
+          hw.ink,
+        ),
+      ],
     );
   }
 

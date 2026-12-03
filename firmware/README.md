@@ -1,24 +1,25 @@
 # Firmware HeatWatch ESP32 + ATGM336H + A7680C
 
-Tệp nạp: [heatwatch_a7680.ino](heatwatch_a7680/heatwatch_a7680.ino).
+Tệp nạp: [heatwatch_a7680.ino](heatwatch_a7680/heatwatch_a7680.ino). Bảng dưới đây khớp với các hằng số chân trong tệp nạp; đổi chân thì sửa cả hai nơi.
 
-## Chân UART và I²C
+## Chân kết nối
 
 | Thiết bị | Nối với ESP32 |
 | --- | --- |
-| ATGM336H TX | GPIO26 (RX UART1, cấu hình tại `GPS_RX`) |
-| ATGM336H GND | GND chung |
-| A7680C TX | GPIO16 (RX UART2) |
-| A7680C RX | GPIO17 (TX UART2) |
-| A7680C GND | GND chung |
-| SHT31/OLED SDA | GPIO21 |
-| SHT31/OLED SCL | GPIO22 |
+| A7680C TX / RX (UART2, 115200 baud) | GPIO16 (RX) / GPIO17 (TX) |
+| ATGM336H TXD / RXD (UART1, 9600 baud) | GPIO32 (`GPS_RX`) / GPIO33 (`GPS_TX`) |
+| SHT31 và OLED SSD1306 (I²C, OLED 0x3C) | SDA GPIO21, SCL GPIO22 |
+| Cảm biến mưa LM393: DO / AO | GPIO25 / GPIO34 |
+| Cảm biến UV GUVA-S12SD: OUT | GPIO39 |
+| Cảm biến bụi Sharp GP2Y1010AU0F: LED / Vo | GPIO14 (LOW = bật LED) / GPIO27 qua cầu chia áp 0,6 |
+| Tất cả module | GND chung |
 
-Đối chiếu GPIO đã đấu trên bo trước khi nạp. Sketch mặc định GPS dùng
-9600 baud, 8N1; có thể đổi `GPS_BAUD` nếu module đã cấu hình khác.
-GPIO27 dành cho TX UART1 trong cấu hình mặc định. Sketch chỉ đọc GPS nên
-có thể để hở RX của module. A7680C dùng 115200 baud, 8N1. Cấp nguồn và dùng
-mức tín hiệu UART theo tài liệu của bo module thực tế.
+Sketch chỉ đọc GPS nên có thể để hở RX của module GPS. Cấp nguồn và mức tín hiệu UART theo tài liệu của bo module thực tế.
+
+Hiệu chuẩn:
+- **Mưa:** coi là mưa khi AO ≤ `RAIN_AO_ON` (2500) và DO ở mức thấp, xác nhận 3 lần liên tiếp; hết mưa khi AO ≥ `RAIN_AO_OFF` (3000).
+- **UV:** bỏ qua tín hiệu dưới 50 mV, quá 1200 mV coi là lỗi.
+- **Bụi:** `DUST_ZERO_VOLTAGE` (0,9 V) và `DUST_SENSITIVITY` (200 µg/m³ mỗi V) là giá trị danh định; cần đo lại trong không khí sạch để hiệu chuẩn. Đặt `DUST_DIVIDER_RATIO = 1.0` nếu Vo nối thẳng vào ADC.
 
 ## Mở và biên dịch
 
@@ -43,6 +44,9 @@ Biến `MOBILE_APN` để trống nhằm giữ cấu hình APN của module/SIM.
   vệ tinh tham gia và tọa độ hợp lệ. Fix hết hiệu lực sau 5 giây thiếu cập nhật.
 - Chu kỳ MQTT là 10 giây. Payload có `location_source: "gps"`, `gps_valid`,
   `satellites`, `latitude`, `longitude`. Khi GPS hợp lệ có thêm `location_age_s`.
+- Payload còn có `uv_index`, `uv_mv`, `rain_detected`, `rain_ao`,
+  `dust_ug_m3_estimate` và khối `hw` báo tình trạng từng linh kiện; máy chủ
+  lưu chúng cùng số đo để vẽ lịch sử và cảnh báo.
   Khi GPS chưa có fix, hai tọa độ là `null`. Nếu SHT31 chưa có số đo hợp lệ,
   firmware vẫn gửi trạng thái GPS/LTE và bỏ các trường số đo.
 - Flask lưu tọa độ trạm vào MySQL theo `device_id`. Khi GPS mất fix, API

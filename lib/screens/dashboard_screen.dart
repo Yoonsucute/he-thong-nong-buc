@@ -683,227 +683,58 @@ class _DashboardScreenState extends State<DashboardScreen>
         ],
       );
 
-  List<Widget> _stationList(HeatWatchColors hw, AppStrings s) {
-    final filtered = _stations.where((e) {
-      final matchesQuery = '${e.name} ${e.id}'.toLowerCase().contains(
-        _query.toLowerCase(),
-      );
-      final matchesFilter = switch (_filter) {
-        _StationFilter.all => true,
-        _StationFilter.online => e.online,
-        _StationFilter.warning => (e.latest?.level ?? -1) > 0,
-      };
-      return matchesQuery && matchesFilter;
-    }).toList();
-    return [
-      SectionTitle(s.stationListTitle, subtitle: s.stationListSubtitle),
-      TextField(
-        controller: _searchController,
-        onChanged: (value) => setState(() => _query = value),
-        decoration: InputDecoration(
-          prefixIcon: const Icon(Icons.search),
-          labelText: s.searchStationsLabel,
-          suffixIcon: _query.isNotEmpty
-              ? IconButton(
-                  onPressed: () {
-                    _searchController.clear();
-                    setState(() => _query = '');
-                  },
-                  icon: const Icon(Icons.close, size: 18),
-                )
-              : null,
-        ),
-      ),
-      const SizedBox(height: 10),
-      Wrap(
-        spacing: 8,
-        runSpacing: 6,
-        children: [
-          ChoiceChip(
-            label: Text(s.filterAll),
-            selected: _filter == _StationFilter.all,
-            onSelected: (_) => setState(() => _filter = _StationFilter.all),
-          ),
-          ChoiceChip(
-            label: Text(s.filterOnline),
-            selected: _filter == _StationFilter.online,
-            onSelected: (_) => setState(() => _filter = _StationFilter.online),
-          ),
-          ChoiceChip(
-            label: Text(s.filterWarning),
-            selected: _filter == _StationFilter.warning,
-            onSelected: (_) => setState(() => _filter = _StationFilter.warning),
-          ),
-        ],
-      ),
-      const SizedBox(height: 14),
-      if (filtered.isEmpty)
-        MessageCard(
-          title: _stations.isEmpty ? s.noStationsTitle : s.noSearchResultsTitle,
-          message: _stations.isEmpty
-              ? s.noStationsMessage
-              : s.noSearchResultsMessage,
-        ),
-      for (final station in filtered)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: _stationCard(hw, s, station),
-        ),
-    ];
-  }
-
-  Widget _stationCard(HeatWatchColors hw, AppStrings s, Station station) {
-    final level = station.latest?.level ?? -1;
-    final accent = adaptiveLevelColor(context, level);
-    return Container(
-      decoration: elevatedCardDecoration(hw, radius: 20),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => _openStation(station),
-        child: Container(
-          decoration: BoxDecoration(
-            border: Border(left: BorderSide(color: accent, width: 4)),
-          ),
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: hw.turquoise.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(Icons.sensors, color: hw.turquoise, size: 22),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          station.name,
-                          style: Theme.of(context).textTheme.titleMedium,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          station.id,
-                          style: TextStyle(fontSize: 12, color: hw.muted),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(Icons.chevron_right, color: hw.muted),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 10,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        s.heatIndexLabel,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: hw.muted,
-                        ),
-                      ),
-                      Text(
-                        measurement(station.latest?.heatIndex),
-                        style: TextStyle(
-                          color: hw.ink,
-                          fontSize: 34,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -1,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ],
-                  ),
-                  StatusBadge(level: level),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  _miniPill(
-                    hw,
-                    Icons.thermostat,
-                    '${s.temperatureLabel} ${measurement(station.latest?.temperature)}',
-                    const Color(0xFFF59E0B),
-                  ),
-                  _miniPill(
-                    hw,
-                    Icons.water_drop_outlined,
-                    '${s.humidityLabel} ${measurement(station.latest?.humidity, '%')}',
-                    hw.turquoise,
-                  ),
-                ],
-              ),
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 10),
-                child: Divider(height: 1),
-              ),
-              Wrap(
-                spacing: 12,
-                runSpacing: 6,
-                children: [
-                  Text(
-                    station.online
-                        ? '● ${s.stationOnline}'
-                        : '● ${s.stationOfflineSignal}',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: station.online ? hw.safe : hw.muted,
-                    ),
-                  ),
-                  Text(
-                    s.relativeUpdateText(
-                      station.latest?.createdAt ?? station.lastSeen,
-                    ),
-                    style: TextStyle(fontSize: 11, color: hw.muted),
-                  ),
-                ],
-              ),
-              if (station.hasLocation)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    '${station.mapLatitude!.toStringAsFixed(4)}, ${station.mapLongitude!.toStringAsFixed(4)}',
-                    style: TextStyle(fontSize: 11, color: hw.muted),
-                  ),
-                ),
-              Padding(
-                padding: const EdgeInsets.only(top: 5),
-                child: Text(
-                  s.stationLocationDescription(station),
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: station.locationSource == 'lbs'
-                        ? hw.caution
-                        : hw.blue,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+  /// Lọc danh sách điểm đo theo tên/mã thiết bị và trạng thái.
+  List<Station> _filteredStations() => _stations.where((e) {
+    final matchesQuery = '${e.name} ${e.id}'.toLowerCase().contains(
+      _query.trim().toLowerCase(),
     );
-  }
+    final matchesFilter = switch (_filter) {
+      _StationFilter.all => true,
+      _StationFilter.online => e.online,
+      _StationFilter.warning => (e.latest?.level ?? -1) > 0,
+    };
+    return matchesQuery && matchesFilter;
+  }).toList();
+
+  /// Ô tìm điểm đo theo tên hoặc mã thiết bị và bộ lọc trạng thái.
+  List<Widget> _stationSearch(AppStrings s) => [
+    TextField(
+      controller: _searchController,
+      onChanged: (value) => setState(() => _query = value),
+      decoration: InputDecoration(
+        prefixIcon: const Icon(Icons.search),
+        labelText: s.searchStationsLabel,
+        suffixIcon: _query.isNotEmpty
+            ? IconButton(
+                tooltip: s.isVi ? 'Xóa tìm kiếm' : 'Clear search',
+                onPressed: () {
+                  _searchController.clear();
+                  setState(() => _query = '');
+                },
+                icon: const Icon(Icons.close, size: 18),
+              )
+            : null,
+      ),
+    ),
+    const SizedBox(height: 10),
+    Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      children: [
+        for (final (filter, label) in [
+          (_StationFilter.all, s.filterAll),
+          (_StationFilter.online, s.filterOnline),
+          (_StationFilter.warning, s.filterWarning),
+        ])
+          ChoiceChip(
+            label: Text(label),
+            selected: _filter == filter,
+            onSelected: (_) => setState(() => _filter = filter),
+          ),
+      ],
+    ),
+    const SizedBox(height: 12),
+  ];
 
   Widget _miniPill(
     HeatWatchColors hw,
@@ -1017,8 +848,16 @@ class _DashboardScreenState extends State<DashboardScreen>
       MessageCard(
         title: s.noStationsOnMapTitle,
         message: s.noStationsOnMapSubtitle,
-      ),
-    for (final station in _stations)
+      )
+    else ...[
+      ..._stationSearch(s),
+      if (_filteredStations().isEmpty)
+        MessageCard(
+          title: s.noSearchResultsTitle,
+          message: s.noSearchResultsMessage,
+        ),
+    ],
+    for (final station in _filteredStations())
       Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: Container(

@@ -14,18 +14,14 @@ from flask_cors import CORS
 import pymysql
 try:
     from .admin_auth import admin_required, init_admin_auth
-    from .alerts_notifier import dispatch_alert_async, personalize_advisory
-    from . import email_otp
-    from .email_otp import email_otp_api, load_env_file
-    from .user_accounts import email_registered, init_user_accounts, reset_password_for
+    from .alerts_notifier import dispatch_alert_async, health_advisory
+    from .env_file import load_env_file
     from .rain_routes import http_json, init_rain_routes
     from .weather import weather_api
 except ImportError:
     from admin_auth import admin_required, init_admin_auth
-    from alerts_notifier import dispatch_alert_async, personalize_advisory
-    import email_otp
-    from email_otp import email_otp_api, load_env_file
-    from user_accounts import email_registered, init_user_accounts, reset_password_for
+    from alerts_notifier import dispatch_alert_async, health_advisory
+    from env_file import load_env_file
     from rain_routes import http_json, init_rain_routes
     from weather import weather_api
 load_env_file()
@@ -37,7 +33,6 @@ except ImportError:
 app = Flask(__name__, instance_path=str(Path(__file__).resolve().parent / "instance"))
 init_admin_auth(app)
 app.register_blueprint(weather_api)
-app.register_blueprint(email_otp_api)
 app.logger.setLevel(os.getenv("LOG_LEVEL", "INFO"))
 app.json.ensure_ascii = False
 CORS(app, resources={r"/api/*": {"origins": os.getenv("CORS_ORIGINS", "*").split(",")}})
@@ -53,14 +48,12 @@ MQTT_BROKER = os.getenv("MQTT_BROKER", "broker.emqx.io")
 MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
 MQTT_TOPIC = os.getenv("MQTT_TOPIC", "iot/heatindex/tien01/data")
 ONLINE_SECONDS = int(os.getenv("DEVICE_ONLINE_SECONDS", "120"))
-# Tai khoan app Flutter: moi tai khoan mot luong du lieu rieng trong MySQL.
-init_user_accounts(app, DB_CONFIG)
-email_otp.account_exists = email_registered
-email_otp.apply_password_reset = reset_password_for
 LOCATION_MAX_AGE_SECONDS = 600
 LOCATION_SOURCES = ("manual", "lbs", "gnss", "gps", "unknown")
 GPS_SOURCES = ("gps", "atgm336h", "gps_atgm336h", "atgm336h_gps")
 GPS_METADATA = {"gps_valid": "BOOLEAN NULL", "satellites": "TINYINT UNSIGNED NULL"}
+# Số đo môi trường thật từ cảm biến UV GUVA-S12SD, mưa LM393 và bụi Sharp GP2Y1010.
+ENV_SENSOR_COLUMNS = {"uv_index": "DOUBLE NULL", "rain_detected": "BOOLEAN NULL", "dust_ug_m3": "DOUBLE NULL"}
 _schema_ready = False
 _schema_lock = threading.Lock()
 _alert_subscribers = set()
@@ -119,6 +112,7 @@ def ensure_schema(connection):
                 latitude DOUBLE NULL, longitude DOUBLE NULL,
                 location_source VARCHAR(16) NULL DEFAULT 'unknown', location_updated_at DATETIME NULL,
                 gps_valid BOOLEAN NULL, satellites TINYINT UNSIGNED NULL,
+                uv_index DOUBLE NULL, rain_detected BOOLEAN NULL, dust_ug_m3 DOUBLE NULL,
                 created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 INDEX idx_sensor_device_time (device_id, created_at, id)) CHARACTER SET utf8mb4""")
             cursor.execute("""CREATE TABLE IF NOT EXISTS devices (
@@ -148,6 +142,8 @@ def ensure_schema(connection):
                 if "location_updated_at" not in fields:
                     cursor.execute(f"ALTER TABLE {table} ADD COLUMN location_updated_at DATETIME NULL")
                 metadata = GPS_METADATA | ({"gps_reported_at": "DATETIME NULL"} if table == "devices" else {})
+                if table == "sensor_logs":
+                    metadata = metadata | ENV_SENSOR_COLUMNS
                 for column, definition in metadata.items():
                     if column not in fields:
                         cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
@@ -241,6 +237,8 @@ def reading_json(row):
         result[key] = float(result[key]) if result.get(key) is not None else None
     if result["heat_index"] is None and result["temperature"] is not None and result["humidity"] is not None:
         result["heat_index"] = calculate_heat_index(result["temperature"], result["humidity"])
+    if result.get("rain_detected") is not None:
+        result["rain_detected"] = bool(result["rain_detected"])
     result["created_at"] = iso_datetime(row.get("created_at"))
     result.update(location_json(row))
     result.update(gps_json(row))
@@ -423,6 +421,22 @@ def extract_hardware_diagnostics(data):
         "lte": _clean_text(data.get("lte"), 16),
         "components": components,
     }
+
+
+def environment_readings(data):
+    """UV, mưa, bụi từ ESP32; bỏ giá trị của cảm biến tự báo lỗi (hw.<tên>.ok = false)."""
+    hw = data.get("hw") if isinstance(data.get("hw"), dict) else {}
+
+    def healthy(name):
+        part = hw.get(name)
+        return not (isinstance(part, dict) and part.get("ok") is False)
+
+    dust_part = hw.get("dust") if isinstance(hw.get("dust"), dict) else {}
+    uv = _clean_number(data.get("uv_index"), 0, 30) if healthy("uv") else None
+    rain = _clean_bool(data.get("rain_detected")) if healthy("rain") else None
+    raw_dust = data.get("dust_ug_m3_estimate", dust_part.get("ug_m3"))
+    dust = _clean_number(raw_dust, 0, 5000) if healthy("dust") else None
+    return uv, rain, dust
 
 
 def hardware_json(row):
@@ -786,7 +800,6 @@ def get_ai_forecast():
         request.args.get("allow_imputation") == "1"
         or os.getenv("FORECAST_IMPUTATION", "0") == "1"
     )
-    age_param = request.args.get("age")
     with database() as connection, connection.cursor() as cursor:
         if not device_id:
             cursor.execute("SELECT device_id FROM sensor_logs ORDER BY id DESC LIMIT 1")
@@ -823,8 +836,7 @@ def get_ai_forecast():
         imputed_hours=imputed_hours,
         data_source="sensor+open_meteo_imputation" if imputed_hours > 0 else "sensor",
     )
-    if age_param is not None:
-        payload["advisory"] = personalize_advisory(heat_index=max(predictions), age=age_param)
+    payload["advisory"] = health_advisory(heat_index=max(predictions))
     return jsonify(**payload)
 
 
@@ -977,11 +989,14 @@ def on_message(client, userdata, msg):
             alert_event = None
             if has_reading:
                 hi = calculate_heat_index(temperature, humidity)
+                uv_index, rain_detected, dust_ug_m3 = environment_readings(data)
                 cursor.execute("""INSERT INTO sensor_logs
-                (device_id,temperature,humidity,heat_index,latitude,longitude,created_at,location_source,location_updated_at,gps_valid,satellites)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (device_id,temperature,humidity,heat_index,latitude,longitude,created_at,location_source,location_updated_at,gps_valid,satellites,
+                 uv_index,rain_detected,dust_ug_m3)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                                (device_id, temperature, humidity, hi, latitude, longitude,
-                                received_at_db, source, fixed_at, gps_valid, satellites if is_gps else None))
+                                received_at_db, source, fixed_at, gps_valid, satellites if is_gps else None,
+                                uv_index, rain_detected, dust_ug_m3))
                 if hi >= 32:
                     alert_event = reading_json({
                         "id": cursor.lastrowid,

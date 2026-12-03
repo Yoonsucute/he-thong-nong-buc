@@ -69,7 +69,7 @@ void main() {
         );
         addTearDown(api.close);
         await tester.pumpWidget(
-          MyApp(api: api, requireAuth: false, autoRefresh: false, loadMapTiles: false),
+          MyApp(api: api, autoRefresh: false, loadMapTiles: false),
         );
         await tester.pumpAndSettle();
         expect(points, isEmpty);

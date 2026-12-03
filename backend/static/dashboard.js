@@ -36,6 +36,9 @@
     const result = Number(value);
     return Number.isFinite(result) ? result : null;
   }
+  function rainText(value) {
+    return value == null ? "—" : value ? "Có mưa" : "Không mưa";
+  }
   function measure(value, suffix = "") {
     const result = numeric(value);
     return result === null ? "—" : `${result.toFixed(1)}${suffix}`;
@@ -794,7 +797,7 @@
     message("history-message", publicView ? publicHistoryMsg : adminHistoryMsg);
     if (!rows.length) {
       if (publicView) $("history-rows").replaceChildren();
-      else emptyRow("history-rows", 5, "Chưa có dữ liệu phù hợp");
+      else emptyRow("history-rows", 8, "Chưa có dữ liệu phù hợp");
       return;
     }
     if (window.Chart) {
@@ -850,14 +853,17 @@
         const time = node("time", "", timeText(reading.created_at));
         time.dateTime = reading.created_at;
         card.append(time, node("strong", "", measure(reading.heat_index, " °C")),
-          node("p", "", `${measure(reading.temperature, " °C")} · Độ ẩm ${measure(reading.humidity, "%")}`), badge(level.label, level.level));
+          node("p", "", `${measure(reading.temperature, " °C")} · Độ ẩm ${measure(reading.humidity, "%")}`
+            + (reading.uv_index != null ? ` · UV ${measure(reading.uv_index, "")}` : "")
+            + (reading.rain_detected != null ? ` · ${rainText(reading.rain_detected)}` : "")), badge(level.label, level.level));
         return card;
       }));
       return;
     }
     $("history-rows").replaceChildren(...[...rows].reverse().map((reading) => {
       const row = node("tr");
-      row.append(node("td", "", timeText(reading.created_at)), node("td", "", measure(reading.temperature, " °C")), node("td", "", measure(reading.humidity, " %")), node("td", "", measure(reading.heat_index, " °C")));
+      row.append(node("td", "", timeText(reading.created_at)), node("td", "", measure(reading.temperature, " °C")), node("td", "", measure(reading.humidity, " %")), node("td", "", measure(reading.heat_index, " °C")),
+        node("td", "", measure(reading.uv_index, "")), node("td", "", rainText(reading.rain_detected)), node("td", "", measure(reading.dust_ug_m3, "")));
       const status = node("td");
       const level = warning(reading);
       status.append(badge(level.label, level.level));
@@ -1352,7 +1358,7 @@
       if (/^[=+@\-\t\r]/.test(text)) text = `'${text}`;
       return `"${text.replaceAll('"', '""')}"`;
     };
-    const records = [["Mã thiết bị", "Thời gian (UTC+7)", "Nhiệt độ (°C)", "Độ ẩm (%)", "Chỉ số nóng bức (°C)", "Cảnh báo"], ...state.history.map((reading) => [reading.device_id, timeText(reading.created_at), reading.temperature, reading.humidity, reading.heat_index, warning(reading).label])];
+    const records = [["Mã thiết bị", "Thời gian (UTC+7)", "Nhiệt độ (°C)", "Độ ẩm (%)", "Chỉ số nóng bức (°C)", "UV (cảm biến)", "Mưa", "Bụi (µg/m³)", "Cảnh báo"], ...state.history.map((reading) => [reading.device_id, timeText(reading.created_at), reading.temperature, reading.humidity, reading.heat_index, reading.uv_index, reading.rain_detected == null ? "" : rainText(reading.rain_detected), reading.dust_ug_m3, warning(reading).label])];
     const blob = new Blob(["\uFEFF", records.map((record) => record.map(safeCell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const anchor = node("a");

@@ -77,7 +77,7 @@ def init_admin_auth(app):
         SESSION_COOKIE_SECURE=os.getenv("SESSION_COOKIE_SECURE", "0") == "1",
         PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
         SESSION_REFRESH_EACH_REQUEST=False,
-        MAX_CONTENT_LENGTH=3 * 1024 * 1024,  # du cho anh dai dien app (<1,5 MB)
+        MAX_CONTENT_LENGTH=3 * 1024 * 1024,  # gioi han kich thuoc yeu cau gui len
     )
 
     @app.context_processor
@@ -89,10 +89,6 @@ def init_admin_auth(app):
         # Fail closed even when a new management view omits its decorator.
         admin_page = request.path == "/admin" or request.path.startswith("/admin/")
         api_write = request.path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS")
-        # Quen mat khau trong app: nguoi dung chua dang nhap nen khong yeu cau quyen admin.
-        # App Flutter dung token rieng (Bearer), khong dung phien admin.
-        if request.path.startswith(("/api/auth/", "/api/app/")):
-            api_write = False
         if (admin_page and request.endpoint not in (None, "admin_login")) or api_write:
             return check_admin_access()
 

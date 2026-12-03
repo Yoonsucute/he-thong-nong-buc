@@ -4,18 +4,21 @@ from datetime import datetime, timedelta, timezone
 from flask import Blueprint, current_app, jsonify, request
 
 try:
-    from .rain_routes import RouteError, coordinate, http_json, number, route_error
-    from .alerts_notifier import classify_pm25, classify_uv, personalize_advisory
+    from .rain_routes import RouteError, coordinate, distance, http_json, number, route_error
+    from .alerts_notifier import classify_pm25, classify_uv, health_advisory
     from .ml.ml_service import calculate_heat_index
 except ImportError:
-    from rain_routes import RouteError, coordinate, http_json, number, route_error
-    from alerts_notifier import classify_pm25, classify_uv, personalize_advisory
+    from rain_routes import RouteError, coordinate, distance, http_json, number, route_error
+    from alerts_notifier import classify_pm25, classify_uv, health_advisory
     from ml.ml_service import calculate_heat_index
 
 weather_api = Blueprint("weather", __name__)
 weather_api.register_error_handler(RouteError, route_error)
 FIELDS = "temperature_2m,relative_humidity_2m,weather_code,is_day,uv_index,rain"
 AIR_QUALITY_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
+# Trạm ESP32 được dùng thay Open-Meteo khi ở gần và vừa gửi số đo.
+SENSOR_RADIUS_KM = 2.0
+SENSOR_MAX_AGE_SECONDS = 600
 CONDITIONS = {
     0: ("clear", "Trời quang"), 1: ("partly-cloudy", "Ít mây"),
     2: ("partly-cloudy", "Mây rải rác"), 3: ("cloudy", "Nhiều mây"),
@@ -107,11 +110,43 @@ def weather():
         raise RouteError("Open-Meteo trả về dữ liệu thời tiết không hợp lệ.", 502, "weather_invalid") from None
 
 
+def nearby_sensor(latitude, longitude):
+    """Số đo UV/mưa/bụi mới nhất của trạm ESP32 gần nhất (nếu có), không bao giờ ném lỗi."""
+    loaders = current_app.extensions.get("route_heat")
+    if not loaders:
+        return None
+    try:
+        stations = loaders[0]()
+    except Exception:  # MySQL tắt: vẫn trả dữ liệu Open-Meteo.
+        return None
+    now = datetime.now(timezone.utc)
+    best = None
+    for station in stations:
+        reading = station.get("latest") or {}
+        lat, lon = station.get("latitude"), station.get("longitude")
+        if not station.get("enabled") or not station.get("is_online") or lat is None or lon is None:
+            continue
+        if all(reading.get(key) is None for key in ("uv_index", "rain_detected", "dust_ug_m3")):
+            continue
+        try:
+            measured = datetime.fromisoformat(reading["created_at"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if measured.tzinfo is None or not 0 <= (now - measured).total_seconds() <= SENSOR_MAX_AGE_SECONDS:
+            continue
+        km = distance((latitude, longitude), (lat, lon))
+        if km <= SENSOR_RADIUS_KM and (best is None or km < best["distance_km"]):
+            best = {"station_id": station["device_id"], "station_name": station.get("name"),
+                    "distance_km": round(km, 2), "measured_at": reading["created_at"],
+                    "uv_index": reading.get("uv_index"), "rain_detected": reading.get("rain_detected"),
+                    "dust_ug_m3": reading.get("dust_ug_m3")}
+    return best
+
+
 @weather_api.get("/api/environment")
 def environment():
-    """Trả về UV, mưa, bụi mịn PM2.5/PM10 và cảnh báo cá nhân hóa theo độ tuổi (18-60)."""
+    """Trả về UV, mưa, bụi mịn PM2.5/PM10 và cảnh báo sức khỏe chung cho mọi người."""
     latitude, longitude = coordinate(request.args.get("point", ""))
-    age_raw = request.args.get("age")
     heat_index_override = optional_number(request.args.get("heat_index"), -20, 80)
 
     try:
@@ -147,19 +182,26 @@ def environment():
         pass
 
     uv_index = current.get("uv_index") if current.get("uv_index") is not None else uv_from_aq
+    sensor = nearby_sensor(latitude, longitude)
+    uv_source = rain_source = "open_meteo"
+    if sensor and sensor["uv_index"] is not None:
+        uv_index, uv_source = sensor["uv_index"], "esp32"
+    sensor_rain = sensor["rain_detected"] if sensor else None
+    if sensor_rain is not None:
+        rain_source = "esp32"
     temp = current.get("temperature")
     hum = current.get("humidity")
     hi = heat_index_override
     if hi is None and temp is not None and hum is not None:
         hi = calculate_heat_index(float(temp), float(hum))
 
-    advisory = personalize_advisory(
+    advisory = health_advisory(
         heat_index=hi,
         uv_index=uv_index,
         pm2_5=pm2_5,
         rain_mm=current.get("rain_mm"),
         rain_probability=current.get("rain_probability"),
-        age=age_raw,
+        rain_detected=sensor_rain,
     )
     return jsonify({
         "source": "Open-Meteo",
@@ -177,4 +219,7 @@ def environment():
         "us_aqi": us_aqi,
         "air_quality": classify_pm25(pm2_5),
         "advisory": advisory,
+        "uv_source": uv_source,
+        "rain_source": rain_source,
+        "sensor": sensor,
     })

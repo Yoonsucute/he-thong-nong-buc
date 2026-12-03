@@ -45,7 +45,7 @@ $env:PORT = '5000'
 python backend/app.py
 ```
 
-Danh sách biến môi trường: `backend/.env.example`. Tệp này là mẫu tham khảo, không được tự nạp. Đặt `MQTT_ENABLED=0` khi chỉ cần xem dữ liệu đã lưu. Dừng máy chủ Flask cũ trước khi khởi động phiên bản mới trên cùng cổng. Xem [cấu hình MySQL Laragon](KET_NOI_LARAGON.md) cho máy đang dùng cổng 3307.
+Danh sách biến môi trường: `backend/.env.example`. Chép thành `backend/.env` để máy chủ tự nạp khi khởi động (biến đặt sẵn trong PowerShell được ưu tiên). Đặt `MQTT_ENABLED=0` khi chỉ cần xem dữ liệu đã lưu. Dừng máy chủ Flask cũ trước khi khởi động phiên bản mới trên cùng cổng. Xem [cấu hình MySQL Laragon](KET_NOI_LARAGON.md) cho máy đang dùng cổng 3307.
 
 Mở website **http://127.0.0.1:5000/**. Mặc định API và website cùng máy chủ; không cần chạy Flutter Web để xem website Bootstrap. Website tự cập nhật mỗi 15 giây và giữ lựa chọn bộ lọc khi cập nhật.
 
@@ -73,9 +73,9 @@ Thay `192.168.1.10` bằng IP LAN của máy tính chạy Flask. Điện thoại
 
 Có thể chạm biểu tượng **Kết nối máy chủ** trên thanh trên cùng để đổi IP ngay trong ứng dụng. Địa chỉ nhập có hiệu lực trong phiên hiện tại; dùng `API_BASE_URL` để đặt mặc định khi biên dịch.
 
-Ứng dụng mở thẳng mục **Bản đồ**, tự căn tới các thiết bị ESP32 có vị trí. Mỗi ghim hiển thị mã thiết bị; chạm ghim để xem dữ liệu của đúng ESP32 đó. Thiết bị mất tín hiệu vẫn giữ ghim màu xám tại vị trí đã lưu trong MySQL.
+Mục **Bản đồ** tự căn tới các thiết bị ESP32 có vị trí. Mỗi ghim hiển thị mã thiết bị; chạm ghim để xem dữ liệu của đúng ESP32 đó. Thiết bị mất tín hiệu vẫn giữ ghim màu xám tại vị trí đã lưu trong MySQL.
 
-Ứng dụng có bốn mục **Điểm đo**, **Bản đồ**, **Cảnh báo** và **Thời tiết**. Kéo xuống để làm mới. Chọn điểm đo để xem chỉ số, thời gian cập nhật, lịch sử 24 giờ/7 ngày và dự báo của riêng điểm đó. Dữ liệu cũ được ghi chú khi thiết bị hoặc máy chủ mất kết nối. Số đo tự làm mới mỗi 15 giây; chi tiết trạm mỗi 30 giây.
+Ứng dụng có bốn mục **Thời tiết**, **Bản đồ**, **Cảnh báo** và **Cài đặt**, dùng trực tiếp không cần tài khoản. Danh sách điểm đo nằm dưới bản đồ, có ô tìm theo tên/mã thiết bị và lọc đang hoạt động/có cảnh báo. Kéo xuống để làm mới. Chọn điểm đo để xem chỉ số, thời gian cập nhật, lịch sử 24 giờ/7 ngày và dự báo của riêng điểm đó. Dữ liệu cũ được ghi chú khi thiết bị hoặc máy chủ mất kết nối. Số đo tự làm mới mỗi 15 giây; chi tiết trạm mỗi 30 giây.
 
 Android đã có quyền Internet và kết nối HTTP cho máy chủ nội bộ. iOS đã có mô tả quyền mạng nội bộ; lần đầu chạy cần cho phép kết nối mạng nội bộ trên điện thoại. Việc biên dịch iOS cần macOS/Xcode.
 
@@ -105,7 +105,7 @@ Mặc định lấy LBS mỗi 120 giây, sử dụng vị trí đã lấy tối 
 
 LSTM nhận **12 giờ dữ liệu liên tiếp của cùng một thiết bị**, gộp trung bình theo giờ, rồi xuất 5 mốc giờ tiếp theo. Khi thiếu dữ liệu, thiếu tệp mô hình hoặc không tải được TensorFlow, API trả lỗi rõ ràng và giao diện hiển thị “Chưa có dự báo”.
 
-Mô hình đi kèm được huấn luyện bằng dữ liệu mô phỏng trong `backend/ml/train_model.py`. Kết quả được gắn nhãn **mô hình thử nghiệm**; cần huấn luyện và đánh giá trên dữ liệu đo thực để sử dụng thực tế.
+Mô hình đi kèm được huấn luyện bằng `backend/ml/train_model.py` trên dữ liệu đo thực tế dạng CSV (`backend/ml/phu_hoa_tdm_45d.csv`, khoảng 45 ngày). Kết quả trên tập kiểm tra: MAE 1,90 °C, RMSE 2,52 °C, R² 0,61 (xem `backend/ml/evaluation_metrics.json` hoặc `/api/model/metrics`). Cần thêm dữ liệu từ ESP32 để mô hình chính xác hơn; `backend/ml/auto_finetune.py` huấn luyện lại định kỳ.
 
 Ngưỡng đang dùng theo cấu hình đồ án: chỉ số nóng bức dưới 32 °C: “An toàn”; từ 32 °C: “Cảnh báo nóng”; từ 38 °C: “Cực kỳ nguy hiểm”. Trạng thái thiết bị đang hoạt động khi có bản đo trong 120 giây, có thể chỉnh bằng `DEVICE_ONLINE_SECONDS`.
 

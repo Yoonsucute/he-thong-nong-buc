@@ -86,121 +86,6 @@ class ApiService {
     }
   }
 
-  Future<dynamic> _send(
-    String method,
-    String path, {
-    Map<String, dynamic>? payload,
-    String? token,
-  }) async {
-    try {
-      final request = http.Request(method, Uri.parse('$baseUrl$path'))
-        ..headers['Content-Type'] = 'application/json';
-      if (token != null) request.headers['Authorization'] = 'Bearer $token';
-      if (payload != null) request.body = jsonEncode(payload);
-      final response = await http.Response.fromStream(
-        await _client.send(request).timeout(const Duration(seconds: 30)),
-      );
-      dynamic body;
-      try {
-        body = jsonDecode(utf8.decode(response.bodyBytes));
-      } on FormatException {
-        throw ApiException(
-          'Máy chủ trả về dữ liệu không hợp lệ.',
-          statusCode: response.statusCode,
-        );
-      }
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw ApiException(
-          body is Map
-              ? '${body['error'] ?? 'Yêu cầu thất bại.'}'
-              : 'Máy chủ trả về lỗi ${response.statusCode}.',
-          statusCode: response.statusCode,
-        );
-      }
-      return body;
-    } on ApiException {
-      rethrow;
-    } catch (_) {
-      throw const ApiException(
-        'Không kết nối được máy chủ. Kiểm tra địa chỉ và mạng.',
-      );
-    }
-  }
-
-  Future<dynamic> _post(String path, Map<String, dynamic> payload) =>
-      _send('POST', path, payload: payload);
-
-  // ------------------------------------------------ Tài khoản (MySQL)
-  /// Gửi mã OTP quên mật khẩu tới email thật (qua Flask + Gmail SMTP).
-  Future<void> sendPasswordOtp(String email) =>
-      _post('/api/auth/otp/send', {'email': email.trim()});
-
-  /// Kiểm tra mã OTP; trả về mã đặt lại mật khẩu dùng 1 lần.
-  Future<String> verifyPasswordOtp(String email, String code) async {
-    final data = await _post('/api/auth/otp/verify', {
-      'email': email.trim(),
-      'code': code,
-    });
-    return '${(data as Map)['reset_token'] ?? ''}';
-  }
-
-  Future<void> resetPassword(
-    String email,
-    String resetToken,
-    String newPassword,
-  ) => _post('/api/auth/password/reset', {
-    'email': email.trim(),
-    'reset_token': resetToken,
-    'new_password': newPassword,
-  });
-
-  /// Trả về {token, user}.
-  Future<Map<String, dynamic>> login(String email, String password) async =>
-      Map<String, dynamic>.from(
-        await _post('/api/app/login', {
-          'email': email.trim(),
-          'password': password,
-        }),
-      );
-
-  Future<Map<String, dynamic>> register(
-    String displayName,
-    String email,
-    String password, {
-    int? birthYear,
-  }) async => Map<String, dynamic>.from(
-    await _post('/api/app/register', {
-      'display_name': displayName.trim(),
-      'email': email.trim(),
-      'password': password,
-      'birth_year': birthYear,
-    }),
-  );
-
-  Future<Map<String, dynamic>> me(String token) async =>
-      Map<String, dynamic>.from(
-        (await _send('GET', '/api/app/me', token: token) as Map)['user'],
-      );
-
-  Future<Map<String, dynamic>> updateMe(
-    String token,
-    Map<String, dynamic> changes,
-  ) async => Map<String, dynamic>.from(
-    (await _send('PATCH', '/api/app/me', payload: changes, token: token)
-        as Map)['user'],
-  );
-
-  Future<void> changePassword(String token, String current, String next) =>
-      _send(
-        'POST',
-        '/api/app/password',
-        payload: {'current_password': current, 'new_password': next},
-        token: token,
-      );
-
-  Future<void> logout(String token) =>
-      _send('POST', '/api/app/logout', token: token);
-
   Future<List<Station>> devices() async {
     final data = await _get('/api/devices');
     if (data is! List) {
@@ -227,16 +112,12 @@ class ApiService {
 
   Future<Map<String, dynamic>> environment(
     LatLng point, {
-    int? age,
     double? heatIndex,
   }) async {
     final latitude = point.latitude.toStringAsFixed(2);
     final longitude = point.longitude.toStringAsFixed(2);
-    // Không gửi tuổi = cảnh báo chuẩn (đã tắt chế độ theo tuổi).
-    final query = <String, String>{
-      'point': '$latitude,$longitude',
-      'age': ?age?.toString(),
-    };
+    // Cảnh báo UV/nóng bức là cảnh báo chung cho mọi người.
+    final query = <String, String>{'point': '$latitude,$longitude'};
     if (heatIndex != null) {
       query['heat_index'] = heatIndex.toStringAsFixed(1);
     }

@@ -150,7 +150,7 @@ class AppStrings {
     0 => isVi ? 'Thời tiết khu vực' : 'Regional Weather',
     1 => isVi ? 'Bản đồ điểm đo' : 'Station Map',
     2 => isVi ? 'Theo dõi cảnh báo' : 'Heat Alerts',
-    3 => isVi ? 'Cài đặt & Tài khoản' : 'Settings & Account',
+    3 => isVi ? 'Cài đặt' : 'Settings',
     _ => isVi ? 'Thời tiết khu vực' : 'Regional Weather',
   };
 

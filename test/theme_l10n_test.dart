@@ -22,7 +22,6 @@ void main() {
       await tester.pumpWidget(
         MyApp(
           api: api,
-          requireAuth: false,
           autoRefresh: false,
           loadMapTiles: false,
           initialThemeMode: ThemeMode.light,
@@ -94,7 +93,6 @@ void main() {
       await tester.pumpWidget(
         MyApp(
           api: api,
-          requireAuth: false,
           autoRefresh: false,
           loadMapTiles: false,
           initialLanguage: AppLanguage.vi,

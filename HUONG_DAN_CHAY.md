@@ -36,12 +36,22 @@ python tool/manage_admin.py --username admin --replace
 
 Xem thêm [hướng dẫn quản trị](QUAN_TRI.md).
 
+### Thử tìm đường với 8 trạm ảo
+
+Khi chưa có nhiều ESP32 thật, chạy script sau trong một cửa sổ PowerShell khác và để nó chạy trong lúc thử (trạm chỉ được dùng khi số đo mới hơn 2 phút):
+
+```powershell
+python tool/virtual_devices.py
+```
+
+Dùng `--off` để ẩn 8 trạm ảo khỏi bản đồ, `--purge` để xóa hẳn trạm ảo và số đo của chúng (nên làm trước khi huấn luyện lại LSTM).
+
 ## 3. Cài app Android và kết nối
 
-1. Chép file [`app-debug.apk`](build/app/outputs/flutter-apk/app-debug.apk) hiện có vào điện thoại Android, rồi mở file để cài. Nếu đang có sẵn `app-release.apk` từ lần đóng gói trước, bạn cũng có thể cài file đó.
+1. Chép file [`app-release.apk`](build/app/outputs/flutter-apk/app-release.apk) vào điện thoại Android, rồi mở file để cài. Nếu chưa có file này, đóng gói lại theo mục bên dưới.
 2. Kết nối điện thoại và máy tính chạy Flask vào cùng Wi-Fi.
 3. Mở **HeatWatch**, bấm biểu tượng **Kết nối máy chủ** ở góc trên bên phải. Nhập `http://192.168.1.24:5000` hoặc IP LAN hiện tại của máy tính, rồi bấm **Kết nối**. Trên Android Emulator, dùng `http://10.0.2.2:5000`.
-4. App dùng trực tiếp. Mở **Bản đồ**, **Điểm đo** hoặc **Thời tiết** để kiểm tra dữ liệu. Ô địa chỉ máy chủ có hiệu lực trong phiên app hiện tại.
+4. App dùng trực tiếp, không cần tài khoản. Mở **Thời tiết**, **Bản đồ** hoặc **Cảnh báo** để kiểm tra dữ liệu; danh sách điểm đo nằm dưới bản đồ. Ô địa chỉ máy chủ có hiệu lực trong phiên app hiện tại.
 
 ### Đóng gói lại APK từ mã nguồn
 
