@@ -126,7 +126,7 @@ def build_alert_message(device_id, reading):
     temp = reading.get("temperature")
     hum = reading.get("humidity")
     uv = reading.get("uv_index")
-    pm25 = reading.get("pm2_5")
+    pm25 = reading.get("pm2_5") if reading.get("pm2_5") is not None else reading.get("dust_ug_m3")
     rain = reading.get("rain_detected")
     parts = [
         f"⚠️ CẢNH BÁO HEATWATCH [{device_id}]",
@@ -145,7 +145,7 @@ def build_alert_message(device_id, reading):
 def should_trigger_alert(reading):
     hi = reading.get("heat_index")
     uv = reading.get("uv_index")
-    pm25 = reading.get("pm2_5")
+    pm25 = reading.get("pm2_5") if reading.get("pm2_5") is not None else reading.get("dust_ug_m3")
     if hi is not None and float(hi) >= 38.0:
         return True
     if uv is not None and float(uv) >= 8.0:

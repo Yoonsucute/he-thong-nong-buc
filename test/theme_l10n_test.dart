@@ -38,8 +38,10 @@ void main() {
         HeatWatchColors.light.cardSurface,
       );
 
-      // Toggle to Dark Mode via AppBar theme button.
-      await tester.tap(find.byTooltip('Giao diện Sáng / Tối'));
+      // Toggle to Dark Mode via Settings tab.
+      await tester.tap(find.text('Cài đặt').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tối'));
       await tester.pumpAndSettle();
 
       expect(Theme.of(scaffoldContext()).brightness, Brightness.dark);
@@ -49,16 +51,14 @@ void main() {
       );
 
       // Navigate through all tabs and open detail screen in Dark Mode on narrow 320px phone.
-      await tester.tap(find.text('Điểm đo').last);
-      await tester.pumpAndSettle();
       await tester.tap(find.text('Cảnh báo').last);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Thời tiết').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Điểm đo').last);
+      await tester.tap(find.text('Bản đồ').last);
       await tester.pumpAndSettle();
 
-      final stationTarget = find.text('Trạm Bình Dương');
+      final stationTarget = find.textContaining('Trạm Bình Dương').first;
       await tester.ensureVisible(stationTarget);
       await tester.pumpAndSettle();
       await tester.tap(stationTarget);
@@ -100,36 +100,41 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('VI'), findsOneWidget);
-      expect(find.text('Bản đồ điểm đo'), findsOneWidget);
+      expect(find.text('Thời tiết khu vực'), findsOneWidget);
 
-      // Toggle to English.
-      await tester.tap(find.text('VI'));
+      // Switch to English in Settings tab.
+      await tester.tap(find.text('Cài đặt').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('English'));
       await tester.pumpAndSettle();
 
-      expect(find.text('EN'), findsOneWidget);
-      expect(find.text('Station Map'), findsOneWidget);
-      expect(find.text('Stations'), findsOneWidget);
-      expect(find.text('Alerts'), findsOneWidget);
       expect(find.text('Weather'), findsOneWidget);
+      expect(find.text('Map'), findsOneWidget);
+      expect(find.text('Alerts'), findsOneWidget);
+      expect(find.text('Settings'), findsOneWidget);
 
-      // Open Stations tab and test filter chips in English.
-      await tester.tap(find.text('Stations'));
+      // Open Map tab and test filter chips in English.
+      await tester.tap(find.text('Map'));
       await tester.pumpAndSettle();
-      expect(find.text('Trạm Nắng Nóng'), findsOneWidget);
-      expect(find.text('Trạm An Toàn'), findsOneWidget);
+      expect(find.text('Station Map'), findsOneWidget);
+      expect(find.textContaining('Trạm Nắng Nóng'), findsWidgets);
+      expect(find.textContaining('Trạm An Toàn'), findsWidgets);
 
+      await tester.ensureVisible(find.text('Online'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Online'));
       await tester.pumpAndSettle();
-      expect(find.text('Trạm Nắng Nóng'), findsOneWidget);
-      expect(find.text('Trạm An Toàn'), findsNothing);
+      expect(find.textContaining('Trạm Nắng Nóng'), findsWidgets);
+      expect(find.textContaining('Trạm An Toàn'), findsNothing);
 
+      await tester.ensureVisible(find.text('All'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('All'));
       await tester.pumpAndSettle();
-      expect(find.text('Trạm An Toàn'), findsOneWidget);
+      expect(find.textContaining('Trạm An Toàn'), findsWidgets);
 
       // Open StationDetailScreen in English.
-      final detailTarget = find.text('Trạm Nắng Nóng');
+      final detailTarget = find.textContaining('Trạm Nắng Nóng').first;
       await tester.ensureVisible(detailTarget);
       await tester.pumpAndSettle();
       await tester.tap(detailTarget);
@@ -147,7 +152,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Regional Weather'), findsOneWidget);
       expect(
-        find.text('Live ESP32 sensor · Rain & routing from Open-Meteo'),
+        find.text('Live ESP32 sensor · Rain & environment from Open-Meteo'),
         findsOneWidget,
       );
 

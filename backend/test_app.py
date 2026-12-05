@@ -746,5 +746,28 @@ class ApiTests(TestCase):
         self.assertTrue(item["hardware"]["components"]["oled"]["ok"])
         self.assertEqual(item["hardware"]["components"]["sim4g"]["model"], "A7680C-LANS")
 
+    def test_mqtt_dispatches_uv_and_dust_alerts_with_full_env_fields(self):
+        from . import alerts_notifier
+        self.cursor.fetchone.return_value = self.saved_device()
+        self.cursor.lastrowid = 77
+        alerts_notifier._last_sent.clear()
+        sent_messages = []
+        with patch.dict("os.environ", {"ZALO_WEBHOOK_URL": "https://zalo.test/hook"}), \
+             patch.object(alerts_notifier, "_http_post_json", side_effect=lambda u, p, **kw: sent_messages.append(p)), \
+             patch("backend.alerts_notifier.threading.Thread") as mock_thread:
+            mock_thread.side_effect = lambda target, **kw: MagicMock(start=target)
+            # Trời mát (HI < 32°C) nhưng UV = 9.2 >= 8.0 -> vẫn phải gửi cảnh báo chủ động
+            mild_uv_msg = MagicMock(payload=api.json.dumps({
+                "device_id": "A", "temperature": 26.5, "humidity": 55.0,
+                "uv_index": 9.2, "rain_detected": True, "dust_ug_m3_estimate": 62.0,
+                "hw": {"uv": {"ok": True}, "rain": {"ok": True}, "dust": {"ok": True}},
+            }).encode("utf-8"))
+            api.on_message(None, None, mild_uv_msg)
+        self.assertEqual(len(sent_messages), 1)
+        text = sent_messages[0]["message"]
+        self.assertIn("Chỉ số UV: 9.2", text)
+        self.assertIn("Bụi mịn PM2.5: 62.0", text)
+        self.assertIn("Phát hiện có mưa tại trạm", text)
+
 if __name__ == "__main__":
     main()

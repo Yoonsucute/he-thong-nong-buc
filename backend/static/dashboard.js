@@ -236,14 +236,21 @@
     const dust = comp.dust;
     let dustState = null;
     if (dust) {
-      const dustValue = `${measure(dust.ug_m3, " µg/m³")} · ${dust.voltage != null ? Number(dust.voltage).toFixed(2) : "—"} V (ADC ${dust.raw ?? "—"}${dust.spread != null ? `, dao động ${dust.spread}` : ""})`;
-      // Khong khi sach thi Vo ~0 V (ug/m3 = 0); co bui/khoi thi so tu nhay len -> luon coi la binh thuong.
-      const clean = !(Number(dust.ug_m3) > 0);
-      dustState = {
-        status: "ok",
-        badge: "Bình thường",
-        detail: clean ? `Không khí sạch · ${dustValue}` : `Bụi ước tính ${dustValue}`,
-      };
+      const dustValue = `${measure(dust.ug_m3, " µg/m³")} · ${dust.voltage != null ? Number(dust.voltage).toFixed(2) : "—"} V (ADC ${dust.raw ?? "—"} mV${dust.spread != null ? `, dao động ${dust.spread}` : ""})`;
+      if (dust.ok === false) {
+        dustState = {
+          status: "warn",
+          badge: "Nhiễu / Quá áp",
+          detail: `Tín hiệu bất thường: ${dustValue}. Kiểm tra dây Vo GPIO27, LED14 & cầu chia áp.`,
+        };
+      } else {
+        const clean = !(Number(dust.ug_m3) > 0);
+        dustState = {
+          status: "ok",
+          badge: "Bình thường",
+          detail: clean ? `Không khí sạch · ${dustValue}` : `Bụi ước tính ${dustValue}`,
+        };
+      }
     }
 
     const items = [
@@ -311,7 +318,7 @@
     const diag = evaluateHardware(device);
     const hw = device.hardware || {};
     $("detail-dialog-title").textContent = device.name || device.device_id;
-    $("detail-dialog-id").textContent = `Mã thiết bị: ${device.device_id}`;
+    $("detail-dialog-id").textContent = `Mã thiết bị: ${device.device_id}${device.is_virtual ? " · Trạm mô phỏng" : " · Mạch ESP32 thật"}`;
     const overall = $("detail-dialog-overall");
     overall.textContent = diag.overallLabel;
     overall.className = `badge-status ${diag.overallLevel}`;
@@ -329,17 +336,29 @@
     }));
 
     const reading = device.latest;
-    const uvVal = hw.uv_index != null ? measure(hw.uv_index, "") : "—";
-    const rainVal = hw.rain_detected === true ? "Có mưa" : hw.rain_detected === false ? "Khô ráo" : "—";
+    const comp = hw.components || {};
+    const uvBroken = comp.uv && comp.uv.ok === false;
+    const rainBroken = comp.rain && comp.rain.ok === false;
+    const dustBroken = comp.dust && comp.dust.ok === false;
+
+    const rawUv = reading?.uv_index ?? hw.uv_index;
+    const rawRain = reading?.rain_detected ?? hw.rain_detected;
+    const rawDust = reading?.dust_ug_m3 ?? comp.dust?.ug_m3;
+
+    const uvVal = uvBroken ? "Nhiễu dây" : (rawUv != null ? measure(rawUv, "") : "—");
+    const rainVal = rainBroken ? "Nhiễu dây" : (rawRain === true ? "Đang mưa" : rawRain === false ? "Khô ráo" : "—");
+    const dustVal = dustBroken ? "Nhiễu dây" : (rawDust != null ? measure(rawDust, " µg/m³") : "—");
+
     const readingItems = [
-      ["Chỉ số nóng bức", measure(reading?.heat_index, " °C")],
-      ["Nhiệt độ", measure(reading?.temperature, " °C")],
-      ["Độ ẩm", measure(reading?.humidity, " %")],
-      ["Chỉ số UV", uvVal],
-      ["Cảm biến mưa", rainVal],
+      ["Chỉ số nóng bức", measure(reading?.heat_index, " °C"), false],
+      ["Nhiệt độ", measure(reading?.temperature, " °C"), false],
+      ["Độ ẩm", measure(reading?.humidity, " %"), false],
+      ["Chỉ số tia UV", uvVal, Boolean(uvBroken)],
+      ["Trạng thái mưa", rainVal, Boolean(rainBroken)],
+      ["Bụi mịn GP2Y1010", dustVal, Boolean(dustBroken)],
     ];
-    $("detail-dialog-readings").replaceChildren(...readingItems.map(([k, v]) => {
-      const box = node("div", "hw-reading-pill");
+    $("detail-dialog-readings").replaceChildren(...readingItems.map(([k, v, isWarn]) => {
+      const box = node("div", `hw-reading-pill${isWarn ? " warn" : ""}`);
       box.append(node("span", "", k), node("strong", "", v));
       return box;
     }));
@@ -409,7 +428,9 @@
       const open = node("button", "text-button device-name", device.name || device.device_id);
       open.type = "button";
       open.addEventListener("click", () => selectDevice(device.device_id, true));
-      name.append(open, node("span", "device-id", device.device_id));
+      const idLine = node("span", "device-id", device.device_id);
+      if (device.is_virtual) idLine.append(" ", node("span", "virtual-tag", "Mô phỏng"));
+      name.append(open, idLine);
       const coordinates = node("td", "coordinate");
       const position = trustedPosition(device);
       coordinates.textContent = position ? `${position.latitude.toFixed(5)}, ${position.longitude.toFixed(5)}` : locationText(device);

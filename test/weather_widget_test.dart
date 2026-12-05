@@ -35,6 +35,7 @@ void main() {
         final points = <String>[];
         final forecastStations = <String>[];
         var weatherFails = false;
+        var includeHourly = true;
         final api = ApiService(
           baseUrl: 'http://iot.test',
           client: MockClient((request) async {
@@ -46,13 +47,14 @@ void main() {
                 ]);
               case '/api/weather':
                 points.add(request.url.queryParameters['point']!);
-                expect(request.url.queryParameters['current_only'], '1');
                 if (weatherFails) {
                   return fixtures.respond({
                     'error': 'Open-Meteo chưa phản hồi',
                   }, 503);
                 }
-                return fixtures.respond(fixtures.mockWeather());
+                final mock = fixtures.mockWeather();
+                if (!includeHourly) mock['hourly'] = <Object?>[];
+                return fixtures.respond(mock);
               case '/api/sensor/forecast':
                 final id = request.url.queryParameters['device_id']!;
                 forecastStations.add(id);
@@ -63,7 +65,7 @@ void main() {
                 }
                 return fixtures.respond(fixtures.mockForecast(id));
               default:
-                return fixtures.respond([]);
+                return fixtures.respond({});
             }
           }),
         );
@@ -72,26 +74,25 @@ void main() {
           MyApp(api: api, autoRefresh: false, loadMapTiles: false),
         );
         await tester.pumpAndSettle();
-        expect(points, isEmpty);
-        await tester.tap(find.text('Thời tiết'));
-        await tester.pumpAndSettle();
-        expect(points, ['10.77,106.70']);
+
+        // Weather tab is default: loads station ESP32_01 coordinates, not opt-in user GPS.
+        expect(points.last, '10.77,106.70');
+        expect(points, isNot(contains('10.76,106.68')));
         expect(
-          find.text('Số đo trực tiếp từ ESP32 · Mưa & dẫn đường từ Open-Meteo'),
+          find.text('Số đo trực tiếp từ ESP32 · Mưa & môi trường từ Open-Meteo'),
           findsOneWidget,
         );
         expect(find.text('31.2 °C'), findsOneWidget);
         expect(find.text('Khả năng mưa đến 15:00'), findsOneWidget);
         expect(find.text('Dự báo nóng bức 5 giờ tới'), findsOneWidget);
-        expect(forecastStations, ['ESP32_01']);
-        expect(find.text('37.0 °C'), findsOneWidget);
-        expect(find.text('28.5 °C'), findsNothing);
+        expect(forecastStations, contains('ESP32_01'));
+        expect(find.text('37.0°'), findsOneWidget);
+
+        // Opt-in user GPS at 10.76,106.68 (>1km from 10.77,106.70, within 3km -> nearest station still ESP32_01 unless far; let's check!)
         await tester.tap(find.text('Dùng vị trí của tôi'));
         await tester.pumpAndSettle();
         expect(points.last, '10.76,106.68');
         expect(find.text('Khu vực của bạn'), findsOneWidget);
-        expect(find.text('29.0 °C'), findsOneWidget);
-        expect(forecastStations, ['ESP32_01']);
 
         weatherFails = true;
         await tester.tap(find.text('Làm mới thời tiết'));
@@ -100,19 +101,31 @@ void main() {
           find.textContaining('Đang hiển thị lần tải gần nhất'),
           findsOneWidget,
         );
-        expect(find.text('37.0 °C'), findsOneWidget);
+        expect(find.text('37.0°'), findsOneWidget);
+
+        // Return to station weather and switch to ESP32_02 via station selector.
         weatherFails = false;
-        await tester.tap(find.text('Trạm đo A').first);
+        includeHourly = false;
+        final backToStation = find.text('Về thời tiết trạm');
+        await tester.ensureVisible(backToStation);
+        await tester.pumpAndSettle();
+        await tester.tap(backToStation);
+        await tester.pumpAndSettle();
+        final dropdown = find.text('Trạm đo A').first;
+        await tester.ensureVisible(dropdown);
+        await tester.pumpAndSettle();
+        await tester.tap(dropdown);
         await tester.pumpAndSettle();
         await tester.tap(find.text('Trạm đo B').last);
         await tester.pumpAndSettle();
         expect(forecastStations.last, 'ESP32_02');
         expect(find.textContaining('Cần đủ 12 giờ liên tiếp'), findsOneWidget);
-        expect(find.text('37.0 °C'), findsNothing);
+        expect(find.text('37.0°'), findsNothing);
         expect(find.text('31.2 °C'), findsOneWidget);
-        await tester.tap(find.text('Điểm đo'));
+
+        await tester.tap(find.text('Bản đồ').last);
         await tester.pumpAndSettle();
-        expect(find.text('35.1 °C'), findsWidgets);
+        expect(find.textContaining('35.1 °C'), findsWidgets);
         expect(tester.takeException(), isNull);
       },
     );

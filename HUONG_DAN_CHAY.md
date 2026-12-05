@@ -50,10 +50,12 @@ Khi mới có 1 ESP32 thật, có thể bật thêm 8 trạm ảo `ESP32_11` …
 
 | Biến | Mặc định | Ý nghĩa |
 | --- | --- | --- |
-| `VIRTUAL_AROUND` | trạm thật mới nhất | mã trạm thật làm tâm, ví dụ `ESP32_01` |
-| `VIRTUAL_RADIUS_M` | `1200` | khoảng cách xa nhất tới trạm thật (m) |
-| `VIRTUAL_INTERVAL` | `30` | số giây giữa 2 lượt gửi |
+| `VIRTUAL_AROUND` | trạm thật mới nhất | mã trạm thật làm tâm, ví dụ `ESP32_01` (mã trạm ảo bị bỏ qua) |
+| `VIRTUAL_RADIUS_M` | `1200` | khoảng cách xa nhất tới trạm thật (m), 100–5000 |
+| `VIRTUAL_INTERVAL` | `30` | số giây giữa 2 lượt gửi, 5–100 (quá 120 giây trạm hiện offline) |
 | `VIRTUAL_CENTER` | (trống) | tâm cố định `vĩ_độ,kinh_độ`, không theo trạm thật |
+
+Giá trị sai (chữ, số âm, ngoài khoảng) không làm Flask dừng: Flask ghi cảnh báo vào log rồi dùng giá trị mặc định hoặc giá trị gần nhất trong khoảng.
 
 **Cách 2 – chạy riêng** trong một cửa sổ PowerShell khác:
 
@@ -62,6 +64,10 @@ python tool/virtual_devices.py
 ```
 
 Thêm `--around ESP32_01`, `--radius 2000` hoặc `--center 10.97,106.68` nếu cần. `--off` ẩn trạm ảo khỏi bản đồ; `--purge` xóa hẳn trạm ảo (kể cả các trạm `VIRTUAL_` đời cũ) cùng số đo của chúng.
+
+Chỉ một nơi được gửi trạm ảo tại một thời điểm (khóa MySQL `GET_LOCK`). Nếu Flask đang chạy với `VIRTUAL_DEVICES=1` mà mở thêm `tool/virtual_devices.py`, tool sẽ báo "đang gửi ở nơi khác" và chờ; khi Flask tắt, tool tự gửi tiếp. Số đo không bị ghi trùng.
+
+Kết quả kiểm thử nghiệm thu: [KIEM_THU_THIET_BI_AO.md](KIEM_THU_THIET_BI_AO.md).
 
 ## 3. Cài app Android và kết nối
 

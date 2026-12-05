@@ -19,7 +19,7 @@ Sketch chỉ đọc GPS nên có thể để hở RX của module GPS. Cấp ngu
 Hiệu chuẩn:
 - **Mưa:** coi là mưa khi AO ≤ `RAIN_AO_ON` (2500) và DO ở mức thấp, xác nhận 3 lần liên tiếp; hết mưa khi AO ≥ `RAIN_AO_OFF` (3000).
 - **UV:** bỏ qua tín hiệu dưới 50 mV, quá 1200 mV coi là lỗi.
-- **Bụi:** `DUST_ZERO_VOLTAGE` (0,9 V) và `DUST_SENSITIVITY` (200 µg/m³ mỗi V) là giá trị danh định; cần đo lại trong không khí sạch để hiệu chuẩn. Đặt `DUST_DIVIDER_RATIO = 1.0` nếu Vo nối thẳng vào ADC.
+- **Bụi:** `DUST_ZERO_VOLTAGE` (0,9 V) và `DUST_SENSITIVITY` (200 µg/m³ mỗi V) là giá trị danh định; cần đo lại trong không khí sạch để hiệu chuẩn. Đặt `DUST_DIVIDER_RATIO = 1.0` nếu Vo nối thẳng vào ADC. Firmware tự cảnh báo bất thường (`hw.dust.ok = false`) khi ADC bão hòa (`dustRaw >= 3150`) hoặc nhiễu xung lớn (`dustSpread > 1200`).
 
 ## Mở và biên dịch
 
@@ -52,6 +52,6 @@ Biến `MOBILE_APN` để trống nhằm giữ cấu hình APN của module/SIM.
 - Flask lưu tọa độ trạm vào MySQL theo `device_id`. Khi GPS mất fix, API
   giữ tọa độ hợp lệ gần nhất cùng thời điểm gốc và báo trạng thái tương ứng.
   Bản tin LBS cũ vẫn tương thích và không ghi đè vị trí GPS đã xác nhận.
-- Mở Serial Monitor ở 115200 baud để xem payload thực tế và ACK MQTT.
-  OLED hiển thị `GPS:OK` khi có fix hợp lệ, `GPS:NO` khi chưa có fix.
+- Mở Serial Monitor ở 115200 baud để xem payload thực tế, trạng thái 7 module phần cứng và ACK MQTT.
+  Màn hình OLED giữ giao diện tối giản, chỉ hiển thị **Nhiệt độ**, **Độ ẩm** và **Chỉ số nóng bức**; chi tiết sóng 4G, vệ tinh GPS, UV, mưa và bụi mịn hiển thị trên Serial Monitor và hộp thoại Chi tiết thiết bị của trang Quản trị (`/admin`).
   Kiểm tra cùng `device_id` trên `/api/devices` và hai bản đồ.

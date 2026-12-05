@@ -61,13 +61,27 @@ def station_position(lat, lon, index, radius_m=DEFAULT_RADIUS_M):
     return lat + dlat, lon + dlon
 
 
-def find_anchor(api, anchor_id=None):
-    """Trạm thật làm tâm: (device_id, lat, lon) hoặc None nếu chưa có vị trí."""
+def find_anchor(api, anchor_id=None, prefer=None):
+    """Trạm thật làm tâm: (device_id, lat, lon) hoặc None nếu chưa có vị trí.
+
+    anchor_id: trạm cố định (bỏ qua nếu là trạm ảo, tránh trạm ảo tự trôi theo chính nó).
+    prefer: trạm đã dùng ở lượt trước; giữ nguyên nếu vẫn bật, có vị trí và còn cập nhật
+    trong 10 phút, để khi có nhiều trạm thật thì trạm ảo không nhảy qua lại giữa chúng.
+    """
+    if anchor_id and is_virtual(anchor_id):
+        anchor_id = None
     with api.database() as connection, connection.cursor() as cursor:
+        rows = []
         if anchor_id:
             cursor.execute("SELECT device_id, latitude, longitude FROM devices WHERE device_id=%s", (anchor_id,))
             rows = cursor.fetchall()
-        else:
+        elif prefer and not is_virtual(prefer):
+            cursor.execute(
+                """SELECT device_id, latitude, longitude FROM devices WHERE device_id=%s AND enabled=1
+                AND latitude IS NOT NULL AND longitude IS NOT NULL
+                AND updated_at >= NOW() - INTERVAL 10 MINUTE""", (prefer,))
+            rows = cursor.fetchall()
+        if not anchor_id and not rows:
             placeholders = ",".join(["%s"] * len(VIRTUAL_IDS))
             cursor.execute(
                 f"""SELECT device_id, latitude, longitude FROM devices
@@ -146,6 +160,57 @@ def open_meteo_conditions(api, points):
         return None
 
 
+SENDER_LOCK_NAME = "heatwatch_virtual_devices"
+
+
+def connect_mysql(api):
+    import pymysql
+    return pymysql.connect(**api.DB_CONFIG)
+
+
+class SenderLock:
+    """Khóa MySQL GET_LOCK giữ trên 1 kết nối riêng: chỉ 1 nơi (Flask hoặc tool) được gửi trạm ảo.
+
+    Nơi giữ khóa bị tắt/treo thì MySQL tự nhả khóa khi kết nối đóng, nơi còn lại gửi tiếp.
+    """
+
+    def __init__(self):
+        self.connection = None
+
+    def held(self, api):
+        if self.connection is not None:
+            try:
+                self.connection.ping(reconnect=False)
+                return True
+            except Exception:  # noqa: BLE001 - MySQL khởi động lại: khóa đã mất, xin lại
+                self.release()
+        try:
+            connection = connect_mysql(api)
+        except Exception:  # noqa: BLE001 - MySQL tắt: không kiểm được, bước gửi sẽ báo lỗi
+            return True
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT GET_LOCK(%s, 0) AS ok", (SENDER_LOCK_NAME,))
+                row = cursor.fetchone()
+            ok = (row.get("ok") if isinstance(row, dict) else row[0]) == 1
+        except Exception:  # noqa: BLE001
+            connection.close()
+            return True
+        if ok:
+            self.connection = connection
+            return True
+        connection.close()
+        return False
+
+    def release(self):
+        if self.connection is not None:
+            try:
+                self.connection.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self.connection = None
+
+
 def daylight_uv(now=None):
     """UV theo giờ trong ngày ở TP.HCM: 0 ban đêm, cao nhất ~10 lúc 12 giờ trưa."""
     now = now or datetime.now()
@@ -172,7 +237,10 @@ class VirtualFleet:
             for device_id in VIRTUAL_IDS
         }
         self.last_round = None
-        self.source = None  # "real_device", "open_meteo" hoặc "default" của lượt gửi gần nhất
+        self.lock = SenderLock()
+        # "real_device", "open_meteo", "default" của lượt gửi gần nhất, hoặc "duplicate"
+        # khi bỏ lượt vì nơi khác (Flask khác / tool) đang gửi trạm ảo.
+        self.source = None
 
     def payload(self, device_id, lat, lon, conditions, interval):
         """conditions: {"temperature", "humidity", "raining", "uv" (None = theo giờ trong ngày)}."""
@@ -268,10 +336,14 @@ class VirtualFleet:
 
     def send_round(self, api, interval=DEFAULT_INTERVAL_S):
         """Gửi 1 lượt qua api.on_message. Trả về (mã trạm thật, lat, lon) hoặc None."""
+        if not self.lock.held(api):
+            self.source = "duplicate"
+            return None
         if self.center:
             anchor = (None, *self.center)
         else:
-            anchor = find_anchor(api, self.anchor_id)
+            previous = self.last_round[0] if self.last_round else None
+            anchor = find_anchor(api, self.anchor_id, prefer=previous)
             if anchor is None:
                 self.last_round = None
                 return None
@@ -320,21 +392,39 @@ def run_forever(api, stop_event, interval=DEFAULT_INTERVAL_S, radius_m=DEFAULT_R
                 anchor_id=None, center=None, logger=None):
     """Vòng lặp chạy trong luồng nền của Flask cho tới khi stop_event được bật."""
     fleet = VirtualFleet(radius_m=radius_m, anchor_id=anchor_id, center=center)
-    warned = False
-    try:
-        hide_legacy(api)
-    except Exception:  # noqa: BLE001 - MySQL chưa sẵn sàng thì thử lại ở vòng sau
-        if logger:
-            logger.warning("Thiết bị ảo: chưa ẩn được trạm VIRTUAL_ cũ (MySQL chưa sẵn sàng?)")
+    warned = None  # cảnh báo đang treo: "no_anchor" / "duplicate", chỉ ghi log 1 lần
+    error_since = None  # lúc bắt đầu chuỗi lỗi liên tiếp (vd. MySQL tắt)
+    last_error_log = None
+    legacy_hidden = False
     while not stop_event.is_set():
         try:
+            if not legacy_hidden:
+                hide_legacy(api)
+                legacy_hidden = True
             anchor = fleet.send_round(api, interval)
-            if anchor is None and not warned and logger:
-                logger.warning("Thiết bị ảo: chưa có trạm thật nào có vị trí GPS để đặt trạm ảo xung quanh.")
-                warned = True
-            elif anchor is not None:
-                warned = False
-        except Exception:  # noqa: BLE001 - luồng nền không được chết vì 1 lỗi
+            state = "duplicate" if fleet.source == "duplicate" else ("no_anchor" if anchor is None else None)
+            if state != warned and logger:
+                if state == "duplicate":
+                    logger.warning("Thiết bị ảo: nơi khác đang gửi trạm ảo (Flask khác hoặc tool/virtual_devices.py); "
+                                   "tạm dừng để không ghi trùng số đo.")
+                elif state == "no_anchor":
+                    logger.warning("Thiết bị ảo: chưa có trạm thật nào có vị trí GPS để đặt trạm ảo xung quanh.")
+                elif warned == "duplicate":
+                    logger.info("Thiết bị ảo: nơi khác đã dừng, tiếp tục gửi.")
+            warned = state
+            if error_since is not None and logger:
+                logger.info("Thiết bị ảo: đã hoạt động lại sau lỗi từ %s.", error_since.strftime("%H:%M:%S"))
+            error_since = None
+        except Exception as exc:  # noqa: BLE001 - luồng nền không được chết vì 1 lỗi
+            now = datetime.now()
             if logger:
-                logger.exception("Thiết bị ảo: lỗi khi gửi số đo")
+                if error_since is None:
+                    logger.exception("Thiết bị ảo: lỗi khi gửi số đo (sẽ tự thử lại)")
+                    last_error_log = now
+                elif (now - last_error_log).total_seconds() >= 600:
+                    logger.warning("Thiết bị ảo: vẫn lỗi từ %s: %s", error_since.strftime("%H:%M:%S"), exc)
+                    last_error_log = now
+            if error_since is None:
+                error_since = now
         stop_event.wait(interval)
+    fleet.lock.release()  # nhả khóa để nơi khác gửi tiếp ngay

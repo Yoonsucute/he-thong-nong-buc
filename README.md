@@ -71,7 +71,7 @@ flutter run --dart-define=API_BASE_URL=http://192.168.1.10:5000
 
 Thay `192.168.1.10` bằng IP LAN của máy tính chạy Flask. Điện thoại thật và máy tính cần cùng mạng, máy chủ Flask lắng nghe cổng 5000. Android Emulator mặc định dùng `http://10.0.2.2:5000`; iOS Simulator dùng `http://127.0.0.1:5000`.
 
-Có thể chạm biểu tượng **Kết nối máy chủ** trên thanh trên cùng để đổi IP ngay trong ứng dụng. Địa chỉ nhập có hiệu lực trong phiên hiện tại; dùng `API_BASE_URL` để đặt mặc định khi biên dịch.
+Có thể chạm biểu tượng **Kết nối máy chủ** trên thanh trên cùng hoặc mở thẻ **Kết nối máy chủ** trong mục **Cài đặt** để đổi IP ngay trong ứng dụng. Địa chỉ nhập có hiệu lực trong phiên hiện tại; dùng `API_BASE_URL` để đặt mặc định khi biên dịch.
 
 Mục **Bản đồ** tự căn tới các thiết bị ESP32 có vị trí. Mỗi ghim hiển thị mã thiết bị; chạm ghim để xem dữ liệu của đúng ESP32 đó. Thiết bị mất tín hiệu vẫn giữ ghim màu xám tại vị trí đã lưu trong MySQL.
 
@@ -91,15 +91,17 @@ Ghim biểu diễn **vị trí ESP32**, không dùng GPS của điện thoại �
 
 Ví dụ MQTT trên là số đo chưa có vị trí. Khi module định vị thành công, firmware tự gửi cặp tọa độ thực cùng `location_source: "lbs"` hoặc `"gnss"`, `location_age_s` và `location_pending: false`; không thêm tọa độ mẫu vào firmware.
 
-### ESP32 + SIMCom A7680C đang dùng trong đồ án
+### ESP32 + ATGM336H + SIMCom A7680C đang dùng trong đồ án
 
-Mã hoàn chỉnh: [firmware/heatwatch_a7680/heatwatch_a7680.ino](firmware/heatwatch_a7680/heatwatch_a7680.ino), hướng dẫn ở [firmware/README.md](firmware/README.md). Giữ UART2 RX16/TX17, I2C21/22, SHT31 và OLED như mạch hiện tại.
+Mã hoàn chỉnh: [firmware/heatwatch_a7680/heatwatch_a7680.ino](firmware/heatwatch_a7680/heatwatch_a7680.ino), sơ đồ chân chi tiết ở [firmware/README.md](firmware/README.md):
+- **SIM 4G A7680C (UART2, 115200 baud):** `RX = GPIO16`, `TX = GPIO17`
+- **GPS ATGM336H (UART1, 9600 baud):** `GPS_RX = GPIO32` (nối `TXD` của GPS), `GPS_TX = GPIO33` (nối `RXD` của GPS)
+- **SHT31 (`0x44`) & OLED SSD1306 (`0x3C`):** I²C `SDA = GPIO21`, `SCL = GPIO22` (OLED chỉ hiển thị Nhiệt độ, Độ ẩm và Chỉ số nóng bức)
+- **Cảm biến mưa LM393:** `DO = GPIO25`, `AO = GPIO34`
+- **Cảm biến UV GUVA-S12SD:** `OUT = GPIO39`
+- **Cảm biến bụi Sharp GP2Y1010AU0F:** `LED = GPIO14`, `Vo = GPIO27`
 
-Firmware bổ sung `DEVICE_ID=ESP32_01`, gọi `AT+CLBS=1` và chờ kết quả bất đồng bộ `+CLBS:`; chữ `OK` ban đầu chưa phải kết quả định vị. Chỉ gửi cặp tọa độ khi định vị thành công, theo đúng thứ tự vĩ độ/kinh độ của firmware modem. Phiên bản A76XX mới dùng vĩ độ trước; có công tắc cấu hình cho firmware cũ dùng thứ tự ngược, không tự suy đoán.
-
-Gói MQTT có vị trí LBS bổ sung `location_source: "lbs"` và `location_age_s`. MySQL lưu thêm `location_source`, `location_updated_at` trong `devices` và `sensor_logs`; máy chủ tự thêm cột còn thiếu khi chạy. Dữ liệu cũ giữ nguồn chưa xác định/thời gian định vị chưa có, không được đổi thành GPS. App và website ghi rõ **vị trí ước lượng qua mạng 4G**, tách thời gian định vị khỏi thời gian đo cảm biến.
-
-Mặc định lấy LBS mỗi 120 giây, sử dụng vị trí đã lấy tối đa 10 phút. Nếu LBS lỗi hoặc chưa có tọa độ, firmware vẫn gửi số đo hợp lệ và bỏ các trường tọa độ; MySQL giữ vị trí cũ. LBS phụ thuộc SIM, đăng ký mạng, PDP/APN và dịch vụ LBS của module tại nơi sử dụng; cần kiểm tra kết quả thực từ Serial Monitor trước khi coi vị trí trên bản đồ là vị trí được module xác nhận.
+Firmware gửi gói JSON mỗi 10 giây qua MQTT (`AT+CMQTT*` chia cụm 64 byte chống tràn đệm UART), gồm số đo nhiệt ẩm, chỉ số nóng bức, UV, mưa, nồng độ bụi mịn ước tính, tọa độ GPS thực (`location_source: "gps"`, `gps_valid`, `satellites`, `location_age_s`) và khối `hw` báo sức khỏe của cả 7 module phần cứng. Khi mất khóa GPS trong nhà, máy chủ giữ tọa độ GPS hợp lệ gần nhất (`last_known`); bản tin LBS cũ (`location_source: "lbs"`) vẫn tương thích nhưng không được ghi đè vị trí GPS đã xác nhận. Khi một cảm biến môi trường báo nhiễu/hở dây (`hw.<module>.ok = false`), máy chủ lưu cảnh báo phần cứng cho trang Quản trị nhưng loại bỏ số ảo khỏi bảng lịch sử `sensor_logs`.
 
 ## 4. Dự báo và cảnh báo
 

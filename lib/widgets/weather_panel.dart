@@ -597,6 +597,8 @@ class _WeatherPanelState extends State<WeatherPanel> {
                   : () {
                       setState(() => _user = null);
                       unawaited(_load());
+                      unawaited(_loadForecast());
+                      unawaited(_loadEnvironment());
                     },
               icon: Icon(
                 _user == null ? Icons.my_location : Icons.sensors,
@@ -620,6 +622,45 @@ class _WeatherPanelState extends State<WeatherPanel> {
               icon: const Icon(Icons.refresh, size: 18),
               label: Text(s.refreshWeather),
             ),
+            if (widget.stations.length > 1 &&
+                _selectedPlace == null &&
+                _user == null)
+              DropdownButtonHideUnderline(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    color: hw.cardSurface,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: hw.cardBorder),
+                  ),
+                  child: DropdownButton<String>(
+                    value: _station?.id,
+                    isDense: true,
+                    borderRadius: BorderRadius.circular(14),
+                    items: [
+                      for (final st in widget.stations)
+                        DropdownMenuItem<String>(
+                          value: st.id,
+                          child: Text(
+                            st.name,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: hw.ink,
+                            ),
+                          ),
+                        ),
+                    ],
+                    onChanged: (nextId) {
+                      if (nextId == null || nextId == _station?.id) return;
+                      setState(() => _stationId = nextId);
+                      unawaited(_load(force: true));
+                      unawaited(_loadForecast(force: true));
+                      unawaited(_loadEnvironment());
+                    },
+                  ),
+                ),
+              ),
           ],
         ),
         const SizedBox(height: 12),

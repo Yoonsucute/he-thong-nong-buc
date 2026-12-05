@@ -33,6 +33,7 @@ except ImportError:
     from ml.ml_service import calculate_heat_index, run_lstm_forecast, ForecastUnavailable
 
 app = Flask(__name__, instance_path=str(Path(__file__).resolve().parent / "instance"))
+app.config["TEMPLATES_AUTO_RELOAD"] = True
 init_admin_auth(app)
 app.register_blueprint(weather_api)
 app.logger.setLevel(os.getenv("LOG_LEVEL", "INFO"))
@@ -990,6 +991,7 @@ def on_message(client, userdata, msg):
                     (device_id, json.dumps(diagnostics, ensure_ascii=False), received_at_db),
                 )
             alert_event = None
+            reading_event = None
             if has_reading:
                 hi = calculate_heat_index(temperature, humidity)
                 uv_index, rain_detected, dust_ug_m3 = environment_readings(data)
@@ -1000,33 +1002,38 @@ def on_message(client, userdata, msg):
                                (device_id, temperature, humidity, hi, latitude, longitude,
                                 received_at_db, source, fixed_at, gps_valid, satellites if is_gps else None,
                                 uv_index, rain_detected, dust_ug_m3))
+                reading_event = reading_json({
+                    "id": cursor.lastrowid,
+                    "device_id": device_id,
+                    "device_name": (device.get("name") if device else None) or device_id,
+                    "temperature": temperature,
+                    "humidity": humidity,
+                    "heat_index": hi,
+                    "latitude": latitude,
+                    "longitude": longitude,
+                    "location_source": source,
+                    "location_updated_at": fixed_at,
+                    "gps_valid": gps_valid,
+                    "satellites": satellites if is_gps else None,
+                    "uv_index": uv_index,
+                    "rain_detected": rain_detected,
+                    "dust_ug_m3": dust_ug_m3,
+                    "created_at": received_at_db,
+                })
                 if hi >= 32:
-                    alert_event = reading_json({
-                        "id": cursor.lastrowid,
-                        "device_id": device_id,
-                        "device_name": (device.get("name") if device else None) or device_id,
-                        "temperature": temperature,
-                        "humidity": humidity,
-                        "heat_index": hi,
-                        "latitude": latitude,
-                        "longitude": longitude,
-                        "location_source": source,
-                        "location_updated_at": fixed_at,
-                        "gps_valid": gps_valid,
-                        "satellites": satellites if is_gps else None,
-                        "created_at": received_at_db,
-                    })
+                    alert_event = reading_event
             connection.commit()
             if alert_event is not None:
                 publish_realtime_alert(alert_event)
-                if not is_virtual(device_id):  # không gửi Telegram/Zalo cho trạm ảo
-                    dispatch_alert_async(device_id, alert_event)
             else:
                 # Mọi bản tin khác: báo cho giao diện tải lại số đo & chẩn đoán phần cứng ngay.
                 publish_realtime_event("reading", {
                     "device_id": device_id,
                     "received_at": received_at.isoformat(timespec="seconds"),
                 })
+            if reading_event is not None and not is_virtual(device_id):
+                # không gửi Telegram/Zalo cho trạm ảo; tự kiểm tra ngưỡng HI>=38 / UV>=8 / Bụi>=55.5 bên trong.
+                dispatch_alert_async(device_id, reading_event)
             app.logger.info("MQTT saved device=%s location=%s pending=%s received_at=%s",
                             device_id, source, pending, received_at.isoformat())
     except (ValueError, TypeError, AttributeError, ApiError, pymysql.MySQLError):
@@ -1057,17 +1064,45 @@ def start_virtual_devices():
     except ImportError:
         import virtual_devices
     api = sys.modules[__name__]
+
+    def env_number(name, default, minimum, maximum, cast=float):
+        # Giá trị sai trong .env không được làm Flask dừng; dùng mặc định và báo log.
+        raw = os.getenv(name, "").strip()
+        if not raw:
+            return default
+        try:
+            value = cast(float(raw)) if cast is int else cast(raw)
+            if not math.isfinite(value):
+                raise ValueError
+        except ValueError:
+            app.logger.warning("%s=%r không hợp lệ, dùng mặc định %s.", name, raw, default)
+            return default
+        clamped = min(maximum, max(minimum, value))
+        if clamped != value:
+            app.logger.warning("%s=%s ngoài khoảng %s–%s, dùng %s.", name, raw, minimum, maximum, clamped)
+        return clamped
+
     center = None
-    if os.getenv("VIRTUAL_CENTER"):
-        lat, lon = (float(part) for part in os.getenv("VIRTUAL_CENTER").split(","))
-        center = (lat, lon)
+    if os.getenv("VIRTUAL_CENTER", "").strip():
+        try:
+            lat, lon = (float(part) for part in os.getenv("VIRTUAL_CENTER").split(","))
+            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                raise ValueError
+            center = (lat, lon)
+        except ValueError:
+            app.logger.warning("VIRTUAL_CENTER=%r phải có dạng LAT,LON; bỏ qua, đặt quanh trạm thật.",
+                               os.getenv("VIRTUAL_CENTER"))
+    anchor_id = (os.getenv("VIRTUAL_AROUND") or "").strip() or None
+    if anchor_id and virtual_devices.is_virtual(anchor_id):
+        app.logger.warning("VIRTUAL_AROUND=%s là trạm ảo; bỏ qua, dùng trạm thật gần nhất.", anchor_id)
+        anchor_id = None
     stop = threading.Event()
     thread = threading.Thread(
         target=virtual_devices.run_forever, name="virtual-devices", daemon=True,
         kwargs=dict(api=api, stop_event=stop,
-                    interval=int(os.getenv("VIRTUAL_INTERVAL", "30")),
-                    radius_m=float(os.getenv("VIRTUAL_RADIUS_M", "1200")),
-                    anchor_id=os.getenv("VIRTUAL_AROUND") or None,
+                    interval=env_number("VIRTUAL_INTERVAL", 30, 5, 100, int),
+                    radius_m=env_number("VIRTUAL_RADIUS_M", 1200.0, 100.0, 5000.0),
+                    anchor_id=anchor_id,
                     center=center, logger=app.logger))
     thread.start()
     app.logger.info("Đã bật 8 trạm ảo quanh trạm thật (VIRTUAL_DEVICES=1)")

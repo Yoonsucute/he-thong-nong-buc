@@ -125,6 +125,20 @@ class WeatherTests(unittest.TestCase):
         self.assertTrue(data["is_raining"])
         self.assertEqual(data["sensor"]["station_id"], "ESP32_01")
 
+    def test_http_json_supports_air_quality_and_imputation_providers(self):
+        import io
+        import json
+        from . import rain_routes
+        rain_routes._cache.clear()
+        payload_bytes = json.dumps({"current": {"pm2_5": 25.4, "pm10": 40.0, "us_aqi": 78, "uv_index": 5.0}}).encode()
+        with app.app_context(), patch("backend.rain_routes.urlopen") as mock_open:
+            mock_open.return_value.__enter__.return_value = io.BytesIO(payload_bytes)
+            aq = rain_routes.http_json("https://air-quality.test/v1", params={"lat": "10.9"}, provider="air_quality", ttl=60)
+            self.assertEqual(aq["current"]["pm2_5"], 25.4)
+            mock_open.return_value.__enter__.return_value = io.BytesIO(b'{"hourly":{"time":[],"temperature_2m":[],"relative_humidity_2m":[]}}')
+            imp = rain_routes.http_json("https://meteo.test/v1", params={"lat": "10.9"}, provider="imputation", ttl=60)
+            self.assertIn("hourly", imp)
+
 
 class GeneralAdvisoryTests(unittest.TestCase):
     def setUp(self):

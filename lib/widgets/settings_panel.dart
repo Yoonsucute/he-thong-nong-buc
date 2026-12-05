@@ -105,7 +105,50 @@ class _SettingsPanelState extends State<SettingsPanel> {
         ),
         const SizedBox(height: 14),
 
-        // 2. PHIÊN BẢN ỨNG DỤNG
+        // 2. KẾT NỐI MÁY CHỦ
+        Container(
+          decoration: elevatedCardDecoration(hw, radius: 22),
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                s.serverSettingsTitle,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                onTap: widget.onOpenServerSettings,
+                leading: Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: hw.turquoise.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Icon(Icons.dns_outlined, color: hw.turquoise),
+                ),
+                title: Text(
+                  s.serverUrlLabel,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                    color: hw.ink,
+                  ),
+                ),
+                subtitle: Text(
+                  widget.serverUrl,
+                  style: TextStyle(fontSize: 12, color: hw.muted),
+                ),
+                trailing: Icon(Icons.edit_outlined, size: 19, color: hw.blue),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // 3. PHIÊN BẢN ỨNG DỤNG
         Container(
           decoration: elevatedCardDecoration(hw, radius: 22),
           padding: const EdgeInsets.all(18),

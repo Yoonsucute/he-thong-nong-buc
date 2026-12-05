@@ -367,130 +367,134 @@ class _DashboardScreenState extends State<DashboardScreen>
         child: SafeArea(
           child: Column(
             children: [
-              if (_refreshing && !_loading)
-                const LinearProgressIndicator(minHeight: 2),
+              SizedBox(
+                height: 2,
+                child: _refreshing && !_loading
+                    ? const LinearProgressIndicator(minHeight: 2)
+                    : null,
+              ),
               Expanded(
                 child: RefreshIndicator(
                   onRefresh: _load,
-                  child: ListView(
+                  child: SingleChildScrollView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
-                    children: [
-                      Center(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 1000),
-                          child: AnimatedSwitcher(
-                            duration: disableAnimations
-                                ? Duration.zero
-                                : const Duration(milliseconds: 220),
-                            switchInCurve: Curves.easeOutCubic,
-                            child: Column(
-                              key: ValueKey(_tab),
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                // Tab Thời tiết và Cài đặt không có tiêu đề trang.
-                                if (_tab != 0 && _tab != 3) ...[
-                                  Text(
-                                    s.headingForTab(_tab),
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .headlineMedium
-                                        ?.copyWith(fontSize: 26),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 1000),
+                        child: AnimatedSwitcher(
+                          duration: disableAnimations
+                              ? Duration.zero
+                              : const Duration(milliseconds: 220),
+                          switchInCurve: Curves.easeOutCubic,
+                          child: Column(
+                            key: ValueKey(_tab),
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              // Tab Thời tiết và Cài đặt không có tiêu đề trang.
+                              if (_tab != 0 && _tab != 3) ...[
+                                Text(
+                                  s.headingForTab(_tab),
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .headlineMedium
+                                      ?.copyWith(fontSize: 26),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  s.subtitleForTab(_tab),
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: hw.muted,
                                   ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    s.subtitleForTab(_tab),
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      color: hw.muted,
-                                    ),
+                                ),
+                                const SizedBox(height: 18),
+                              ],
+                              if (_error != null &&
+                                  _tab != 3 &&
+                                  (_tab != 0 || _stations.isEmpty))
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 14),
+                                  child: MessageCard(
+                                    title: s.serverConnectFailedTitle,
+                                    message: _error!,
+                                    onRetry: _load,
                                   ),
-                                  const SizedBox(height: 18),
-                                ],
-                                if (_tab == 0)
-                                  WeatherPanel(
-                                    key: ValueKey(_api.baseUrl),
-                                    api: _api,
-                                    stations: _stations,
-                                    onLocate: () async =>
-                                        _userPosition ?? await _locate(),
-                                    autoRefresh: widget.autoRefresh,
-                                    onLocationSelected: (point, label) {
-                                      setState(() {
-                                        _searchedPoint = point;
-                                        _searchedLabel = label;
-                                      });
-                                    },
-                                    onLocationCleared: () {
-                                      setState(() {
-                                        _searchedPoint = null;
-                                        _searchedLabel = null;
-                                      });
-                                    },
-                                  )
-                                else if (_tab == 3)
-                                  SettingsPanel(
-                                    serverUrl: _api.baseUrl,
-                                    onOpenServerSettings: _settings,
-                                  )
-                                else if (_tab == 1)
-                                  _mapSummary(hw, s, online, hot)
-                                else
-                                  _summary(hw, s, online, hot),
-                                if (_syncedAt != null && _tab != 3 && _tab != 0)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 10),
-                                    child: Row(
-                                      children: [
-                                        Icon(
-                                          Icons.sync,
-                                          size: 13,
-                                          color: hw.muted,
-                                        ),
-                                        const SizedBox(width: 5),
-                                        Expanded(
-                                          child: Text(
-                                            s.syncedLabel(
-                                              _syncedAt,
-                                              _error != null,
-                                            ),
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              color: hw.muted,
-                                            ),
+                                ),
+                              if (_tab == 0)
+                                WeatherPanel(
+                                  key: ValueKey(_api.baseUrl),
+                                  api: _api,
+                                  stations: _stations,
+                                  onLocate: () async =>
+                                      _userPosition ?? await _locate(),
+                                  autoRefresh: widget.autoRefresh,
+                                  onLocationSelected: (point, label) {
+                                    setState(() {
+                                      _searchedPoint = point;
+                                      _searchedLabel = label;
+                                    });
+                                  },
+                                  onLocationCleared: () {
+                                    setState(() {
+                                      _searchedPoint = null;
+                                      _searchedLabel = null;
+                                    });
+                                  },
+                                )
+                              else if (_tab == 3)
+                                SettingsPanel(
+                                  serverUrl: _api.baseUrl,
+                                  onOpenServerSettings: _settings,
+                                )
+                              else if (_tab == 1)
+                                _mapSummary(hw, s, online, hot)
+                              else
+                                _summary(hw, s, online, hot),
+                              if (_syncedAt != null && _tab != 3 && _tab != 0)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 10),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons.sync,
+                                        size: 13,
+                                        color: hw.muted,
+                                      ),
+                                      const SizedBox(width: 5),
+                                      Expanded(
+                                        child: Text(
+                                          s.syncedLabel(
+                                            _syncedAt,
+                                            _error != null,
+                                          ),
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: hw.muted,
                                           ),
                                         ),
-                                      ],
-                                    ),
+                                      ),
+                                    ],
                                   ),
-                                if (_error != null && _tab != 3 && _tab != 0)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 14),
-                                    child: MessageCard(
-                                      title: s.serverConnectFailedTitle,
-                                      message: _error!,
-                                      onRetry: _load,
-                                    ),
+                                ),
+                              if (_tab == 0 || _tab == 3)
+                                const SizedBox.shrink()
+                              else if (_loading)
+                                const Padding(
+                                  padding: EdgeInsets.all(48),
+                                  child: Center(
+                                    child: CircularProgressIndicator(),
                                   ),
-                                if (_tab == 0 || _tab == 3)
-                                  const SizedBox.shrink()
-                                else if (_loading)
-                                  const Padding(
-                                    padding: EdgeInsets.all(48),
-                                    child: Center(
-                                      child: CircularProgressIndicator(),
-                                    ),
-                                  )
-                                else if (_tab == 1)
-                                  ..._mapContent(hw, s)
-                                else
-                                  ..._alertContent(hw, s),
-                              ],
-                            ),
+                                )
+                              else if (_tab == 1)
+                                ..._mapContent(hw, s)
+                              else
+                                ..._alertContent(hw, s),
+                            ],
                           ),
                         ),
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),

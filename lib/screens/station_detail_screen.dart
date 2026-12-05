@@ -132,8 +132,12 @@ class _StationDetailScreenState extends State<StationDetailScreen>
         child: SafeArea(
           child: Column(
             children: [
-              if (_busy && !_loading)
-                const LinearProgressIndicator(minHeight: 2),
+              SizedBox(
+                height: 2,
+                child: _busy && !_loading
+                    ? const LinearProgressIndicator(minHeight: 2)
+                    : null,
+              ),
               Expanded(
                 child: RefreshIndicator(
                   onRefresh: _load,

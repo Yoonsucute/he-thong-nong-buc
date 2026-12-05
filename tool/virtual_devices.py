@@ -77,7 +77,10 @@ def main():
         while True:
             anchor = fleet.send_round(api, args.interval)
             stamp = time.strftime("%H:%M:%S")
-            if anchor is None:
+            if fleet.source == "duplicate":
+                print(stamp, "Flask (VIRTUAL_DEVICES=1) hoặc tool khác đang gửi trạm ảo; bỏ lượt này để không ghi trùng."
+                      " Tắt bớt một nơi.", flush=True)
+            elif anchor is None:
                 print(stamp, "chưa có trạm thật nào có vị trí GPS; dùng --center LAT,LON", flush=True)
             else:
                 where = f"quanh {anchor[0]}" if anchor[0] else "quanh tâm cố định"
@@ -90,6 +93,8 @@ def main():
             time.sleep(args.interval)
     except KeyboardInterrupt:
         print("\nĐã dừng. Trạm ảo sẽ hiện offline sau khoảng 2 phút.")
+    finally:
+        fleet.lock.release()
 
 
 if __name__ == "__main__":

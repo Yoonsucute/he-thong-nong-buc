@@ -30,9 +30,20 @@ bp = Blueprint("rain_routes", __name__)
 VIETNAM_TZ = timezone(timedelta(hours=7))
 _cache = OrderedDict()
 _cache_lock = threading.Lock()
-_provider_locks = {name: threading.Lock() for name in ("valhalla", "geocoder", "weather", "conditions")}
+_provider_locks = {
+    name: threading.Lock()
+    for name in ("valhalla", "geocoder", "weather", "conditions", "air_quality", "imputation")
+}
 _last_request = {}
 _capacity = threading.BoundedSemaphore(2)
+
+
+def _provider_lock(provider):
+    lock = _provider_locks.get(provider)
+    if lock is not None:
+        return lock
+    with _cache_lock:
+        return _provider_locks.setdefault(provider, threading.Lock())
 
 
 class RouteError(Exception):
@@ -97,7 +108,7 @@ def http_json(url, *, params=None, payload=None, provider, ttl=300):
         url += "?" + urlencode(params)
     body = json.dumps(payload, sort_keys=True).encode() if payload is not None else None
     key = (url, body)
-    with _provider_locks[provider]:
+    with _provider_lock(provider):
         now = time.monotonic()
         with _cache_lock:
             cached = _cache.get(key)

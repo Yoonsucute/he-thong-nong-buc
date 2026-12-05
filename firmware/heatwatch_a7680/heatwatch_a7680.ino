@@ -714,8 +714,8 @@ void readSensors() {
   // Xung LED phai lam Vo cao hon nen (LED tat); ~0 mV khi xung = ho day Vo / LED khong nhay.
   // >= ~3100 mV la cham dinh thang do ADC (bui/khoi rat day hoac thieu cau chia ap).
   dustSpread = dustMax - dustMin;
-  // Da test thuc te: khong khi sach Vo ~0 V, co bui/khoi thi so nhay len -> luon bao OK.
-  dustHealthy = true;
+  // Khong khi sach Vo ~0.1-0.9V -> OK; bao loi neu ADC cham dinh bao hoa (>=3150mV) hoac nhieu manh (>1200mV).
+  dustHealthy = (dustRaw < 3150) && (dustSpread <= 1200);
   // Dien ap Vo cua cam bien (quy doi qua cau chia ap)
   dustVoltage = (dustRaw / 1000.0f) / DUST_DIVIDER_RATIO;
   dustDensity = max(0.0f, (dustVoltage - DUST_ZERO_VOLTAGE) * DUST_SENSITIVITY);
