@@ -328,11 +328,11 @@ class ApiService {
     );
   }
 
-  Future<void> notifyUnlink(String channel, String client) =>
-      _send('DELETE', '/api/notify/link', {
-        'channel': channel,
-        'client': client,
-      });
+  Future<void> notifyUnlink(String channel, String client) => _send(
+    'DELETE',
+    '/api/notify/link',
+    {'channel': channel, 'client': client},
+  );
 
   Future<void> notifyTest(String client) =>
       _send('POST', '/api/notify/test', {'client': client});

@@ -16,9 +16,8 @@ LatLng at(double north, double east) =>
     LatLng(lat0 + north / mPerDegLat, lon0 + east / mPerDegLon);
 
 /// Điểm trên tuyến khi đã đi [along] m, lệch sang trái/phải [side] m.
-LatLng along(double along, {double side = 0}) => along <= 600
-    ? at(along, side)
-    : at(600 - side, along - 600);
+LatLng along(double along, {double side = 0}) =>
+    along <= 600 ? at(along, side) : at(600 - side, along - 600);
 
 UserPosition fix(double distance, {double side = 0, double accuracy = 10}) =>
     UserPosition(along(distance, side: side), accuracy);
@@ -44,12 +43,20 @@ RainRoute route({
     for (var i = 0; i <= 6; i++)
       [at(i * 100, eastShift).latitude, at(i * 100, eastShift).longitude],
     for (var j = 1; j <= 6; j++)
-      [at(600, j * 100 + eastShift).latitude, at(600, j * 100 + eastShift).longitude],
+      [
+        at(600, j * 100 + eastShift).latitude,
+        at(600, j * 100 + eastShift).longitude,
+      ],
   ],
   'segments':
       segments ??
       [
-        {'start_index': 0, 'end_index': 6, 'risk': 'low', 'probability_percent': 20},
+        {
+          'start_index': 0,
+          'end_index': 6,
+          'risk': 'low',
+          'probability_percent': 20,
+        },
         {
           'start_index': 6,
           'end_index': 12,
@@ -67,8 +74,11 @@ RainRoute route({
       ],
 });
 
-NavigationSession session({RainRoute? on, bool vi = true}) =>
-    NavigationSession(on ?? route(), destination: 'chợ Bến Thành', vietnamese: vi);
+NavigationSession session({RainRoute? on, bool vi = true}) => NavigationSession(
+  on ?? route(),
+  destination: 'chợ Bến Thành',
+  vietnamese: vi,
+);
 
 void main() {
   test('first fix announces the trip, first street and the rain ahead', () {
@@ -161,8 +171,14 @@ void main() {
     final nav = session();
     nav.update(fix(0));
     // Sai số 40 m: cho phép lệch tới 80 m.
-    expect(nav.update(fix(100, side: 70, accuracy: 40)).status, NavStatus.onRoute);
-    expect(nav.update(fix(110, side: 70, accuracy: 40)).status, NavStatus.onRoute);
+    expect(
+      nav.update(fix(100, side: 70, accuracy: 40)).status,
+      NavStatus.onRoute,
+    );
+    expect(
+      nav.update(fix(110, side: 70, accuracy: 40)).status,
+      NavStatus.onRoute,
+    );
     // Sai số 5 m: lệch 70 m hai lần là đi sai.
     nav.update(fix(120, side: 70, accuracy: 5));
     expect(
@@ -245,7 +261,9 @@ void main() {
   });
 
   test('a route without turn steps still tracks distance and arrival', () {
-    final nav = session(on: route(steps: const [], segments: const []));
+    final nav = session(
+      on: route(steps: const [], segments: const []),
+    );
     final first = nav.update(fix(0));
     expect(first.announcements.single, startsWith('Bắt đầu dẫn đường'));
     expect(first.nextStep, isNull);
@@ -284,9 +302,21 @@ void main() {
       'geometry': points,
       'segments': const [],
     });
-    expect(NavigationSession.canNavigate(withPoints([[10, 106]])), isFalse);
     expect(
-      NavigationSession.canNavigate(withPoints([[10, 106], [10, 106]])),
+      NavigationSession.canNavigate(
+        withPoints([
+          [10, 106],
+        ]),
+      ),
+      isFalse,
+    );
+    expect(
+      NavigationSession.canNavigate(
+        withPoints([
+          [10, 106],
+          [10, 106],
+        ]),
+      ),
       isFalse,
     );
     expect(

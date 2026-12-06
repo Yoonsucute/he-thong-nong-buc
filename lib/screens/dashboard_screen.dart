@@ -228,7 +228,10 @@ class _DashboardScreenState extends State<DashboardScreen>
       if (await NotifyPrefs.asked()) return;
       final client = await NotifyPrefs.clientId();
       final channels = await _api.notifyChannels(client);
-      final open = [for (final c in channels) if (c.available) c];
+      final open = [
+        for (final c in channels)
+          if (c.available) c,
+      ];
       if (open.isEmpty || !mounted) return;
       await NotifyPrefs.markAsked();
       if (open.any((c) => c.linked) || !mounted) return;
@@ -410,10 +413,33 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (!mounted) return;
     _conversation.refresh();
     _assistantOpen = true;
+    // Bấm nút thì trợ lý chủ động nói trước: chào, hoặc nhắc lại câu hỏi đang
+    // chờ. Mở để hỏi tiếp ([followUp]) thì câu hỏi vừa được đọc, chỉ cần nghe.
+    final s = AppStrings.of(context);
+    String? greeting, reminder;
+    if (!followUp) {
+      final pending = _conversation.awaiting.isNotEmpty
+          ? _conversation.turns.lastWhere(
+              (t) => !t.fromUser,
+              orElse: () => const ChatTurn.assistant(''),
+            )
+          : null;
+      if (pending != null && pending.text.isNotEmpty) {
+        reminder = pending.text;
+      } else if (_nav != null) {
+        greeting = s.assistantGreetingNav(_nav!.destination);
+      } else if (_conversation.turns.isEmpty) {
+        greeting = s.assistantGreeting(DateTime.now());
+      } else {
+        greeting = s.assistantAgain;
+      }
+    }
     final command = await showVoiceAssistant(
       context,
       voice: _voice,
       conversation: _conversation,
+      greeting: greeting,
+      reminder: reminder,
       ask: (text) => _api.assistant(text, context: _assistantContext()),
     );
     _assistantOpen = false;
@@ -708,6 +734,8 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// Lệnh giọng nói không làm được: hiện và đọc lý do.
   void _reportProblem(String? problem) {
     if (problem == null || problem.isEmpty || !mounted) return;
+    // Lưu cả câu báo lỗi vào cuộc trò chuyện: mở lại khung vẫn thấy.
+    _conversation.addAssistant(problem);
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(problem)));

@@ -260,9 +260,7 @@ void main() {
       final first = await NotifyPrefs.clientId();
       expect(first, matches(RegExp(r'^[a-z0-9]{32}$')));
       expect(await NotifyPrefs.clientId(), first);
-      SharedPreferences.setMockInitialValues({
-        NotifyPrefs.clientIdKey: '../x',
-      });
+      SharedPreferences.setMockInitialValues({NotifyPrefs.clientIdKey: '../x'});
       final fresh = await NotifyPrefs.clientId();
       expect(fresh, isNot('../x'));
       expect(fresh, hasLength(32));
@@ -375,9 +373,7 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       await tester.pump();
       expect(
-        find.text(
-          'Đã kết nối Telegram (Lan). Bạn sẽ nhận cảnh báo qua đây.',
-        ),
+        find.text('Đã kết nối Telegram (Lan). Bạn sẽ nhận cảnh báo qua đây.'),
         findsOneWidget,
       );
       // Đã xong thì thôi hỏi máy chủ.
@@ -575,7 +571,10 @@ void main() {
       expect(order.first, 'location');
       expect(server.paths, contains('GET /api/notify/channels'));
       expect(find.byKey(const ValueKey('notify-consent')), findsOneWidget);
-      expect(find.text('Nhận cảnh báo qua Zalo hoặc Telegram?'), findsOneWidget);
+      expect(
+        find.text('Nhận cảnh báo qua Zalo hoặc Telegram?'),
+        findsOneWidget,
+      );
       expect(find.text('Nhận qua Telegram'), findsOneWidget);
       expect(find.text('Nhận qua Zalo'), findsOneWidget);
       expect(find.text('Để sau'), findsOneWidget);

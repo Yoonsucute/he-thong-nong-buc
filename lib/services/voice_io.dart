@@ -114,8 +114,9 @@ class DeviceVoiceIO implements VoiceIO {
           IosTextToSpeechAudioMode.voicePrompt,
         );
       }
-      await tts.setLanguage('vi-VN');
-      await tts.setSpeechRate(kIsWeb ? 1.0 : 0.5);
+      if (fresh) await _useFemaleVoice(tts);
+      await tts.setSpeechRate(kIsWeb ? speechRateWeb : speechRateDevice);
+      await tts.setPitch(pitch);
       // Chờ đọc xong mới trả về: trợ lý hỏi lại rồi mới bật micro, để micro
       // không nghe lẫn giọng của chính app.
       await tts.awaitSpeakCompletion(true);
@@ -129,10 +130,84 @@ class DeviceVoiceIO implements VoiceIO {
     }
   }
 
+  /// Giọng trợ lý: nữ, tiếng Việt, cao hơn bình thường một chút cho trong
+  /// và trẻ (kiểu trợ lý AI), nói nhanh vừa phải.
+  static const pitch = 1.15;
+  static const speechRateWeb = 1.05;
+  static const speechRateDevice = 0.52;
+
+  Future<void> _useFemaleVoice(FlutterTts tts) async {
+    await tts.setLanguage('vi-VN');
+    try {
+      final voices = await tts.getVoices;
+      final voice = pickFemaleVietnameseVoice(voices is List ? voices : []);
+      if (voice != null) await tts.setVoice(voice);
+    } catch (_) {
+      // Không đọc được danh sách giọng: dùng giọng tiếng Việt mặc định.
+    }
+  }
+
   @override
   Future<void> stopSpeaking() async {
     try {
       await _tts?.stop();
     } catch (_) {}
   }
+}
+
+/// Chọn giọng nữ tiếng Việt tốt nhất trong danh sách giọng của máy.
+///
+/// Tên giọng nữ đã biết: Edge "Microsoft HoaiMy Online (Natural)", Chrome
+/// "Google Tiếng Việt", iPhone "Linh", Android "vi-vn-x-gft-…". Giọng nam đã
+/// biết (NamMinh, Microsoft An) bị loại. Ưu tiên giọng tự nhiên/online.
+/// Trả về {'name', 'locale'} cho FlutterTts.setVoice, hoặc null.
+Map<String, String>? pickFemaleVietnameseVoice(List<dynamic> voices) {
+  const female = [
+    'hoaimy',
+    'hoài my',
+    'hoai my',
+    'linh',
+    'google tiếng việt',
+    'google tieng viet',
+    'vi-vn-x-gft',
+    'vi-vn-standard-a',
+    'vi-vn-standard-c',
+    'vi-vn-wavenet-a',
+    'vi-vn-wavenet-c',
+  ];
+  const male = [
+    'namminh',
+    'nam minh',
+    'microsoft an',
+    'vi-vn-x-vid',
+    'vi-vn-x-vie',
+  ];
+  Map<String, String>? best;
+  var bestScore = -1;
+  for (final raw in voices) {
+    if (raw is! Map) continue;
+    final name = '${raw['name'] ?? ''}';
+    final locale = '${raw['locale'] ?? raw['lang'] ?? ''}';
+    final key = name.toLowerCase();
+    final lang = locale.toLowerCase().replaceAll('_', '-');
+    if (name.isEmpty || !(lang.startsWith('vi') || key.startsWith('vi-'))) {
+      continue;
+    }
+    final gender = '${raw['gender'] ?? ''}'.toLowerCase();
+    if (gender == 'male' || male.any(key.contains)) continue;
+    var score = 1;
+    if (gender == 'female') score += 4;
+    if (female.any(key.contains)) score += 4;
+    if (key.contains('natural') ||
+        key.contains('online') ||
+        key.contains('neural') ||
+        key.contains('network')) {
+      score += 2;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = {'name': name, 'locale': locale};
+    }
+  }
+  return best;
 }

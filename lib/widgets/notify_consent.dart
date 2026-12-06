@@ -192,9 +192,9 @@ class _NotifyLinkSheetState extends State<NotifyLinkSheet> {
     if (code == null) return;
     await Clipboard.setData(ClipboardData(text: code));
     if (!mounted) return;
-    ScaffoldMessenger.maybeOf(
-      context,
-    )?.showSnackBar(SnackBar(content: Text(AppStrings.of(context).notifyCopied)));
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(AppStrings.of(context).notifyCopied)),
+    );
   }
 
   @override
@@ -212,7 +212,10 @@ class _NotifyLinkSheetState extends State<NotifyLinkSheet> {
         children: [
           Row(
             children: [
-              Icon(notifyIcon(widget.channel.id), color: theme.colorScheme.primary),
+              Icon(
+                notifyIcon(widget.channel.id),
+                color: theme.colorScheme.primary,
+              ),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
@@ -413,7 +416,10 @@ class _NotifyChannelsCardState extends State<NotifyChannelsCard> {
           // Chữ tĩnh thay vòng xoay: thẻ nằm cuối trang, không cần động.
           Text(s.notifyLoading)
         else if (channels == null)
-          Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))
+          Text(
+            _error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          )
         else ...[
           if (!anyAvailable) Text(s.notifyNoChannels),
           for (final channel in channels)
@@ -437,7 +443,8 @@ class _NotifyChannelsCardState extends State<NotifyChannelsCard> {
                       onPressed: _busy
                           ? null
                           : () => _run(
-                              () => widget.api.notifyUnlink(channel.id, _client),
+                              () =>
+                                  widget.api.notifyUnlink(channel.id, _client),
                             ),
                       child: Text(s.notifyDisconnect),
                     )

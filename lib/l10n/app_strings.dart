@@ -161,8 +161,9 @@ class AppStrings {
   String notifyOpen(String name) => isVi ? 'Mở $name' : 'Open $name';
   String get notifyCopy => isVi ? 'Chép mã' : 'Copy code';
   String get notifyCopied => isVi ? 'Đã chép mã.' : 'Code copied.';
-  String get notifyWaiting =>
-      isVi ? 'Đang chờ bạn gửi mã cho bot…' : 'Waiting for you to send the code…';
+  String get notifyWaiting => isVi
+      ? 'Đang chờ bạn gửi mã cho bot…'
+      : 'Waiting for you to send the code…';
   String notifyLinked(String name, String who) => isVi
       ? 'Đã kết nối $name${who.isEmpty ? '' : ' ($who)'}. Bạn sẽ nhận cảnh báo qua đây.'
       : '$name connected${who.isEmpty ? '' : ' ($who)'}. Alerts will arrive there.';
@@ -286,10 +287,44 @@ class AppStrings {
       : 'Could not get your location. Allow location access and try again.';
   String get voiceTooltip =>
       isVi ? 'Trợ lý AI HeatWatch' : 'HeatWatch AI assistant';
-  String get assistantName => isVi ? 'Trợ lý AI HeatWatch' : 'HeatWatch AI assistant';
+  String get assistantName =>
+      isVi ? 'Trợ lý AI HeatWatch' : 'HeatWatch AI assistant';
   String get assistantRole => isVi
       ? 'Tìm đường tránh mưa, dẫn đường, xem thời tiết'
       : 'Rain-safe routes, navigation and weather';
+
+  /// Câu chào khi mở trợ lý, theo buổi trong ngày.
+  String assistantGreeting(DateTime now) {
+    final h = now.hour;
+    if (!isVi) {
+      final part = h < 12
+          ? 'Good morning'
+          : h < 18
+          ? 'Good afternoon'
+          : 'Good evening';
+      return '$part! I am the HeatWatch AI assistant. How can I help you? '
+          'You can talk to me or type.';
+    }
+    final part = h >= 4 && h < 11
+        ? 'Chào buổi sáng'
+        : h >= 11 && h < 13
+        ? 'Chào buổi trưa'
+        : h >= 13 && h < 18
+        ? 'Chào buổi chiều'
+        : 'Chào buổi tối';
+    return '$part! Mình là trợ lý AI HeatWatch. Bạn cần mình giúp gì nào? '
+        'Bạn cứ nói hoặc gõ chữ nhé.';
+  }
+
+  String assistantGreetingNav(String destination) => isVi
+      ? 'Mình đang dẫn đường cho bạn${destination.isEmpty ? '' : ' đến $destination'}. Bạn cần gì nào?'
+      : 'I am guiding you${destination.isEmpty ? '' : ' to $destination'}. What do you need?';
+  String get assistantAgain => isVi
+      ? 'Mình đây. Bạn cần mình giúp gì thêm không?'
+      : 'I am here. Anything else I can help with?';
+  String get voiceSpeaking => isVi
+      ? 'Đang nói… bấm mic để ngắt lời'
+      : 'Speaking… tap the mic to interrupt';
   String get voiceListening => isVi ? 'Đang nghe…' : 'Listening…';
   String get voiceHint => isVi
       ? 'Ví dụ: "Tìm đường tránh mưa đến chợ Bến Thành", "Thời tiết ở Đà Lạt", "Mở cảnh báo".'

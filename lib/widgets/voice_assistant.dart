@@ -8,8 +8,10 @@ import '../services/voice_io.dart';
 import '../theme/app_theme.dart';
 import 'assistant_avatar.dart';
 
-/// Mở khung trò chuyện với trợ lý: nghe ngay khi mở, hiện chữ đang nói, gửi
-/// câu nói cho [ask].
+/// Mở khung trò chuyện với trợ lý. Có [greeting] thì trợ lý chào trước (hiện
+/// chữ trong khung và đọc to), [reminder] thì đọc lại câu hỏi đang dở (không
+/// thêm vào khung); đọc xong thì tự nghe. Không có cả hai thì nghe ngay.
+/// Người dùng trả lời bằng giọng nói hoặc gõ chữ; câu nói gửi cho [ask].
 ///
 /// Câu trả lời chỉ để trò chuyện thì giữ khung mở, đọc lên, và nếu trợ lý vừa
 /// hỏi lại ("Bạn muốn đi đến đâu?") thì tự nghe tiếp. Lệnh cần app làm (tìm
@@ -19,13 +21,20 @@ Future<AssistantCommand?> showVoiceAssistant(
   required Future<AssistantCommand> Function(String text) ask,
   required VoiceIO voice,
   AssistantConversation? conversation,
+  String? greeting,
+  String? reminder,
 }) => showModalBottomSheet<AssistantCommand>(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
   showDragHandle: true,
-  builder: (_) =>
-      VoiceAssistantSheet(ask: ask, voice: voice, conversation: conversation),
+  builder: (_) => VoiceAssistantSheet(
+    ask: ask,
+    voice: voice,
+    conversation: conversation,
+    greeting: greeting,
+    reminder: reminder,
+  ),
 );
 
 enum _Phase { listening, thinking, speaking, idle }
@@ -36,9 +45,17 @@ class VoiceAssistantSheet extends StatefulWidget {
     required this.ask,
     required this.voice,
     this.conversation,
+    this.greeting,
+    this.reminder,
   });
   final Future<AssistantCommand> Function(String text) ask;
   final VoiceIO voice;
+
+  /// Câu chào khi mở: thêm vào khung và đọc to, rồi nghe.
+  final String? greeting;
+
+  /// Câu hỏi đang chờ trả lời: chỉ đọc lại (đã có trong khung), rồi nghe.
+  final String? reminder;
 
   /// Hội thoại dùng chung với màn hình chính; null thì khung tự tạo.
   final AssistantConversation? conversation;
@@ -70,8 +87,30 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
       if (!mounted) return;
       // Mở lại giữa cuộc trò chuyện: hiện ngay câu mới nhất.
       _scrollToEnd();
-      unawaited(_listen());
+      final greeting = widget.greeting?.trim() ?? '';
+      final reminder = widget.reminder?.trim() ?? '';
+      if (greeting.isNotEmpty) {
+        _chat.addAssistant(greeting, awaiting: _chat.awaiting);
+        unawaited(_speakThenListen(greeting));
+      } else if (reminder.isNotEmpty) {
+        unawaited(_speakThenListen(reminder));
+      } else {
+        unawaited(_listen());
+      }
     });
+  }
+
+  /// Trợ lý nói trước (chữ đã hiện trong khung), nói xong thì nghe. Người
+  /// dùng bấm mic hoặc bấm ô gõ chữ giữa chừng thì ngắt lời ngay.
+  Future<void> _speakThenListen(String text) async {
+    setState(() => _phase = _Phase.speaking);
+    await widget.voice.speak(text);
+    if (!mounted || _phase != _Phase.speaking) return;
+    if (_micUnavailable) {
+      setState(() => _phase = _Phase.idle);
+    } else {
+      await _listen();
+    }
   }
 
   @override
@@ -85,11 +124,11 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
     super.dispose();
   }
 
+  /// Danh sách xếp ngược (câu mới nhất ở đáy, vị trí 0): luôn thấy câu mới
+  /// nhất, kể cả khi chiều cao các câu cũ chưa đo xong.
   void _scrollToEnd() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scroll.hasClients) {
-        _scroll.jumpTo(_scroll.position.maxScrollExtent);
-      }
+      if (_scroll.hasClients && _scroll.offset != 0) _scroll.jumpTo(0);
     });
   }
 
@@ -238,6 +277,8 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
         ? s.voiceThinking
         : listening
         ? s.voiceListening
+        : _phase == _Phase.speaking
+        ? s.voiceSpeaking
         : s.voiceTapToTalk;
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -287,8 +328,9 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
                         key: const ValueKey('voice-chat'),
                         controller: _scroll,
                         shrinkWrap: true,
+                        reverse: true,
                         children: [
-                          for (final turn in _chat.turns)
+                          for (final turn in _chat.turns.reversed)
                             _bubble(turn, hw, scheme),
                         ],
                       ),
@@ -296,7 +338,11 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
             ),
           ),
           const SizedBox(height: 10),
-          Text(status, style: Theme.of(context).textTheme.titleMedium),
+          Text(
+            status,
+            key: const ValueKey('voice-status'),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
           const SizedBox(height: 14),
           AnimatedBuilder(
             animation: _pulse,
