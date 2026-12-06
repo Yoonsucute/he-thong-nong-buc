@@ -69,6 +69,36 @@ Chỉ một nơi được gửi trạm ảo tại một thời điểm (khóa My
 
 Kết quả kiểm thử nghiệm thu: [KIEM_THU_THIET_BI_AO.md](KIEM_THU_THIET_BI_AO.md).
 
+### Mở app Flutter trên Chrome (bản chạy nhanh)
+
+Không dùng `flutter run -d chrome` để demo: đó là bản debug, mở mất gần 1 phút và giật. Build bản release một lần, rồi mở bằng máy chủ tĩnh:
+
+```powershell
+.\tool\check_flutter.ps1 web
+python -m http.server 8080 --bind 127.0.0.1 --directory build/web
+```
+
+Mở [localhost:8080](http://localhost:8080/) (dùng `localhost`, không dùng `127.0.0.1`, vì Flask chỉ cho phép địa chỉ này gọi API). App hiện dữ liệu sau khoảng nửa giây. Sửa mã Flutter thì build lại bằng lệnh đầu rồi tải lại trang.
+
+### Trợ lý giọng nói (nút mic)
+
+Bấm nút **mic** ở góc dưới bên phải rồi nói, app tự làm luôn. Ví dụ:
+
+| Câu nói | App làm gì |
+| --- | --- |
+| "Tìm đường tránh mưa đến chợ Bến Thành" | Mở Bản đồ, lấy vị trí của bạn làm điểm đi, điền điểm đến, tìm đường |
+| "Chỉ đường từ chợ Thủ Dầu Một đến chợ Bến Thành" | Như trên, với điểm đi bạn nói |
+| "Thời tiết ở Đà Lạt", "Hôm nay có nóng không" | Mở tab Thời tiết ở nơi đó, hoặc ở chỗ bạn |
+| "Mở bản đồ", "Có cảnh báo gì không", "Mở cài đặt", "Tôi đang ở đâu" | Mở tab tương ứng hoặc định vị bạn |
+| "Tôi đang ở Quận 1 muốn tới Quận 3", "Về Bến Tre", "Đường nào đến chợ Bến Thành ít mưa nhất" | Tìm đường, điểm đi là nơi bạn nói (nếu có) |
+| "Trạm nào nóng nhất", "Có bao nhiêu trạm", "Trạm ESP32_01" | Đọc số đo trạm |
+| "Tìm đường đi làm", "Về nhà" | Hỏi lại địa chỉ cụ thể, vì app chưa biết nhà hay nơi làm của bạn |
+
+- Nói xong thì ngừng khoảng 3 giây, hoặc bấm nút dừng. App đọc câu trả lời bằng giọng tiếng Việt.
+- Trên máy tính, dùng Chrome hoặc Edge và cho phép trang dùng micro. Trình duyệt không nhận được giọng nói thì gõ lệnh vào ô bên dưới nút mic.
+- Địa điểm được tìm bằng OpenStreetMap. Tên nó không biết (ví dụ "Đại học Thủ Dầu Một") sẽ báo không tìm thấy; nói tên phổ biến hơn hoặc thêm tỉnh/thành.
+- **Hiểu câu nói tự do bằng AI (tùy chọn):** đặt `ANTHROPIC_API_KEY` trong `backend/.env` (lấy khóa ở console.anthropic.com), hoặc chạy `ant auth login` rồi đặt `ASSISTANT_AI=1`. Sau đó khởi động lại Flask. Khi đó trợ lý dùng Claude để hiểu câu nói thoải mái hơn và trả lời câu hỏi về số đo. Không có khóa, máy chủ dùng bộ hiểu lệnh tiếng Việt có sẵn cho các câu như bảng trên. Muốn nhanh và rẻ hơn thì đặt `ASSISTANT_MODEL=claude-haiku-5-5`.
+
 ## 3. Cài app Android và kết nối
 
 1. Chép file [`app-release.apk`](build/app/outputs/flutter-apk/app-release.apk) vào điện thoại Android, rồi mở file để cài. Nếu chưa có file này, đóng gói lại theo mục bên dưới.

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../models/assistant.dart';
 import '../models/sensor.dart';
 import '../models/rain_route.dart';
 import '../models/weather.dart';
@@ -216,6 +217,45 @@ class ApiService {
     return data
         .map((e) => Reading.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList();
+  }
+
+  /// Gửi câu nói đã nhận dạng cho trợ lý; máy chủ trả về một thao tác.
+  Future<AssistantCommand> assistant(
+    String text, {
+    Map<String, dynamic>? context,
+  }) async {
+    dynamic body;
+    int status;
+    try {
+      final response = await _client
+          .post(
+            Uri.parse('$baseUrl/api/assistant'),
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode({'text': text, 'context': ?context}),
+          )
+          .timeout(const Duration(seconds: 30));
+      status = response.statusCode;
+      body = jsonDecode(utf8.decode(response.bodyBytes));
+    } on FormatException {
+      throw const ApiException('Máy chủ trả về dữ liệu không hợp lệ.');
+    } catch (_) {
+      throw const ApiException(
+        'Không kết nối được máy chủ. Kiểm tra địa chỉ và mạng Wi-Fi.',
+      );
+    }
+    if (status < 200 || status >= 300) {
+      throw ApiException(
+        body is Map
+            ? '${body['error'] ?? 'Trợ lý đang bận.'}'
+            : 'Máy chủ trả về lỗi $status.',
+        statusCode: status,
+      );
+    }
+    try {
+      return AssistantCommand.fromJson(Map<String, dynamic>.from(body as Map));
+    } catch (_) {
+      throw const ApiException('Trợ lý trả về thao tác không hợp lệ.');
+    }
   }
 
   /// Luồng Server-Sent Events (SSE) nhận cảnh báo nóng bức trực tiếp từ Flask.

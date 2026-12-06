@@ -9,125 +9,124 @@ import 'widget_test.dart' as fixtures;
 
 void main() {
   for (final size in [const Size(320, 800), const Size(1100, 850)]) {
-    testWidgets(
-      'weather keeps ESP32 and opt-in GPS separate at ${size.width}px',
-      (tester) async {
-        fixtures.phoneSize(tester, size);
-        final messenger =
-            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-        messenger.setMockMethodCallHandler(UserLocationService.channel, (
-          MethodCall call,
-        ) async {
-          return {
-            'status': 'success',
-            'latitude': 10.76432,
-            'longitude': 106.68321,
-            'accuracy': 30,
-          };
-        });
-        addTearDown(
-          () => messenger.setMockMethodCallHandler(
-            UserLocationService.channel,
-            null,
-          ),
-        );
+    testWidgets('weather keeps ESP32 and opt-in GPS separate at ${size.width}px', (
+      tester,
+    ) async {
+      fixtures.phoneSize(tester, size);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(UserLocationService.channel, (
+        MethodCall call,
+      ) async {
+        return {
+          'status': 'success',
+          'latitude': 10.76432,
+          'longitude': 106.68321,
+          'accuracy': 30,
+        };
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(
+          UserLocationService.channel,
+          null,
+        ),
+      );
 
-        final points = <String>[];
-        final forecastStations = <String>[];
-        var weatherFails = false;
-        var includeHourly = true;
-        final api = ApiService(
-          baseUrl: 'http://iot.test',
-          client: MockClient((request) async {
-            switch (request.url.path) {
-              case '/api/devices':
-                return fixtures.respond([
-                  fixtures.station('ESP32_01', 'Trạm đo A'),
-                  fixtures.station('ESP32_02', 'Trạm đo B'),
-                ]);
-              case '/api/weather':
-                points.add(request.url.queryParameters['point']!);
-                if (weatherFails) {
-                  return fixtures.respond({
-                    'error': 'Open-Meteo chưa phản hồi',
-                  }, 503);
-                }
-                final mock = fixtures.mockWeather();
-                if (!includeHourly) mock['hourly'] = <Object?>[];
-                return fixtures.respond(mock);
-              case '/api/sensor/forecast':
-                final id = request.url.queryParameters['device_id']!;
-                forecastStations.add(id);
-                if (id == 'ESP32_02') {
-                  return fixtures.respond({
-                    'error': 'Cần đủ 12 giờ liên tiếp',
-                  }, 422);
-                }
-                return fixtures.respond(fixtures.mockForecast(id));
-              default:
-                return fixtures.respond({});
-            }
-          }),
-        );
-        addTearDown(api.close);
-        await tester.pumpWidget(
-          MyApp(api: api, autoRefresh: false, loadMapTiles: false),
-        );
-        await tester.pumpAndSettle();
+      final points = <String>[];
+      final forecastStations = <String>[];
+      var weatherFails = false;
+      var includeHourly = true;
+      final api = ApiService(
+        baseUrl: 'http://iot.test',
+        client: MockClient((request) async {
+          switch (request.url.path) {
+            case '/api/devices':
+              return fixtures.respond([
+                fixtures.station('ESP32_01', 'Trạm đo A'),
+                fixtures.station('ESP32_02', 'Trạm đo B'),
+              ]);
+            case '/api/weather':
+              points.add(request.url.queryParameters['point']!);
+              if (weatherFails) {
+                return fixtures.respond({
+                  'error': 'Open-Meteo chưa phản hồi',
+                }, 503);
+              }
+              final mock = fixtures.mockWeather();
+              if (!includeHourly) mock['hourly'] = <Object?>[];
+              return fixtures.respond(mock);
+            case '/api/sensor/forecast':
+              final id = request.url.queryParameters['device_id']!;
+              forecastStations.add(id);
+              if (id == 'ESP32_02') {
+                return fixtures.respond({
+                  'error': 'Cần đủ 12 giờ liên tiếp',
+                }, 422);
+              }
+              return fixtures.respond(fixtures.mockForecast(id));
+            default:
+              return fixtures.respond({});
+          }
+        }),
+      );
+      addTearDown(api.close);
+      await tester.pumpWidget(
+        MyApp(api: api, autoRefresh: false, loadMapTiles: false),
+      );
+      await tester.pumpAndSettle();
 
-        // Weather tab is default: loads station ESP32_01 coordinates, not opt-in user GPS.
-        expect(points.last, '10.77,106.70');
-        expect(points, isNot(contains('10.76,106.68')));
-        expect(
-          find.text('Số đo trực tiếp từ ESP32 · Mưa & môi trường từ Open-Meteo'),
-          findsOneWidget,
-        );
-        expect(find.text('31.2 °C'), findsOneWidget);
-        expect(find.text('Khả năng mưa đến 15:00'), findsOneWidget);
-        expect(find.text('Dự báo nóng bức 5 giờ tới'), findsOneWidget);
-        expect(forecastStations, contains('ESP32_01'));
-        expect(find.text('37.0°'), findsOneWidget);
+      // Weather tab is default: loads station ESP32_01 coordinates, not opt-in user GPS.
+      expect(points.last, '10.77,106.70');
+      expect(points, isNot(contains('10.76,106.68')));
+      expect(
+        find.text('Số đo trực tiếp từ ESP32 · Mưa & môi trường từ Open-Meteo'),
+        findsOneWidget,
+      );
+      expect(find.text('31.2 °C'), findsOneWidget);
+      expect(find.text('Khả năng mưa đến 15:00'), findsOneWidget);
+      expect(find.text('Dự báo nóng bức 5 giờ tới'), findsOneWidget);
+      expect(forecastStations, contains('ESP32_01'));
+      expect(find.text('37.0°'), findsOneWidget);
 
-        // Opt-in user GPS at 10.76,106.68 (>1km from 10.77,106.70, within 3km -> nearest station still ESP32_01 unless far; let's check!)
-        await tester.tap(find.text('Dùng vị trí của tôi'));
-        await tester.pumpAndSettle();
-        expect(points.last, '10.76,106.68');
-        expect(find.text('Khu vực của bạn'), findsOneWidget);
+      // Opt-in user GPS at 10.76,106.68 (>1km from 10.77,106.70, within 3km -> nearest station still ESP32_01 unless far; let's check!)
+      await tester.tap(find.text('Dùng vị trí của tôi'));
+      await tester.pumpAndSettle();
+      expect(points.last, '10.76,106.68');
+      expect(find.text('Khu vực của bạn'), findsOneWidget);
 
-        weatherFails = true;
-        await tester.tap(find.text('Làm mới thời tiết'));
-        await tester.pumpAndSettle();
-        expect(
-          find.textContaining('Đang hiển thị lần tải gần nhất'),
-          findsOneWidget,
-        );
-        expect(find.text('37.0°'), findsOneWidget);
+      weatherFails = true;
+      await tester.tap(find.text('Làm mới thời tiết'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Đang hiển thị lần tải gần nhất'),
+        findsOneWidget,
+      );
+      expect(find.text('37.0°'), findsOneWidget);
 
-        // Return to station weather and switch to ESP32_02 via station selector.
-        weatherFails = false;
-        includeHourly = false;
-        final backToStation = find.text('Về thời tiết trạm');
-        await tester.ensureVisible(backToStation);
-        await tester.pumpAndSettle();
-        await tester.tap(backToStation);
-        await tester.pumpAndSettle();
-        final dropdown = find.text('Trạm đo A').first;
-        await tester.ensureVisible(dropdown);
-        await tester.pumpAndSettle();
-        await tester.tap(dropdown);
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Trạm đo B').last);
-        await tester.pumpAndSettle();
-        expect(forecastStations.last, 'ESP32_02');
-        expect(find.textContaining('Cần đủ 12 giờ liên tiếp'), findsOneWidget);
-        expect(find.text('37.0°'), findsNothing);
-        expect(find.text('31.2 °C'), findsOneWidget);
+      // Return to station weather and switch to ESP32_02 via station selector.
+      weatherFails = false;
+      includeHourly = false;
+      final backToStation = find.text('Về thời tiết trạm');
+      await tester.ensureVisible(backToStation);
+      await tester.pumpAndSettle();
+      await tester.tap(backToStation);
+      await tester.pumpAndSettle();
+      final dropdown = find.text('Trạm đo A').first;
+      await tester.ensureVisible(dropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(dropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Trạm đo B').last);
+      await tester.pumpAndSettle();
+      expect(forecastStations.last, 'ESP32_02');
+      expect(find.textContaining('Cần đủ 12 giờ liên tiếp'), findsOneWidget);
+      expect(find.text('37.0°'), findsNothing);
+      expect(find.text('31.2 °C'), findsOneWidget);
 
-        await tester.tap(find.text('Bản đồ').last);
-        await tester.pumpAndSettle();
-        expect(find.textContaining('35.1 °C'), findsWidgets);
-        expect(tester.takeException(), isNull);
-      },
-    );
+      await tester.tap(find.text('Bản đồ').last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('35.1 °C'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
   }
 }

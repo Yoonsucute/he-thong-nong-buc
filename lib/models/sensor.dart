@@ -91,6 +91,7 @@ class Station {
       longitude = number(json['longitude']),
       online = json['is_online'] == true,
       enabled = json['enabled'] != false && json['enabled'] != 0,
+      isVirtual = json['is_virtual'] == true,
       lastSeen = parseTime(json['last_seen']),
       _locationSource = '${json['location_source'] ?? 'unknown'}',
       locationPending = json['location_pending'] == true,
@@ -105,6 +106,9 @@ class Station {
   final String id, name;
   final double? latitude, longitude;
   final bool online, enabled;
+
+  /// Trạm ảo thử nghiệm (ESP32_11..18): không gửi thông báo nền.
+  final bool isVirtual;
   final DateTime? lastSeen;
   final String _locationSource;
   final bool locationPending;

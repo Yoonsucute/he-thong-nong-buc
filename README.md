@@ -107,7 +107,9 @@ Firmware gửi gói JSON mỗi 10 giây qua MQTT (`AT+CMQTT*` chia cụm 64 byte
 
 LSTM nhận **12 giờ dữ liệu liên tiếp của cùng một thiết bị**, gộp trung bình theo giờ, rồi xuất 5 mốc giờ tiếp theo. Khi thiếu dữ liệu, thiếu tệp mô hình hoặc không tải được TensorFlow, API trả lỗi rõ ràng và giao diện hiển thị “Chưa có dự báo”.
 
-Mô hình đi kèm được huấn luyện bằng `backend/ml/train_model.py` trên dữ liệu đo thực tế dạng CSV (`backend/ml/phu_hoa_tdm_45d.csv`, khoảng 45 ngày). Kết quả trên tập kiểm tra: MAE 1,90 °C, RMSE 2,52 °C, R² 0,61 (xem `backend/ml/evaluation_metrics.json` hoặc `/api/model/metrics`). Cần thêm dữ liệu từ ESP32 để mô hình chính xác hơn; `backend/ml/auto_finetune.py` huấn luyện lại định kỳ.
+Mô hình đi kèm được huấn luyện bằng `backend/ml/train_model.py` trên dữ liệu đo thực tế dạng CSV (`backend/ml/phu_hoa_tdm_45d.csv`, khoảng 45 ngày). Kết quả trên tập kiểm tra: MAE 1,90 °C, RMSE 2,52 °C, R² 0,61 (xem `backend/ml/evaluation_metrics.json` hoặc `/api/model/metrics`). Cần thêm dữ liệu từ ESP32 để mô hình chính xác hơn; `backend/ml/auto_finetune.py` huấn luyện lại định kỳ. Trên máy phát triển đã có tác vụ Windows **HeatWatch Auto Finetune** chạy `tool/auto_finetune_task.cmd` mỗi Chủ nhật 21:00 (nhật ký `backend/ml/auto_finetune.log`). Script chỉ huấn luyện khi đã qua 30 ngày và có ít nhất 17 giờ dữ liệu ESP32 liên tục, và chỉ thay mô hình khi mô hình mới có RMSE thấp hơn.
+
+App Android có **Thông báo khi đóng app** (tab Cài đặt, mặc định bật): 15 phút/lần kiểm tra `/api/alerts` tại địa chỉ máy chủ đã lưu, gộp cảnh báo của trạm thật trong 20 phút gần nhất thành 1 thông báo, tối đa 1 lần mỗi giờ trừ khi mức cảnh báo tăng. Trạm ảo không tạo thông báo.
 
 Ngưỡng đang dùng theo cấu hình đồ án: chỉ số nóng bức dưới 32 °C: “An toàn”; từ 32 °C: “Cảnh báo nóng”; từ 38 °C: “Cực kỳ nguy hiểm”. Trạng thái thiết bị đang hoạt động khi có bản đo trong 120 giây, có thể chỉnh bằng `DEVICE_ONLINE_SECONDS`.
 

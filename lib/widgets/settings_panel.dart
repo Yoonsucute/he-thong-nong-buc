@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/app_strings.dart';
+import '../services/background_alerts.dart';
 import '../theme/app_theme.dart';
 import 'dashboard_widgets.dart';
 
@@ -23,6 +24,32 @@ class SettingsPanel extends StatefulWidget {
 }
 
 class _SettingsPanelState extends State<SettingsPanel> {
+  bool _backgroundAlerts = true;
+
+  @override
+  void initState() {
+    super.initState();
+    if (BackgroundAlerts.supported) _loadBackgroundAlerts();
+  }
+
+  Future<void> _loadBackgroundAlerts() async {
+    try {
+      final enabled = await BackgroundAlerts.isEnabled();
+      if (mounted) setState(() => _backgroundAlerts = enabled);
+    } catch (_) {
+      // Không đọc được bộ nhớ máy: giữ mặc định bật.
+    }
+  }
+
+  Future<void> _setBackgroundAlerts(bool enabled) async {
+    setState(() => _backgroundAlerts = enabled);
+    try {
+      await BackgroundAlerts.setEnabled(enabled);
+    } catch (_) {
+      // Máy không hỗ trợ tác vụ nền: công tắc vẫn lưu lựa chọn trên giao diện.
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final hw = HeatWatchColors.of(context);
@@ -143,6 +170,36 @@ class _SettingsPanelState extends State<SettingsPanel> {
                 ),
                 trailing: Icon(Icons.edit_outlined, size: 19, color: hw.blue),
               ),
+              if (BackgroundAlerts.supported)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: _backgroundAlerts,
+                  onChanged: _setBackgroundAlerts,
+                  secondary: Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: hw.turquoise.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    child: Icon(
+                      Icons.notifications_active_outlined,
+                      color: hw.turquoise,
+                    ),
+                  ),
+                  title: Text(
+                    s.backgroundAlertsTitle,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                      color: hw.ink,
+                    ),
+                  ),
+                  subtitle: Text(
+                    s.backgroundAlertsSubtitle,
+                    style: TextStyle(fontSize: 12, color: hw.muted),
+                  ),
+                ),
             ],
           ),
         ),
@@ -205,7 +262,6 @@ class _SettingsPanelState extends State<SettingsPanel> {
             ],
           ),
         ),
-
       ],
     );
   }

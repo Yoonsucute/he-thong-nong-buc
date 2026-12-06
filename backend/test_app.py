@@ -713,6 +713,17 @@ class ApiTests(TestCase):
         self.assertEqual(api.environment_readings(payload), (None, True, 55.2))
         self.assertEqual(api.environment_readings({"uv_index": 99, "rain_detected": "yes"}), (None, None, None))
 
+    def test_uv_pinned_at_adc_floor_is_not_stored_as_measurement(self):
+        stuck = {"uv_index": 1.4, "rain_detected": False,
+                 "hw": {"uv": {"ok": True, "index": 1.4, "mv": 142, "spread_mv": 0}}}
+        self.assertIsNone(api.environment_readings(stuck)[0])
+        flagged = {"uv_index": 0.0, "hw": {"uv": {"ok": True, "mv": 142, "spread_mv": 0, "floor": True}}}
+        self.assertIsNone(api.environment_readings(flagged)[0])
+        live = {"uv_index": 1.4, "hw": {"uv": {"ok": True, "index": 1.4, "mv": 142, "spread_mv": 9}}}
+        self.assertEqual(api.environment_readings(live)[0], 1.4)
+        sunny = {"uv_index": 7.2, "hw": {"uv": {"ok": True, "index": 7.2, "mv": 720, "spread_mv": 0}}}
+        self.assertEqual(api.environment_readings(sunny)[0], 7.2)
+
     def test_device_list_serializes_hardware_diagnostics_and_online_status(self):
         diag_payload = api.json.dumps({
             "uptime_s": 420,

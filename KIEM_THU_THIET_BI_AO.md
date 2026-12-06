@@ -88,18 +88,20 @@ Mã TC khớp với tên test (ví dụ `test_tc13_...`). Cột "Sửa" đánh d
 1. **Dự báo LSTM 5 giờ của trạm ảo** báo "cần đủ 12 giờ dữ liệu liên tiếp" cho tới khi trạm chạy liền 12 giờ. Trang web tự chuyển sang dự báo Open-Meteo.
 2. **Khi trạm thật tắt, nhiệt độ trạm ảo đổi ngay sang Open-Meteo**, có thể thấp hơn khoảng 3 °C vào ban đêm. Đây là quy tắc đã chọn: trạm thật bật thì theo trạm thật, tắt thì theo Open-Meteo.
 3. **Danh sách cảnh báo nhiều hơn**, vì khi trời nóng mỗi bản tin của trạm ảo cũng là một cảnh báo.
-4. **Trạm ảo chưa chạy trên Flask cổng 5000** vì Flask đó vẫn là code cũ. Khởi động lại Flask là trạm ảo tự chạy (đã có `VIRTUAL_DEVICES=1`).
+4. ~~Trạm ảo chưa chạy trên Flask cổng 5000~~ Flask đã khởi động lại 10:27 ngày 05/12; trạm ảo đang chạy.
+5. **UV của trạm ảo đi theo trạm thật.** Từ 05/12, UV của `ESP32_01` nằm ở mức sàn ADC (142 mV, dao động 0) không được lưu nữa, nên trạm ảo lấy UV từ Open-Meteo cho tới khi cảm biến UV thật đo được.
 
-## 6. Phần nghiệm thu của bạn
+## 6. Phần nghiệm thu
 
-Khởi động lại Flask cổng 5000, rồi tự kiểm và đánh dấu:
+Claude đã tự kiểm lúc 11:40 ngày 05/12/2026 trên Flask cổng 5000 (qua API và chạy tool). Các mục còn trống cần bạn tự làm vì phải nhìn giao diện, tắt mạch thật hoặc cần mã Telegram/Zalo.
 
-- [ ] Mở web (`http://127.0.0.1:5000/`) và app: thấy 9 trạm, 8 trạm ảo rải quanh `ESP32_01`, nhãn chỉ có mã trạm và nhiệt độ.
-- [ ] Nhiệt độ các trạm ảo gần bằng `ESP32_01` (lệch dưới 1 °C).
+- [x] Có 9 trạm đang hiện: `ESP32_01` và 8 trạm ảo `ESP32_11..18`, đều trực tuyến. Khoảng cách tới trạm thật 435 m – 1.201 m (trạm `ESP32_15` hụt 15 m so với mốc 450 m do GPS trạm thật trôi vài chục mét; không phải lỗi).
+- [ ] Nhìn bản đồ web và app: 8 trạm ảo rải quanh `ESP32_01`, nhãn chỉ có mã trạm và nhiệt độ.
+- [x] Nhiệt độ trạm ảo lệch `ESP32_01` từ −0,7 °C tới +0,7 °C (dưới 1 °C); độ ẩm lệch −2,7 % tới +2,6 %.
 - [ ] Tắt ESP32 thật khoảng 2–3 phút: trạm ảo vẫn trực tuyến, nhiệt độ chuyển theo Open-Meteo. Bật lại: trạm ảo bám theo trạm thật.
-- [ ] Mở thêm `python tool/virtual_devices.py` khi Flask đang chạy: tool báo "đang gửi ở nơi khác" và không ghi trùng. Nhấn Ctrl+C để tắt tool.
-- [ ] Trang quản trị, mục Lịch sử & CSV: chọn được từng trạm, mặc định `ESP32_01`.
-- [ ] Không nhận Telegram/Zalo từ trạm ảo (khi đã cấu hình mã Telegram/Zalo).
+- [x] Chạy thêm `python tool/virtual_devices.py` khi Flask đang chạy: mỗi lượt tool báo "Flask (VIRTUAL_DEVICES=1) hoặc tool khác đang gửi trạm ảo; bỏ lượt này" và không ghi trùng.
+- [x] Trang quản trị, mục Lịch sử & CSV mặc định chọn trạm thật đang bật (`dashboard.js`, dòng chọn `!device.is_virtual`), tức `ESP32_01`. Bạn nên mở trang để xem lại bằng mắt.
+- [ ] Không nhận Telegram/Zalo từ trạm ảo. Code và test đã chặn; cần điền mã Telegram/Zalo mới thử thật được.
 
 Người nghiệm thu: ……………………  Ngày: ……/……/2026  Kết luận: ☐ Đạt ☐ Chưa đạt
 

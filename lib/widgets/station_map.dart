@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
 import '../l10n/app_strings.dart';
@@ -71,6 +72,14 @@ class _StationMapState extends State<StationMap> {
   );
   static final _modeledPattern = StrokePattern.dashed(segments: const [9, 6]);
   final _controller = MapController();
+  // Một kết nối và một bộ tải ảnh dùng suốt vòng đời bản đồ. Tắt hủy yêu cầu
+  // giữa chừng: khi bản đồ tự thu phóng lúc mở, các ô bị hủy bị kẹt trong
+  // bộ nhớ ảnh và không bao giờ hiện lại, làm nền bản đồ trống.
+  final _tileClient = http.Client();
+  late final _tiles = NetworkTileProvider(
+    httpClient: _tileClient,
+    abortObsoleteRequests: false,
+  );
   bool _ready = false;
   bool _hasFittedLocations = false;
   String? _tileError;
@@ -260,6 +269,7 @@ class _StationMapState extends State<StationMap> {
   @override
   void dispose() {
     _controller.dispose();
+    _tileClient.close();
     super.dispose();
   }
 
@@ -291,6 +301,8 @@ class _StationMapState extends State<StationMap> {
                   FlutterMap(
                     mapController: _controller,
                     options: MapOptions(
+                      // Nền tối trong lúc ảnh vệ tinh đang tải, tránh ô xám sáng.
+                      backgroundColor: const Color(0xFF0B1622),
                       initialCenter: const LatLng(13, 109),
                       initialZoom: 5,
                       minZoom: 3,
@@ -318,7 +330,9 @@ class _StationMapState extends State<StationMap> {
                           urlTemplate:
                               'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
                           maxNativeZoom: 19,
-                          tileProvider: widget.tileProvider,
+                          tileProvider: widget.tileProvider ?? _tiles,
+                          // Hiện ô ngay khi tải xong, không chạy hiệu ứng mờ dần.
+                          tileDisplay: const TileDisplay.instantaneous(),
                           userAgentPackageName: 'com.example.he_thong_nong_buc',
                           errorTileCallback: (tile, error, stackTrace) {
                             if (mounted && _tileError == null) {

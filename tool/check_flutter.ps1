@@ -24,7 +24,8 @@ try {
     switch ($Task) {
         'test' { & $flutterCommand test --no-pub }
         'web-location-test' { & $flutterCommand test --no-pub --platform chrome test/location_web.dart }
-        'web' { & $flutterCommand build web --no-pub }
+        # CanvasKit đóng gói kèm bản build, không phải tải từ CDN khi mở app.
+        'web' { & $flutterCommand build web --release --no-pub --no-web-resources-cdn --no-wasm-dry-run }
         'apk' { & $flutterCommand build apk --debug --no-pub }
         'release-apk' { & $flutterCommand build apk --release --no-pub }
         'ui-apk' { & $flutterCommand build apk --debug --no-pub -t tool/ui_preview.dart }

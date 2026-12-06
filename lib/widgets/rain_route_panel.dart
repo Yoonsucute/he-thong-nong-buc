@@ -24,11 +24,12 @@ class RainRoutePanel extends StatefulWidget {
   final UserPosition? defaultOrigin;
   final ValueChanged<RainRoute>? onRouteSelected;
   @override
-  State<RainRoutePanel> createState() => _RainRoutePanelState();
+  State<RainRoutePanel> createState() => RainRoutePanelState();
 }
 
-class _RainRoutePanelState extends State<RainRoutePanel> {
+class RainRoutePanelState extends State<RainRoutePanel> {
   final _start = TextEditingController(), _end = TextEditingController();
+  final _expansion = ExpansibleController();
   LatLng? _startPoint, _endPoint;
   static const String _vehicle = 'motorcycle';
   bool _busy = false, _scheduled = false;
@@ -81,6 +82,7 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
     _revision++;
     _start.dispose();
     _end.dispose();
+    _expansion.dispose();
     super.dispose();
   }
 
@@ -92,7 +94,12 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
     widget.onPlan(null);
   }
 
-  Future<LatLng?> _point(String text, bool origin, AppStrings s) async {
+  Future<LatLng?> _point(
+    String text,
+    bool origin,
+    AppStrings s, {
+    bool autoPick = false,
+  }) async {
     final chosen = origin ? _startPoint : _endPoint;
     if (chosen != null) return chosen;
     final parts = text.trim().split(',');
@@ -124,7 +131,10 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
             : 'Address not found. Try adding city/province or enter coordinates.',
       );
     }
-    final result = await showModalBottomSheet<Map<String, dynamic>>(
+    // Lệnh giọng nói: lấy địa chỉ khớp nhất, không hỏi lại.
+    final result = autoPick
+        ? results.first
+        : await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       useSafeArea: true,
       builder: (context) => ListView(
@@ -163,7 +173,7 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
     });
   }
 
-  Future<void> _find(AppStrings s) async {
+  Future<void> _find(AppStrings s, {bool autoPick = false}) async {
     if (_busy) return;
     if (_scheduled && _departure == null) {
       setState(() => _message = s.selectDepartureFirst);
@@ -177,9 +187,9 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
     });
     widget.onPlan(null);
     try {
-      final start = await _point(_start.text, true, s);
+      final start = await _point(_start.text, true, s, autoPick: autoPick);
       if (!mounted || revision != _revision || start == null) return;
-      final end = await _point(_end.text, false, s);
+      final end = await _point(_end.text, false, s, autoPick: autoPick);
       if (!mounted || revision != _revision || end == null) return;
       final plan = await widget.api.rainRoute(
         start,
@@ -202,6 +212,46 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
     } finally {
       if (mounted && revision == _revision) setState(() => _busy = false);
     }
+  }
+
+  /// Trợ lý giọng nói: điền điểm đi, điểm đến rồi tìm đường ngay.
+  /// [origin] rỗng nghĩa là xuất phát từ vị trí hiện tại của người dùng.
+  /// Trả về câu báo lỗi để đọc cho người dùng, hoặc null khi đã có tuyến.
+  Future<String?> planByVoice({
+    required String destination,
+    String origin = '',
+  }) async {
+    final s = AppStrings.of(context);
+    // Mở khung để người dùng thấy điểm đi, điểm đến và kết quả.
+    if (!_expansion.isExpanded) _expansion.expand();
+    setState(() {
+      _invalidate();
+      _scheduled = false;
+      _departure = null;
+      _end.text = destination.trim();
+      _endPoint = null;
+      if (origin.trim().isNotEmpty) {
+        _start.text = origin.trim();
+        _startPoint = null;
+        _originOverridden = true;
+      }
+    });
+    if (origin.trim().isEmpty &&
+        !(_startPoint != null && _start.text == 'Vị trí của tôi')) {
+      final position = await widget.onUseLocation();
+      if (!mounted) return null;
+      if (position == null) {
+        setState(() => _message = s.locationUnavailable);
+        return s.locationUnavailable;
+      }
+      setState(() {
+        _originOverridden = false;
+        _setLocationOrigin(position);
+      });
+    }
+    await _find(s, autoPick: true);
+    if (!mounted || _plan != null) return null;
+    return _message?.isNotEmpty == true ? _message : null;
   }
 
   Future<void> _pickTime() async {
@@ -240,6 +290,7 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
           key: const ValueKey('rain-route-panel'),
+          controller: _expansion,
           tilePadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
           leading: Container(
             width: 40,

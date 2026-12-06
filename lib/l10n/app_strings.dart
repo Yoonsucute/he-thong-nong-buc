@@ -126,8 +126,13 @@ class AppStrings {
       : 'Phone and server must be on the same network. Enter the Flask host IP.';
   String get serverUrlLabel => isVi ? 'Địa chỉ máy chủ' : 'Server URL';
   String get serverSessionHint => isVi
-      ? 'Địa chỉ được dùng trong phiên hiện tại. Bạn có thể đổi lại bất cứ lúc nào.'
-      : 'This address applies to the current session and can be changed anytime.';
+      ? 'Địa chỉ được lưu trên máy, dùng cả cho thông báo khi đóng app. Đổi lại bất cứ lúc nào.'
+      : 'Saved on this device and also used for alerts while the app is closed. Change it anytime.';
+  String get backgroundAlertsTitle =>
+      isVi ? 'Thông báo khi đóng app' : 'Alerts while app is closed';
+  String get backgroundAlertsSubtitle => isVi
+      ? 'Kiểm tra máy chủ 15 phút/lần, báo khi trạm thật vượt ngưỡng nóng bức.'
+      : 'Checks the server every 15 minutes and notifies when a real station is too hot.';
   String get cancel => isVi ? 'Hủy' : 'Cancel';
   String get connect => isVi ? 'Kết nối' : 'Connect';
 
@@ -211,6 +216,25 @@ class AppStrings {
 
   String get locateMe => isVi ? 'Định vị tôi' : 'Locate me';
   String get locatingLabel => isVi ? 'Đang định vị' : 'Locating';
+  // Trợ lý giọng nói.
+  String get locationUnavailable => isVi
+      ? 'Chưa lấy được vị trí của bạn. Bật quyền vị trí rồi thử lại.'
+      : 'Could not get your location. Allow location access and try again.';
+  String get voiceTooltip =>
+      isVi ? 'Ra lệnh bằng giọng nói' : 'Voice command';
+  String get voiceListening => isVi ? 'Đang nghe…' : 'Listening…';
+  String get voiceHint => isVi
+      ? 'Ví dụ: "Tìm đường tránh mưa đến chợ Bến Thành", "Thời tiết ở Đà Lạt", "Mở cảnh báo".'
+      : 'Try: "Find a rain-free route to Ben Thanh Market", "Weather in Da Lat", "Open alerts".';
+  String get voiceThinking => isVi ? 'Đang hiểu câu nói…' : 'Understanding…';
+  String get voiceTypeHint => isVi ? 'Hoặc gõ lệnh…' : 'Or type a command…';
+  String get voiceSend => isVi ? 'Gửi' : 'Send';
+  String get voiceTapToTalk => isVi ? 'Bấm mic để nói' : 'Tap the mic to speak';
+  String get voiceNotHeard =>
+      isVi ? 'Chưa nghe rõ, bạn nói lại nhé.' : "Didn't catch that, try again.";
+  String get voiceUnavailable => isVi
+      ? 'Thiết bị hoặc trình duyệt này chưa nhận được giọng nói (cần quyền micro; trên máy tính dùng Chrome hoặc Edge). Bạn có thể gõ lệnh.'
+      : 'Speech recognition is unavailable here (needs microphone access; use Chrome or Edge on desktop). You can type a command.';
   String get locatingStatus => isVi
       ? 'Đang kiểm tra quyền và lấy vị trí…'
       : 'Checking permission and fetching location…';

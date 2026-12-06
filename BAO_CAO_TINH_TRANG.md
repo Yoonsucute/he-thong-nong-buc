@@ -1,6 +1,6 @@
 # Báo cáo tình trạng dự án HeatWatch
 
-Ngày kiểm tra: **05/12/2026**. Kết quả dựa trên việc đọc mã nguồn (backend, website, app Flutter, firmware, công cụ), chạy toàn bộ test và gọi thử máy chủ Flask đang chạy trên máy.
+Ngày kiểm tra: **05/12/2026**, cập nhật trưa 05/12 sau đợt sửa. Kết quả dựa trên việc đọc mã nguồn (backend, website, app Flutter, firmware, công cụ), chạy toàn bộ test và gọi thử máy chủ Flask đang chạy trên máy.
 
 **Chú thích:** ✅ = đã làm được, đã kiểm chứng · ❌ = chưa làm hoặc chưa xong
 
@@ -8,14 +8,15 @@ Ngày kiểm tra: **05/12/2026**. Kết quả dựa trên việc đọc mã ngu�
 
 | Hạng mục | Kết quả |
 | --- | --- |
-| Test backend (6 bộ test) | ✅ **138/138 đạt** |
-| Test Flutter (`tool/check_flutter.ps1`) | ✅ **50 đạt, 2 bỏ qua** (2 test chụp ảnh xem trước, chỉ chạy khi bật cờ) |
+| Test backend (6 bộ test) | ✅ **139/139 đạt** |
+| Test Flutter (`tool/check_flutter.ps1`) | ✅ **56 đạt, 2 bỏ qua** (2 test chụp ảnh xem trước, chỉ chạy khi bật cờ) |
+| Biên dịch firmware (arduino-cli, ESP32) | ✅ Đạt, 27 % bộ nhớ chương trình |
 | `flutter analyze` | ✅ Không có lỗi |
 | Flask cổng 5000 | ✅ Đang chạy code mới (khởi động 10:27 ngày 05/12), MQTT đã kết nối |
 | Trạm thật `ESP32_01` | ✅ Trực tuyến, GPS FIX 12 vệ tinh, 4G LTE, gửi đủ số đo |
 | 8 trạm ảo `ESP32_11..18` | ✅ Đang gửi dữ liệu |
-| Mã nguồn đã commit | ❌ 26 tệp sửa + 2 tệp mới chưa commit |
-| APK trên điện thoại | ❌ Bản 03/12 lúc 19:46, cũ hơn mã nguồn hiện tại |
+| Mã nguồn đã commit | ✅ Đã commit `643e1ed` (05/12) |
+| APK | ✅ Build lại 05/12 (53,4 MB); ❌ chưa cài lên điện thoại |
 
 ---
 
@@ -32,10 +33,12 @@ Ngày kiểm tra: **05/12/2026**. Kết quả dựa trên việc đọc mã ngu�
 | ✅ | Gửi trạng thái từng linh kiện (khối `hw`) | sht31, gps, sim4g, oled, uv, rain, dust |
 | ✅ | Thiết kế hộp in 3D (`firmware/enclosure/`) | Có STL, SCAD, ảnh xem trước |
 | ✅ | Cảm biến UV không còn báo lỗi | Trước đây `ok = false`, nay `ok = true` |
-| ❌ | **Số đo UV có vẻ thấp hơn thực tế** | 11:24 ngày 05/12: trạm báo UV **1,4**, Open-Meteo cùng nơi báo **7,3**. Kiểm tra cảm biến có bị che bóng hoặc hệ số quy đổi mV → UV chưa đúng |
+| ✅ | Tìm ra và chặn số UV sai | UV 1,4 thực chất là mức sàn ADC (142 mV, dao động 0, đầu vào ≈ 0 V). Firmware mới báo UV 0 + `floor`; máy chủ bỏ số này, dùng Open-Meteo |
+| ❌ | **Cảm biến UV không nhận tia UV** | Trưa 05/12 chân OUT ≈ 0 V khi Open-Meteo báo UV 7,3. Bạn kiểm tra cửa sổ UV trên nắp, nguồn 3,3 V, dây OUT; rồi nạp firmware mới |
 | ❌ | **Cảm biến bụi chưa hiệu chuẩn** | Vo 0,237 V thấp hơn mức 0 nên luôn ra **0 µg/m³**, trong khi Open-Meteo báo PM2.5 25,3. Cần đo song song với máy chuẩn rồi chỉnh `DUST_ZERO_VOLTAGE`, `DUST_SENSITIVITY` |
 | ❌ | Mới có 1 thiết bị thật | `DEVICE_ID`, `MQTT_CLIENT_ID`, topic đang viết cứng trong firmware |
-| ❌ | MQTT không mật khẩu, không mã hóa | Dùng broker công cộng `broker.emqx.io:1883` |
+| ✅ | Hỗ trợ broker có tài khoản | `MQTT_USER`, `MQTT_PASS` trong sketch |
+| ❌ | Vẫn dùng broker công cộng không mật khẩu | `broker.emqx.io:1883`; bạn chọn broker riêng rồi điền tài khoản |
 
 ## 2. Máy chủ Flask + MySQL (`backend/`)
 
@@ -57,9 +60,10 @@ Ngày kiểm tra: **05/12/2026**. Kết quả dựa trên việc đọc mã ngu�
 | ✅ | Code gửi cảnh báo Telegram/Zalo | Ngưỡng HI ≥ 38, UV ≥ 8, bụi ≥ 55,5; có thời gian chờ chống gửi lặp; không gửi cho trạm ảo |
 | ✅ | Script huấn luyện lại mô hình | `ml/train_model.py`, `ml/auto_finetune.py`, `ml/fetch_local_sensor_csv.py` |
 | ❌ | **Telegram/Zalo chưa hoạt động** | `backend/.env` chưa có `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` hoặc `ZALO_WEBHOOK_URL` (bạn tự điền) |
-| ❌ | **Chưa đặt lịch tự huấn luyện lại** | `auto_finetune.py` có sẵn nhưng chưa có tác vụ trong Windows Task Scheduler |
+| ✅ | Lịch tự huấn luyện lại | Tác vụ Windows **HeatWatch Auto Finetune**, Chủ nhật 21:00; chỉ thay mô hình khi RMSE thấp hơn (đã thử) |
+| ❌ | **Chưa đủ dữ liệu thật để huấn luyện lại** | MySQL có 4.657 bản ghi ESP32 nhưng không đoạn nào liên tục đủ 17 giờ; cần để trạm chạy liên tục |
 | ❌ | Mô hình LSTM mới ở mức khá | R² 0,61; dữ liệu huấn luyện chỉ 1.080 giờ (~45 ngày) từ CSV |
-| ❌ | Máy chủ chưa hỗ trợ tài khoản MQTT | `app.py` không có `username_pw_set`/TLS, chỉ đọc `MQTT_BROKER`, `MQTT_PORT` |
+| ✅ | Máy chủ hỗ trợ tài khoản MQTT và TLS | `MQTT_USERNAME`, `MQTT_PASSWORD`, `MQTT_TLS`, `MQTT_CA_CERTS` trong `.env` |
 | ❌ | Chưa có HTTPS | `SESSION_COOKIE_SECURE` chưa bật |
 | ❌ | Chưa triển khai lên máy chủ thật | Đang chạy `python backend/app.py` trên máy cá nhân |
 | ❌ | Dữ liệu cũ còn trong MySQL | Bảng `app_users`, `app_sessions`, cột `birth_year` không còn dùng (cần bạn đồng ý mới xóa) |
@@ -96,8 +100,10 @@ Ngày kiểm tra: **05/12/2026**. Kết quả dựa trên việc đọc mã ngu�
 | ✅ | Sáng/tối, tiếng Việt/tiếng Anh | |
 | ✅ | Đổi địa chỉ máy chủ trong app | Bản sửa chưa commit: thẻ "Kết nối máy chủ" trong tab Cài đặt |
 | ✅ | Toàn bộ test Flutter đều qua | Trước đây hỏng 16/49; bản sửa test chưa commit |
-| ❌ | **APK chưa build lại** | `app-release.apk` build 03/12 19:46, chưa có tìm kiếm trạm, ô UV/Mưa/Bụi, chọn trạm, thẻ máy chủ |
-| ❌ | Chưa có thông báo đẩy khi app đóng | App chỉ nhận cảnh báo khi đang mở (không có gói thông báo nền như `flutter_local_notifications`/FCM) |
+| ✅ | APK release build lại 05/12 | `build/app/outputs/flutter-apk/app-release.apk`, có đủ tính năng mới |
+| ✅ | Thông báo khi app đóng (Android) | 15 phút/lần, gộp cảnh báo trạm thật, tối đa 1 lần/giờ trừ khi mức tăng; công tắc trong Cài đặt; 6 test |
+| ✅ | Lưu địa chỉ máy chủ trên máy | Trước đây mở lại app phải nhập lại |
+| ❌ | Chưa thử thông báo nền trên điện thoại thật | Cài APK mới, cho phép thông báo, đóng app, chờ ≤ 15 phút |
 | ❌ | Chưa build iOS | Có thư mục `ios/` nhưng cần máy Mac có Xcode |
 
 ## 5. Kiểm thử và tài liệu
@@ -109,18 +115,19 @@ Ngày kiểm tra: **05/12/2026**. Kết quả dựa trên việc đọc mã ngu�
 | ✅ | Biên bản nghiệm thu trạm ảo (phần tự động) | `KIEM_THU_THIET_BI_AO.md`: 28 tình huống tự động + 16 kiểm tra thật đạt |
 | ✅ | Tài liệu: `README.md`, `HUONG_DAN_CHAY.md`, `QUAN_TRI.md`, `KET_NOI_LARAGON.md`, `firmware/README.md` | |
 | ✅ | Công cụ kiểm tra giao diện, vị trí, MQTT | `tool/check_*.py` |
-| ❌ | Bạn chưa tự nghiệm thu trạm ảo | 6 mục ở phần 6 của `KIEM_THU_THIET_BI_AO.md` còn trống |
-| ❌ | Chưa commit thay đổi từ sau `f5edc26` | 26 tệp sửa, 2 tệp mới (`KIEM_THU_THIET_BI_AO.md`, `backend/test_virtual_acceptance.py`) |
+| ✅ | Nghiệm thu trạm ảo phần kiểm được bằng máy | 4/7 mục đạt (số trạm, khoảng cách, nhiệt độ, chống ghi trùng, mặc định chọn trạm thật) |
+| ❌ | 3 mục nghiệm thu bạn tự làm | Xem bản đồ bằng mắt, tắt ESP32 thật 2–3 phút, Telegram/Zalo |
+| ✅ | Đã commit thay đổi | `643e1ed` ngày 05/12 |
 
 ---
 
 ## Việc nên làm tiếp (theo thứ tự)
 
-1. ❌ Commit các thay đổi đang có.
-2. ❌ Build lại APK: `.\tool\check_flutter.ps1 release-apk`.
-3. ❌ Tự nghiệm thu trạm ảo theo phần 6 của `KIEM_THU_THIET_BI_AO.md`.
-4. ❌ Kiểm tra cảm biến UV (đang báo 1,4 khi Open-Meteo báo 7,3) và hiệu chuẩn cảm biến bụi.
+1. ✅ Commit các thay đổi (`643e1ed`).
+2. ✅ Build lại APK; ❌ cài lên điện thoại.
+3. ✅ Nghiệm thu trạm ảo phần tự động; ❌ 3 mục bạn tự làm (phần 6 của `KIEM_THU_THIET_BI_AO.md`).
+4. ✅ Tìm ra lỗi UV và chặn số sai; ❌ sửa phần cứng UV, nạp firmware mới, hiệu chuẩn bụi bằng máy đo chuẩn.
 5. ❌ Điền mã Telegram/Zalo vào `backend/.env`.
-6. ❌ Đặt lịch chạy `auto_finetune.py`, thu thêm dữ liệu thật rồi huấn luyện lại LSTM.
-7. ❌ Bảo mật và triển khai: broker MQTT có mật khẩu (sửa cả firmware lẫn `app.py`), HTTPS, máy chủ thật.
-8. ❌ Thông báo đẩy cho app khi đóng; build iOS nếu có máy Mac.
+6. ✅ Đặt lịch `auto_finetune.py`; ❌ để ESP32 chạy liên tục để có dữ liệu huấn luyện.
+7. ✅ Code hỗ trợ MQTT có mật khẩu; ❌ chọn broker riêng, HTTPS, máy chủ thật.
+8. ✅ Thông báo khi app đóng (Android); ❌ build iOS (cần máy Mac).

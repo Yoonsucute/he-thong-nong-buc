@@ -18,6 +18,7 @@ try:
     from .env_file import load_env_file
     from .rain_routes import http_json, init_rain_routes
     from .virtual_devices import is_virtual
+    from .voice_assistant import bp as assistant_api
     from .weather import weather_api
 except ImportError:
     from admin_auth import admin_required, init_admin_auth
@@ -25,6 +26,7 @@ except ImportError:
     from env_file import load_env_file
     from rain_routes import http_json, init_rain_routes
     from virtual_devices import is_virtual
+    from voice_assistant import bp as assistant_api
     from weather import weather_api
 load_env_file()
 try:
@@ -36,6 +38,7 @@ app = Flask(__name__, instance_path=str(Path(__file__).resolve().parent / "insta
 app.config["TEMPLATES_AUTO_RELOAD"] = True
 init_admin_auth(app)
 app.register_blueprint(weather_api)
+app.register_blueprint(assistant_api)
 app.logger.setLevel(os.getenv("LOG_LEVEL", "INFO"))
 app.json.ensure_ascii = False
 CORS(app, resources={r"/api/*": {"origins": os.getenv("CORS_ORIGINS", "*").split(",")}})
@@ -50,6 +53,11 @@ DB_CONFIG = {
 MQTT_BROKER = os.getenv("MQTT_BROKER", "broker.emqx.io")
 MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
 MQTT_TOPIC = os.getenv("MQTT_TOPIC", "iot/heatindex/tien01/data")
+# Broker riêng có tài khoản (tùy chọn). MQTT_TLS=1 thì mã hóa (thường cổng 8883); MQTT_CA_CERTS = tệp CA nếu tự cấp.
+MQTT_USERNAME = os.getenv("MQTT_USERNAME", "").strip()
+MQTT_PASSWORD = os.getenv("MQTT_PASSWORD", "")
+MQTT_TLS = os.getenv("MQTT_TLS", "0").lower() in ("1", "true", "yes")
+MQTT_CA_CERTS = os.getenv("MQTT_CA_CERTS", "").strip() or None
 ONLINE_SECONDS = int(os.getenv("DEVICE_ONLINE_SECONDS", "120"))
 LOCATION_MAX_AGE_SECONDS = 600
 LOCATION_SOURCES = ("manual", "lbs", "gnss", "gps", "unknown")
@@ -392,6 +400,7 @@ def extract_hardware_diagnostics(data):
             "index": _clean_number(u.get("index"), 0, 30),
             "mv": _clean_int(u.get("mv"), 0, 5000),
             "spread_mv": _clean_int(u.get("spread_mv"), 0, 5000),
+            "at_adc_floor": uv_at_adc_floor(raw_hw),
         }
 
     if isinstance(raw_hw.get("rain"), dict):
@@ -426,6 +435,18 @@ def extract_hardware_diagnostics(data):
     }
 
 
+UV_ADC_FLOOR_MV = 160
+
+
+def uv_at_adc_floor(hw):
+    """ADC ESP32 (suy hao 6 dB) trả ~142 mV cố định, dao động 0 khi chân UV ≈ 0 V.
+    Firmware cũ đổi mức sàn này thành UV ~1,4 dù cảm biến không nhận tia UV nào (bị che, mất nguồn),
+    nên coi là không đo được và để /api/environment dùng Open-Meteo."""
+    part = hw.get("uv") if isinstance(hw.get("uv"), dict) else {}
+    mv, spread = _clean_int(part.get("mv"), 0, 5000), _clean_int(part.get("spread_mv"), 0, 5000)
+    return part.get("floor") is True or (mv is not None and spread == 0 and mv <= UV_ADC_FLOOR_MV)
+
+
 def environment_readings(data):
     """UV, mưa, bụi từ ESP32; bỏ giá trị của cảm biến tự báo lỗi (hw.<tên>.ok = false)."""
     hw = data.get("hw") if isinstance(data.get("hw"), dict) else {}
@@ -435,7 +456,7 @@ def environment_readings(data):
         return not (isinstance(part, dict) and part.get("ok") is False)
 
     dust_part = hw.get("dust") if isinstance(hw.get("dust"), dict) else {}
-    uv = _clean_number(data.get("uv_index"), 0, 30) if healthy("uv") else None
+    uv = _clean_number(data.get("uv_index"), 0, 30) if healthy("uv") and not uv_at_adc_floor(hw) else None
     rain = _clean_bool(data.get("rain_detected")) if healthy("rain") else None
     raw_dust = data.get("dust_ug_m3_estimate", dust_part.get("ug_m3"))
     dust = _clean_number(raw_dust, 0, 5000) if healthy("dust") else None
@@ -1049,6 +1070,10 @@ def start_mqtt():
         mqtt_client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
         mqtt_client.on_connect = on_connect
         mqtt_client.on_message = on_message
+        if MQTT_USERNAME:
+            mqtt_client.username_pw_set(MQTT_USERNAME, MQTT_PASSWORD or None)
+        if MQTT_TLS:
+            mqtt_client.tls_set(ca_certs=MQTT_CA_CERTS)
         mqtt_client.connect_async(MQTT_BROKER, MQTT_PORT, 60)
         mqtt_client.loop_start()
     except (ImportError, OSError):

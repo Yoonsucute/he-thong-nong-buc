@@ -18,21 +18,42 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="HeatWatch - theo dõi nóng bức">
+  <meta name="theme-color" content="#0B1622">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="he_thong_nong_buc">
+  <meta name="apple-mobile-web-app-title" content="HeatWatch">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>he_thong_nong_buc</title>
+  <!-- Mở sớm kết nối tới máy chủ ảnh vệ tinh để bản đồ hiện nhanh hơn. -->
+  <link rel="preconnect" href="https://services.arcgisonline.com" crossorigin>
+
+  <title>HeatWatch</title>
   <link rel="manifest" href="manifest.json">
+  <style>
+    html, body { margin: 0; height: 100%; background: #0B1622; }
+    #loading {
+      position: fixed; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 14px;
+      color: #9fb3c8; font: 500 15px system-ui, sans-serif;
+      transition: opacity .25s ease;
+    }
+    #loading .ring {
+      width: 38px; height: 38px; border-radius: 50%;
+      border: 3px solid #1f3247; border-top-color: #2dd4bf;
+      animation: spin .8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
 </head>
 <body>
+  <div id="loading"><div class="ring"></div>HeatWatch</div>
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader
@@ -42,5 +63,14 @@
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
   <script src="flutter_bootstrap.js" async></script>
+  <script>
+    // Ẩn màn chờ khi Flutter vẽ khung hình đầu tiên.
+    window.addEventListener('flutter-first-frame', function () {
+      var el = document.getElementById('loading');
+      if (!el) return;
+      el.style.opacity = '0';
+      setTimeout(function () { el.remove(); }, 300);
+    });
+  </script>
 </body>
 </html>

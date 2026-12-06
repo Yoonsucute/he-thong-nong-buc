@@ -83,10 +83,7 @@ void main() {
           'created_at': '2026-10-29T11:00:00+07:00',
         };
       final api = fixtures.fixtureApi(
-        devices: [
-          fixtures.station('ESP32_HOT', 'Trạm Nắng Nóng'),
-          offlineSafe,
-        ],
+        devices: [fixtures.station('ESP32_HOT', 'Trạm Nắng Nóng'), offlineSafe],
       );
       addTearDown(api.close);
 

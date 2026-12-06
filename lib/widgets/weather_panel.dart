@@ -32,7 +32,7 @@ class WeatherPanel extends StatefulWidget {
   final VoidCallback? onLocationCleared;
 
   @override
-  State<WeatherPanel> createState() => _WeatherPanelState();
+  State<WeatherPanel> createState() => WeatherPanelState();
 }
 
 class _SavedPlace {
@@ -66,7 +66,7 @@ class _SavedPlace {
   );
 }
 
-class _WeatherPanelState extends State<WeatherPanel> {
+class WeatherPanelState extends State<WeatherPanel> {
   static const _city = LatLng(10.78, 106.70);
   static const _recentPlacesKey = 'heatwatch_recent_weather_places_v1';
   Timer? _timer;
@@ -189,7 +189,7 @@ class _WeatherPanelState extends State<WeatherPanel> {
     } catch (_) {}
   }
 
-  Future<void> _searchAddress(AppStrings s) async {
+  Future<void> _searchAddress(AppStrings s, {bool autoPick = false}) async {
     final query = _searchCtrl.text.trim();
     if (query.length < 3) {
       setState(() {
@@ -233,7 +233,7 @@ class _WeatherPanelState extends State<WeatherPanel> {
         });
         return;
       }
-      if (matches.length == 1) {
+      if (matches.length == 1 || autoPick) {
         setState(() => _searching = false);
         _selectPlace(matches.first);
         return;
@@ -249,6 +249,19 @@ class _WeatherPanelState extends State<WeatherPanel> {
         _searchError = '$error';
       });
     }
+  }
+
+  /// Trợ lý giọng nói: xem thời tiết ở [place] (tự chọn kết quả khớp nhất),
+  /// hoặc ở chỗ người dùng khi [place] rỗng. Trả về lỗi nếu không tìm thấy.
+  Future<String?> showWeatherFor(String place) async {
+    if (place.trim().isEmpty) {
+      final failedText = AppStrings.of(context).locationUnavailable;
+      await _useLocation();
+      return _locationFailed ? failedText : null;
+    }
+    _searchCtrl.text = place.trim();
+    await _searchAddress(AppStrings.of(context), autoPick: true);
+    return _searchError;
   }
 
   void _selectPlace(_SavedPlace place) {

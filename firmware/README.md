@@ -4,6 +4,8 @@ Tệp nạp: [heatwatch_a7680.ino](heatwatch_a7680/heatwatch_a7680.ino). Bảng 
 
 ## Chân kết nối
 
+Sơ đồ chân tổng thể kèm nguồn điện nằm trong thư mục [so_do_chan/](so_do_chan/): [so_do_chan_tong_the.svg](so_do_chan/so_do_chan_tong_the.svg) (bản ảnh: [so_do_chan_tong_the.png](so_do_chan/so_do_chan_tong_the.png)). Sơ đồ được dựng bằng `python firmware/so_do_chan/ve_so_do_chan.py` từ ảnh linh kiện trong `so_do_chan/hinh_linh_kien/`; đổi chân thì sửa script rồi chạy lại.
+
 | Thiết bị | Nối với ESP32 |
 | --- | --- |
 | A7680C TX / RX (UART2, 115200 baud) | GPIO16 (RX) / GPIO17 (TX) |
@@ -18,7 +20,7 @@ Sketch chỉ đọc GPS nên có thể để hở RX của module GPS. Cấp ngu
 
 Hiệu chuẩn:
 - **Mưa:** coi là mưa khi AO ≤ `RAIN_AO_ON` (2500) và DO ở mức thấp, xác nhận 3 lần liên tiếp; hết mưa khi AO ≥ `RAIN_AO_OFF` (3000).
-- **UV:** bỏ qua tín hiệu dưới 50 mV, quá 1200 mV coi là lỗi.
+- **UV:** bỏ qua tín hiệu dưới 50 mV, quá 1200 mV coi là lỗi. ADC suy hao 6 dB đọc ~142 mV với dao động 0 khi chân OUT gần 0 V; firmware báo UV 0 kèm `hw.uv.floor = true`, máy chủ không lưu số này và dùng UV Open-Meteo. Nếu ban ngày vẫn ở mức sàn, kiểm tra cửa sổ UV trên nắp có bị che, nguồn 3,3 V và dây OUT của GUVA-S12SD (ngoài nắng trưa OUT phải khoảng 0,5–1 V).
 - **Bụi:** `DUST_ZERO_VOLTAGE` (0,9 V) và `DUST_SENSITIVITY` (200 µg/m³ mỗi V) là giá trị danh định; cần đo lại trong không khí sạch để hiệu chuẩn. Đặt `DUST_DIVIDER_RATIO = 1.0` nếu Vo nối thẳng vào ADC. Firmware tự cảnh báo bất thường (`hw.dust.ok = false`) khi ADC bão hòa (`dustRaw >= 3150`) hoặc nhiễu xung lớn (`dustSpread > 1200`).
 
 ## Mở và biên dịch
@@ -32,6 +34,8 @@ Trong Arduino IDE, cài/chọn ESP32 by Espressif Systems và các thư viện:
 - TinyGPSPlus
 
 Mở tệp `.ino`, chọn đúng loại bo ESP32 đang dùng và cổng USB. Sketch không cần thêm TinyGSM, PubSubClient hoặc ArduinoJson: MQTT sử dụng bộ lệnh AT sẵn có trên A7680C, giữ cùng broker/topic của chương trình cũ.
+
+Broker có tài khoản: điền `MQTT_USER`, `MQTT_PASS` (và `MQTT_HOST`, `MQTT_PORT`) trong sketch, rồi đặt `MQTT_USERNAME`, `MQTT_PASSWORD`, `MQTT_BROKER`, `MQTT_PORT` giống vậy trong `backend/.env`. Để trống thì kết nối không mật khẩu như broker công cộng.
 
 `DEVICE_ID` mặc định là `ESP32_01`, trùng thiết bị hiện có trong MySQL. Nếu thêm ESP32 khác, đặt **cả `DEVICE_ID` và `MQTT_CLIENT_ID` riêng** cho mỗi thiết bị; backend và app nhận diện bằng `device_id`.
 

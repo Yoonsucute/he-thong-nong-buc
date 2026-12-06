@@ -5,15 +5,19 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../l10n/app_strings.dart';
+import '../models/assistant.dart';
 import '../models/rain_route.dart';
 import '../models/sensor.dart';
 import '../services/api_service.dart';
+import '../services/background_alerts.dart';
 import '../services/user_location_service.dart';
+import '../services/voice_io.dart';
 import '../theme/app_theme.dart';
 import '../widgets/dashboard_widgets.dart';
 import '../widgets/rain_route_panel.dart';
 import '../widgets/settings_panel.dart';
 import '../widgets/station_map.dart';
+import '../widgets/voice_assistant.dart';
 import '../widgets/weather_panel.dart';
 import 'station_detail_screen.dart';
 
@@ -26,10 +30,14 @@ class DashboardScreen extends StatefulWidget {
     this.autoRefresh = true,
     this.loadMapTiles = true,
     this.mapTileProvider,
+    this.voice,
   });
   final ApiService? api;
   final bool autoRefresh, loadMapTiles;
   final TileProvider? mapTileProvider;
+
+  /// Micro và giọng đọc của trợ lý; mặc định dùng của thiết bị.
+  final VoiceIO? voice;
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
@@ -59,6 +67,10 @@ class _DashboardScreenState extends State<DashboardScreen>
   RainPlan? _rainPlan;
   String? _selectedRouteId;
   final _routeMapKey = GlobalKey();
+  // Trợ lý giọng nói điều khiển hai khung này qua key; đổi máy chủ thì tạo key mới.
+  var _routePanelKey = GlobalKey<RainRoutePanelState>();
+  var _weatherPanelKey = GlobalKey<WeatherPanelState>();
+  VoiceIO get _voice => widget.voice ?? DeviceVoiceIO.instance;
   bool _locating = false;
 
   @override
@@ -68,6 +80,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     _ownsApi = widget.api == null;
     WidgetsBinding.instance.addObserver(this);
     _load();
+    if (widget.api == null) unawaited(_restoreServerUrl());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_locate(automatic: true));
     });
@@ -238,6 +251,24 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
     // Dialog route finishes its closing animation after the future resolves.
     if (!mounted || newUrl == null || newUrl == _api.baseUrl) return;
+    // Lưu lại để lần mở sau và tác vụ thông báo nền dùng đúng máy chủ.
+    unawaited(BackgroundAlerts.saveServerUrl(newUrl).catchError((Object _) {}));
+    await _switchServer(newUrl);
+  }
+
+  /// Địa chỉ máy chủ đã lưu trên máy (nếu có) thay cho địa chỉ mặc định.
+  Future<void> _restoreServerUrl() async {
+    String? saved;
+    try {
+      saved = await BackgroundAlerts.savedServerUrl();
+    } catch (_) {
+      return; // Không đọc được bộ nhớ máy: giữ địa chỉ mặc định.
+    }
+    if (!mounted || saved == null || saved == _api.baseUrl) return;
+    await _switchServer(saved);
+  }
+
+  Future<void> _switchServer(String newUrl) async {
     _revision++;
     if (_ownsApi) _api.close();
     setState(() {
@@ -252,8 +283,112 @@ class _DashboardScreenState extends State<DashboardScreen>
       _refreshing = false;
       _rainPlan = null;
       _selectedRouteId = null;
+      _routePanelKey = GlobalKey<RainRoutePanelState>();
+      _weatherPanelKey = GlobalKey<WeatherPanelState>();
     });
     await _load();
+  }
+
+  Map<String, dynamic> _assistantContext() => {
+    'tab': const ['weather', 'map', 'alerts', 'settings'][_tab],
+    if (_userPosition != null)
+      'location':
+          '${_userPosition!.point.latitude.toStringAsFixed(4)},'
+          '${_userPosition!.point.longitude.toStringAsFixed(4)}',
+    'stations': [
+      for (final station in _stations.take(12))
+        {
+          'id': station.id,
+          'online': station.online,
+          'temperature': ?station.latest?.temperature,
+          'humidity': ?station.latest?.humidity,
+          'heat_index': ?station.latest?.heatIndex,
+        },
+    ],
+  };
+
+  Future<void> _openVoiceAssistant() async {
+    await _voice.stopSpeaking();
+    if (!mounted) return;
+    final command = await showVoiceAssistant(
+      context,
+      voice: _voice,
+      ask: (text) => _api.assistant(text, context: _assistantContext()),
+    );
+    if (command == null || !mounted) return;
+    if (command.reply.isNotEmpty) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(command.reply),
+            duration: Duration(
+              seconds: command.action == AssistantAction.answer ? 8 : 4,
+            ),
+          ),
+        );
+      unawaited(_voice.speak(command.reply));
+    }
+    await _runAssistantCommand(command);
+  }
+
+  /// Chuyển tab rồi chờ khung mới dựng xong để gọi vào nó.
+  Future<T?> _onTab<T extends State>(int tab, GlobalKey<T> key) async {
+    if (_tab != tab) setState(() => _tab = tab);
+    for (var i = 0; i < 10 && key.currentState == null; i++) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return null;
+    }
+    return key.currentState;
+  }
+
+  /// Lệnh giọng nói không làm được: hiện và đọc lý do.
+  void _reportProblem(String? problem) {
+    if (problem == null || problem.isEmpty || !mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(problem)));
+    unawaited(_voice.speak(problem));
+  }
+
+  Future<void> _runAssistantCommand(AssistantCommand command) async {
+    switch (command.action) {
+      case AssistantAction.rainRoute:
+        final panel = await _onTab(1, _routePanelKey);
+        if (panel == null) return;
+        final panelContext = _routePanelKey.currentContext;
+        if (panelContext != null && panelContext.mounted) {
+          unawaited(
+            Scrollable.ensureVisible(
+              panelContext,
+              duration: const Duration(milliseconds: 300),
+              alignment: .05,
+            ),
+          );
+        }
+        _reportProblem(
+          await panel.planByVoice(
+            origin: command.origin,
+            destination: command.destination,
+          ),
+        );
+      case AssistantAction.weatherAt:
+        final panel = await _onTab(0, _weatherPanelKey);
+        _reportProblem(await panel?.showWeatherFor(command.place));
+      case AssistantAction.openTab:
+        final index = const {
+          'weather': 0,
+          'map': 1,
+          'alerts': 2,
+          'settings': 3,
+        }[command.tab];
+        if (index != null) setState(() => _tab = index);
+      case AssistantAction.locateMe:
+        setState(() => _tab = 1);
+        await _locate();
+      case AssistantAction.answer:
+        break;
+    }
   }
 
   Future<void> _openStation(Station station) async {
@@ -423,7 +558,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                                 ),
                               if (_tab == 0)
                                 WeatherPanel(
-                                  key: ValueKey(_api.baseUrl),
+                                  key: _weatherPanelKey,
                                   api: _api,
                                   stations: _stations,
                                   onLocate: () async =>
@@ -501,6 +636,12 @@ class _DashboardScreenState extends State<DashboardScreen>
             ],
           ),
         ),
+      ),
+      floatingActionButton: FloatingActionButton(
+        key: const ValueKey('voice-assistant'),
+        tooltip: s.voiceTooltip,
+        onPressed: _openVoiceAssistant,
+        child: const Icon(Icons.mic),
       ),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
@@ -788,7 +929,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       ),
     const SizedBox(height: 12),
     RainRoutePanel(
-      key: ValueKey(_api.baseUrl),
+      key: _routePanelKey,
       api: _api,
       defaultOrigin: _userPosition,
       onPlan: (plan) => setState(() {

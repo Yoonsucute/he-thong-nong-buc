@@ -7,9 +7,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'l10n/app_strings.dart';
 import 'screens/dashboard_screen.dart';
 import 'services/api_service.dart';
+import 'services/background_alerts.dart';
+import 'services/voice_io.dart';
 import 'theme/app_theme.dart';
 
-void main() => runApp(const MyApp());
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const MyApp());
+  // Thông báo cảnh báo khi app đóng (Android): kiểm tra máy chủ 15 phút/lần.
+  unawaited(BackgroundAlerts.setup());
+}
 
 /// App dùng tự do, không cần đăng nhập: mở lên là vào thẳng bảng theo dõi.
 class MyApp extends StatefulWidget {
@@ -21,6 +28,7 @@ class MyApp extends StatefulWidget {
     this.mapTileProvider,
     this.initialThemeMode = ThemeMode.dark,
     this.initialLanguage = AppLanguage.vi,
+    this.voice,
   });
 
   final ApiService? api;
@@ -29,6 +37,9 @@ class MyApp extends StatefulWidget {
   final TileProvider? mapTileProvider;
   final ThemeMode initialThemeMode;
   final AppLanguage initialLanguage;
+
+  /// Micro và giọng đọc của trợ lý (test truyền bản giả).
+  final VoiceIO? voice;
 
   @override
   State<MyApp> createState() => _MyAppState();
@@ -104,6 +115,7 @@ class _MyAppState extends State<MyApp> {
           autoRefresh: widget.autoRefresh,
           loadMapTiles: widget.loadMapTiles,
           mapTileProvider: widget.mapTileProvider,
+          voice: widget.voice,
         ),
       ),
     ),
