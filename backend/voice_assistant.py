@@ -24,7 +24,9 @@ except ImportError:  # SDK chưa cài: chỉ dùng bộ luật.
 
 bp = Blueprint("voice_assistant", __name__)
 
-ACTIONS = ("rain_route", "weather_at", "open_tab", "locate_me", "answer")
+ACTIONS = ("rain_route", "weather_at", "open_tab", "locate_me", "answer", "nav_start", "nav_stop", "reroute")
+# Trợ lý đang chờ người dùng trả lời gì ở lượt sau.
+AWAITING = ("", "destination", "confirm_nav")
 TABS = ("weather", "map", "alerts", "settings", "none")
 MAX_TEXT = 300
 # Model mặc định theo khuyến nghị; đặt ASSISTANT_MODEL=claude-haiku-5-5 nếu muốn nhanh, rẻ hơn.
@@ -44,11 +46,25 @@ Thao tác (trường "action"):
 - "locate_me": định vị người dùng trên bản đồ.
 - "answer": câu hỏi hoặc trò chuyện không cần thao tác. Trả lời ngắn trong "reply", dựa vào số đo trong ngữ cảnh nếu có; \
 không bịa số đo.
+- "nav_start": bắt đầu dẫn đường từng bước theo tuyến đã tìm ("route" trong ngữ cảnh).
+- "nav_stop": dừng dẫn đường đang chạy.
+- "reroute": người dùng đi sai, đi lạc, đường bị kẹt/ngập/chặn, hoặc muốn tuyến khác tới cùng nơi đến; \
+app tìm lại đường từ vị trí hiện tại.
+
+Ngữ cảnh app có thể có:
+- "nav": đang dẫn đường (nơi đến, km và phút còn lại, bước rẽ tiếp theo và còn bao nhiêu mét, khả năng mưa và \
+chỉ số nóng phía trước, có đang lệch tuyến không). Trả lời câu hỏi "còn bao xa", "rẽ đâu", "phía trước có mưa không" \
+bằng đúng các số này.
+- "route": tuyến đã tìm nhưng chưa dẫn đường.
+- "awaiting": câu bạn vừa hỏi người dùng. "destination" = bạn vừa hỏi nơi đến, nên câu trả lời là tên nơi đến \
+(chọn "rain_route"). "confirm_nav" = bạn vừa hỏi có bắt đầu dẫn đường không: đồng ý thì "nav_start", từ chối thì "answer".
+- "history": vài lượt hội thoại gần nhất, để hiểu câu nói tiếp nối.
 
 Quy tắc:
 - "reply" bằng tiếng Việt, tối đa 2 câu, tự nhiên để đọc thành tiếng, không dùng ký hiệu markdown.
 - Trường không dùng thì để "" (với "tab" thì để "none").
-- Nếu câu nói không rõ nơi đến khi tìm đường, chọn "answer" và hỏi lại nơi đến."""
+- Nếu câu nói không rõ nơi đến khi tìm đường, chọn "answer", hỏi lại nơi đến và đặt "awaiting" = "destination".
+- Khi "reply" là câu hỏi có/không về việc bắt đầu dẫn đường, đặt "awaiting" = "confirm_nav". Còn lại để "awaiting" = ""."""
 
 OUTPUT_SCHEMA = {
     "type": "object",
@@ -59,8 +75,9 @@ OUTPUT_SCHEMA = {
         "place": {"type": "string"},
         "tab": {"type": "string", "enum": list(TABS)},
         "reply": {"type": "string"},
+        "awaiting": {"type": "string", "enum": list(AWAITING)},
     },
-    "required": ["action", "origin", "destination", "place", "tab", "reply"],
+    "required": ["action", "origin", "destination", "place", "tab", "reply", "awaiting"],
     "additionalProperties": False,
 }
 
@@ -154,10 +171,10 @@ def _clean_place(text):
     return text[:_MAX_FIELD]
 
 
-def _action(action, reply, *, origin="", destination="", place="", tab="none"):
+def _action(action, reply, *, origin="", destination="", place="", tab="none", awaiting=""):
     return {
         "action": action, "origin": origin[:_MAX_FIELD], "destination": destination[:_MAX_FIELD],
-        "place": place[:_MAX_FIELD], "tab": tab, "reply": reply,
+        "place": place[:_MAX_FIELD], "tab": tab, "reply": reply, "awaiting": awaiting,
     }
 
 
@@ -296,10 +313,11 @@ def _route(original, plain, english):
             return _action("answer", _say(
                 f"Which address is {destination}? For example: route to 123 Nguyen Hue, District 1.",
                 f"Bạn cho mình địa chỉ cụ thể của {named} nhé, ví dụ: tìm đường đến 123 Nguyễn Huệ, Quận 1.",
-                english))
+                english), awaiting="destination")
         return _action("answer", _say(
             "Where do you want to go? For example: find a route to Ben Thanh Market.",
-            "Bạn muốn đi đến đâu? Ví dụ: tìm đường tránh mưa đến chợ Bến Thành.", english))
+            "Bạn muốn đi đến đâu? Ví dụ: tìm đường tránh mưa đến chợ Bến Thành.", english),
+            awaiting="destination")
     start = origin or _say("your location", "vị trí của bạn", english)
     return _action("rain_route", _say(
         f"Finding a rain-free route from {start} to {destination}.",
@@ -381,6 +399,251 @@ def _weather_place(original, plain, english):
     return ""
 
 
+def _finite(data, key):
+    value = data.get(key) if isinstance(data, dict) else None
+    return float(value) if _is_number(value) else None
+
+
+def _ctx_text(data, key):
+    value = data.get(key) if isinstance(data, dict) else None
+    return " ".join(value.split())[:_MAX_FIELD] if isinstance(value, str) else ""
+
+
+def _dialog_context(context):
+    """Phần ngữ cảnh hội thoại app gửi kèm: đang chờ trả lời gì, đang dẫn đường, tuyến đã tìm."""
+    ctx = context if isinstance(context, dict) else {}
+    awaiting = ctx.get("awaiting") if ctx.get("awaiting") in AWAITING else ""
+    nav = ctx.get("nav")
+    nav = nav if isinstance(nav, dict) and nav.get("active") is True else None
+    route = ctx.get("route")
+    route = route if isinstance(route, dict) and _finite(route, "distance_km") is not None else None
+    return {"awaiting": awaiting, "nav": nav, "route": route}
+
+
+def _distance_words(km, english):
+    if km is None:
+        return ""
+    if km < 1:
+        step = 10 if km < 0.3 else 50
+        meters = max(10, int(round(km * 1000 / step)) * step)
+        return _say(f"{meters} meters", f"{meters} mét", english)
+    return _say(f"{km:.1f} km", f"{_num(km)} km", english)
+
+
+def _minutes_words(minutes, english):
+    if minutes is None:
+        return ""
+    whole = max(1, int(round(minutes)))
+    return _say(f"{whole} minute{'s' if whole != 1 else ''}", f"{whole} phút", english)
+
+
+def _lower_first(text):
+    return text[:1].lower() + text[1:] if text else text
+
+
+def _next_step_reply(nav, english):
+    step = _ctx_text(nav, "next")
+    meters = _finite(nav, "next_m")
+    if not step:
+        return _say("Keep following the route, you're almost there.",
+                    "Cứ đi tiếp theo tuyến, sắp đến nơi rồi.", english)
+    if meters is None:
+        return _say(f"Next: {step}.", f"Tiếp theo: {_lower_first(step)}.", english)
+    return _say(f"In {_distance_words(meters / 1000, True)}, {_lower_first(step)}.",
+                f"Còn {_distance_words(meters / 1000, False)} nữa, {_lower_first(step)}.", english)
+
+
+def _rain_reply(source, key_rain, key_heat, ahead, english, heat_only=False):
+    """Trả lời mưa/nóng trên đường bằng số liệu tuyến app gửi; không bịa số."""
+    rain = _finite(source, key_rain)
+    heat = _finite(source, key_heat)
+    where_vi = "Phía trước" if ahead else "Trên tuyến đã chọn"
+    where_en = "Ahead" if ahead else "On the chosen route"
+    if heat_only:
+        if heat is None:
+            return _say(f"{where_en}, I don't have heat readings yet.",
+                        f"{where_vi} mình chưa có số đo nóng bức.", english)
+        advice = _say(" Drink water and avoid long stops in the sun.",
+                      " Nhớ uống nước, tránh dừng lâu dưới nắng.", english) if heat >= 32 else ""
+        return _say(f"{where_en} the heat index reaches about {heat:.0f}°C.",
+                    f"{where_vi} chỉ số nóng bức cao nhất khoảng {heat:.0f} độ.", english) + advice
+    if rain is None:
+        text = _say(f"{where_en}, I don't have a rain forecast yet.",
+                    f"{where_vi} mình chưa có dự báo mưa.", english)
+    elif rain >= 50:
+        text = _say(f"{where_en} the chance of rain reaches {rain:.0f}%. Bring a raincoat.",
+                    f"{where_vi} có đoạn khả năng mưa tới {rain:.0f}%. Nhớ mang áo mưa nhé.", english)
+    elif rain >= 30:
+        text = _say(f"{where_en} it may rain, about {rain:.0f}% chance.",
+                    f"{where_vi} có thể có mưa, khả năng khoảng {rain:.0f}%.", english)
+    elif rain >= 10:
+        text = _say(f"{where_en} the chance of rain is low, about {rain:.0f}%.",
+                    f"{where_vi} khả năng mưa thấp, khoảng {rain:.0f}%.", english)
+    else:
+        text = _say(f"{where_en} there is almost no rain.", f"{where_vi} gần như không có mưa.", english)
+    if heat is not None and heat >= 32:
+        text += _say(f" Heat index up to {heat:.0f}°C, drink water.",
+                     f" Chỉ số nóng bức cao nhất khoảng {heat:.0f} độ, nhớ uống nước.", english)
+    return text
+
+
+_NAV_STOP = (r"\b(dung|tat|ket thuc|huy|thoi|ngung|ngat)\s+(viec\s+)?(dan duong|chi duong|dieu huong|hanh trinh|"
+             r"chuyen di)\b|\bkhong di nua\b|\bthoi khong di\b|\bstop (the )?navigat|\bend (the )?(trip|navigation)\b|"
+             r"\bcancel (the )?(route|navigation)\b")
+_NAV_START = (r"\b(bat dau|khoi dong|bat)\s+(dan duong|chi duong|dieu huong|di|hanh trinh|chuyen di|chay)\b|"
+              r"\b(dan|chi)\s+duong\s+(tung buoc|cho toi di|di)\b|^(dan duong|chi duong|di thoi|xuat phat|len duong)"
+              r"( nao| thoi| di| luon| nhe| nha)*$|\bstart (the )?navigat|\blet'?s go\b|^go$|^start$")
+_REROUTE = (r"\b(di sai|di nham|di lac|lac duong|bi lac|lac roi|sai duong|nham duong|re nham|re sai|lo duong|"
+            r"qua mat|qua cho re|lo cho re|quay nham|chay sai|chay nham)\b|"
+            r"\b(tim|chon|doi|chi|lay)\s+(duong|tuyen|lo trinh|huong)\s+(khac|moi)\b|\b(duong|tuyen|lo trinh)\s+khac\b|"
+            r"\b(tim|tinh|chi)\s+(lai|lai duong)\b|\b(bi|dang)\s+(ket xe|tac duong|tac|ngap|chan|cam)\b|"
+            r"\breroute\b|\b(wrong (way|turn)|i'?m lost|got lost|missed (the|my) turn|another route|different route)\b")
+_ON_ROUTE_Q = (r"\b(co\s+)?(dang\s+)?di\s+(dung|sai)\s+(duong|tuyen|huong)\s*(khong|ko|chua|a|ha|nhi|hong)\b|"
+               r"\b(dung|sai)\s+(duong|tuyen|huong)\s+(khong|ko|chua|a|ha|hong)\b|\bam i on (the )?(right )?(route|track|way)\b")
+_REMAINING = (r"\b(con|het)\s+(bao xa|bao lau|may phut|may km|may cay|bao nhieu (km|cay so|phut|met|lau))\b|"
+              r"\b(bao lau|may phut|bao xa)\s+(nua|thi toi|thi den)\b|\b(sap|da)\s+(den|toi)\s+(noi\s+)?(chua|ha|a)\b|"
+              r"^(den|toi)\s+(noi\s+)?chua\b|\bhow (far|long)\b|\bare we there\b|\bmat bao lau\b|\bbao lau nua\b")
+_NEXT_STEP = (r"\b(re|queo)\s+(dau|huong nao|ben nao|trai hay phai|o dau|cho nao)\b|\b(buoc|cho re|ngã re)\s+tiep\b|"
+              r"\btiep theo\b.*\b(di|re|lam|the nao|dau)\b|\b(di|re)\s+(tiep\s+)?(the nao|huong nao|loi nao|ra sao)\b|"
+              r"\bdi tiep\s+(the nao|sao|ra sao)\b|\bnext (turn|step|direction)\b|\bwhere (do|should) i turn\b|"
+              r"\bwhich way\b")
+_AHEAD = (r"\b(phia truoc|tren duong|doan toi|doan sau|doan truoc|doc duong|tuyen nay|duong nay|ahead|on the way|"
+          r"on the route|along the way)\b")
+_YES = (r"(luon|lien|nao|di luon|co|co chu|co nhe|ok|oke|okay|oki|u|um|uh|duoc|dong y|bat dau|di|di thoi|di nao|xuat phat|chay|chay thoi|"
+        r"dan duong|chi duong|dan duong di|yes|yeah|yep|sure|go|start|lets go|let's go|vang|da|uh huh|len duong)"
+        r"( (di|nhe|nha|a|thoi|luon|nao|ban|em|chu|roi|lien|di thoi|please))*")
+_NO = (r"(khong|ko|k|hong|thoi|chua|chua can|de sau|lat nua|khoi|khong can|khong di|no|nope|not now|later|"
+       r"cancel|huy)(\s|$)")
+
+
+def _reroute_words(original, plain):
+    """Câu báo đi sai/đi lạc. Gõ có dấu thì "sai", "lạc" phải đúng dấu (không phải "Sài Gòn", "Đắk Lắk")."""
+    lower = original.lower()
+    for m in re.finditer(_REROUTE, plain):
+        span = lower[m.start():m.end()]
+        if "sai" in m.group() and plain[m.end():].startswith(" gon"):  # "di sai gon" gõ không dấu
+            continue
+        if not original.isascii():
+            if "sai" in m.group() and "sai" not in span:  # "Sài Gòn"
+                continue
+            if "lac" in m.group() and "lạc" not in span:
+                continue
+        return True
+    return False
+
+
+def _dialog(original, plain, english, ctx):
+    """Câu trả lời cho lượt hội thoại trước, lệnh dẫn đường và câu hỏi khi đang đi."""
+    nav, route = ctx["nav"], ctx["route"]
+    lower = original.lower()
+    has_place = bool(re.search(_KEYWORD_STRONG if not original.isascii() else r"(?<!\S)den(?=\s+\S)", lower))
+
+    if ctx["awaiting"] == "confirm_nav":
+        if re.match(_NO, plain):
+            return _action("answer", _say(
+                "Okay. Say 'start navigation' whenever you're ready.",
+                "Được, khi nào muốn đi bạn nói \"bắt đầu dẫn đường\" nhé.", english))
+        if re.fullmatch(_YES, plain):
+            dest = _ctx_text(route, "destination")
+            return _action("nav_start", _say(
+                f"Starting navigation{' to ' + dest if dest else ''}.",
+                f"Bắt đầu dẫn đường{' đến ' + dest if dest else ''}.", english))
+
+    if re.search(_NAV_STOP, plain):
+        if nav:
+            return _action("nav_stop", _say("Navigation stopped.", "Đã dừng dẫn đường.", english))
+        return _action("answer", _say("Navigation isn't running.", "Hiện mình không dẫn đường.", english))
+
+    if nav and re.search(_ON_ROUTE_Q, plain):
+        if nav.get("off_route") is True:
+            return _action("reroute", _say(
+                "You're off the route. Finding a new one from where you are.",
+                "Bạn đang lệch khỏi tuyến. Mình tìm đường mới từ chỗ bạn đứng nhé.", english))
+        return _action("answer", _say("Yes, you're on the route. ", "Bạn đang đi đúng tuyến. ", english)
+                       + _next_step_reply(nav, english))
+
+    if _reroute_words(original, plain) and not (has_place and not nav):
+        if nav or route:
+            return _action("reroute", _say(
+                "Finding a new route from where you are.",
+                "Mình đang tìm đường mới từ chỗ bạn đứng.", english))
+        return _action("answer", _say(
+            "You don't have a route yet. Where do you want to go?",
+            "Bạn chưa có tuyến nào. Bạn muốn đi đến đâu?", english), awaiting="destination")
+
+    if re.search(_NAV_START, plain) and not has_place:
+        if nav:
+            return _action("answer", _say("Navigation is already running. ", "Mình đang dẫn đường rồi. ", english)
+                           + _next_step_reply(nav, english))
+        if route:
+            dest = _ctx_text(route, "destination")
+            return _action("nav_start", _say(
+                f"Starting navigation{' to ' + dest if dest else ''}.",
+                f"Bắt đầu dẫn đường{' đến ' + dest if dest else ''}.", english))
+        return _action("answer", _say(
+            "Where do you want to go?", "Bạn muốn đi đến đâu?", english), awaiting="destination")
+
+    if nav or not has_place:
+        if re.search(_REMAINING, plain):
+            if nav:
+                dest = _ctx_text(nav, "destination")
+                km, minutes = _finite(nav, "remaining_km"), _finite(nav, "remaining_min")
+                if km is not None and km <= 0.05:
+                    return _action("answer", _say("You're there.", "Bạn đến nơi rồi.", english))
+                return _action("answer", _say(
+                    f"{_distance_words(km, True)} left, about {_minutes_words(minutes, True)}"
+                    f"{' to ' + dest if dest else ''}.",
+                    f"Còn {_distance_words(km, False)}, khoảng {_minutes_words(minutes, False)} nữa là đến"
+                    f"{' ' + dest if dest else ' nơi'}.", english))
+            if route:
+                return _action("answer", _say(
+                    f"The chosen route is {_distance_words(_finite(route, 'distance_km'), True)}, about "
+                    f"{_minutes_words(_finite(route, 'duration_min'), True)}. Start navigation?",
+                    f"Tuyến đã chọn dài {_distance_words(_finite(route, 'distance_km'), False)}, đi khoảng "
+                    f"{_minutes_words(_finite(route, 'duration_min'), False)}. Bạn muốn bắt đầu dẫn đường không?",
+                    english), awaiting="confirm_nav")
+            if not re.search(r"\b(tu|from)\b", plain):
+                return _action("answer", _say(
+                    "Navigation isn't running. Where do you want to go?",
+                    "Mình chưa dẫn đường. Bạn muốn đi đến đâu?", english), awaiting="destination")
+        if re.search(_NEXT_STEP, plain):
+            if nav:
+                return _action("answer", _next_step_reply(nav, english))
+            if route:
+                return _action("answer", _say(
+                    "Start navigation and I'll tell you every turn. Start now?",
+                    "Bật dẫn đường thì mình sẽ báo từng chỗ rẽ. Bạn muốn bắt đầu không?", english),
+                    awaiting="confirm_nav")
+            return _action("answer", _say(
+                "Navigation isn't running. Where do you want to go?",
+                "Mình chưa dẫn đường. Bạn muốn đi đến đâu?", english), awaiting="destination")
+    if (nav or route) and re.search(_AHEAD, plain) and re.search(
+            r"\b(mua|nang|nong|rain|raining|hot|heat|weather|thoi tiet)\b", plain):
+        heat_only = bool(re.search(r"\b(nang|nong|hot|heat)\b", plain)) and not re.search(
+            r"\b(mua|rain|raining|thoi tiet|weather)\b", plain)
+        if nav:
+            return _action("answer", _rain_reply(nav, "rain_ahead", "heat_ahead", True, english, heat_only))
+        return _action("answer", _rain_reply(route, "peak_rain", "peak_heat", False, english, heat_only))
+    return None
+
+
+def _as_destination(original, english):
+    """Người dùng trả lời câu "Bạn muốn đi đến đâu?" bằng tên nơi."""
+    place = _clean_place(_sub_plain(original, r"^((toi|minh|em)\s+)?((muon|can|se)\s+)?(di\s+)?"
+                                              r"(den|toi|ve|ra|o|tai|la|sang|qua)?\s*"))
+    plain = _plain(place)
+    if not place or not re.search(r"\w", place) or _HERE.match(plain):
+        return _action("answer", _say("Where do you want to go?", "Bạn muốn đi đến đâu?", english),
+                       awaiting="destination")
+    if _GENERIC_PLACES.match(plain):
+        return _action("answer", _say(
+            f"Which address is {place}?", f"Bạn cho mình địa chỉ cụ thể của {place} nhé.", english),
+            awaiting="destination")
+    return _action("rain_route", _say(
+        f"Finding a rain-free route from your location to {place}.",
+        f"Đang tìm đường tránh mưa từ vị trí của bạn đến {place}.", english), destination=place)
+
+
 def parse_rules(text, context=None):
     """Hiểu các câu lệnh thường gặp mà không cần mạng."""
     # NFKC: gộp dấu tổ hợp (bàn phím iPhone/Mac) và đổi chữ toàn khổ về chữ thường.
@@ -394,10 +657,14 @@ def parse_rules(text, context=None):
     plain = _plain(original)
     english = _is_english(plain, original)
 
+    ctx = _dialog_context(context)
     if not re.search(r"[^\W\d_]", original):  # rỗng, chỉ số, chỉ ký hiệu
         return _action("answer", _say(
             "I didn't catch that. Please say it again.",
-            "Mình chưa nghe rõ, bạn nói lại nhé.", english))
+            "Mình chưa nghe rõ, bạn nói lại nhé.", english), awaiting=ctx["awaiting"])
+    dialog = _dialog(original, plain, english, ctx)
+    if dialog:
+        return dialog
     if re.fullmatch(r"(thoi|thoi khoi|khoi|khoi can|huy|huy bo|dung|dung lai|tat|tat di|bo qua|"
                     r"khong can( nua| dau)?|thoi khong can( nua)?|cancel|stop|never mind)"
                     r"( di| nhe| nha| a| thoi)?", plain):
@@ -442,10 +709,15 @@ def parse_rules(text, context=None):
                                               f"Đang xem thời tiết ở {place}.", english), place=place)
         return _action("weather_at", _say("Checking the weather where you are.",
                                           "Đang xem thời tiết ở chỗ bạn.", english))
+    if ctx["awaiting"] == "destination" and not re.search(
+            r"\b(ban do|map|mo|xem|bat|open|show|thoi tiet|weather)\b", plain):
+        return _as_destination(original, english)
     if re.search(r"\b(ban do|tram|tram do|diem do|thiet bi|map|stations?|devices?)\b", plain):
         return _action("open_tab", _say("Opening the station map.", "Mở bản đồ trạm đo.", english), tab="map")
     if re.search(r"\b(trang chu|man hinh chinh|home|trang dau)\b", plain):
         return _action("open_tab", _say("Back to the home screen.", "Về màn hình chính.", english), tab="weather")
+    if ctx["awaiting"] == "destination":
+        return _as_destination(original, english)
     return _action("answer", _say("Sorry, I didn't understand. ", "Mình chưa hiểu. ", english) + help_text)
 
 def _get_client():
@@ -488,6 +760,28 @@ def _context_text(context):
             if isinstance(st, dict):
                 rows.append({k: st.get(k) for k in ("id", "temperature", "humidity", "heat_index", "online") if k in st})
         safe["tram_do"] = rows
+    dialog = _dialog_context(context)
+    if dialog["awaiting"]:
+        safe["awaiting"] = dialog["awaiting"]
+    for key, fields in (("nav", ("destination", "remaining_km", "remaining_min", "next", "next_m", "rain_ahead",
+                                 "heat_ahead", "off_route")),
+                        ("route", ("destination", "distance_km", "duration_min", "peak_rain", "peak_heat"))):
+        data = dialog[key]
+        if data:
+            safe[key] = {
+                f: (_ctx_text(data, f) if isinstance(data.get(f), str) else
+                    data.get(f) if isinstance(data.get(f), bool) else _finite(data, f))
+                for f in fields if f in data
+            }
+    history = context.get("history")
+    if isinstance(history, list):
+        turns = [
+            {"role": t["role"], "text": " ".join(t["text"].split())[:200]}
+            for t in history[-8:]
+            if isinstance(t, dict) and t.get("role") in ("user", "assistant") and isinstance(t.get("text"), str)
+        ]
+        if turns:
+            safe["history"] = turns
     return json.dumps(safe, ensure_ascii=False) if safe else ""
 
 
@@ -547,6 +841,7 @@ def _validated(data):
         destination=str(data.get("destination") or "").strip()[:120],
         place=str(data.get("place") or "").strip()[:120],
         tab=data.get("tab") if data.get("tab") in TABS else "none",
+        awaiting=data.get("awaiting") if data.get("awaiting") in AWAITING else "",
     )
     if result["action"] == "rain_route" and not result["destination"]:
         return None

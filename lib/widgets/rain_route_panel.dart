@@ -17,12 +17,16 @@ class RainRoutePanel extends StatefulWidget {
     required this.onUseLocation,
     this.defaultOrigin,
     this.onRouteSelected,
+    this.onStartNavigation,
   });
   final ApiService api;
   final ValueChanged<RainPlan?> onPlan;
   final Future<UserPosition?> Function() onUseLocation;
   final UserPosition? defaultOrigin;
   final ValueChanged<RainRoute>? onRouteSelected;
+
+  /// Bấm "Bắt đầu dẫn đường" với tuyến đang chọn.
+  final ValueChanged<RainRoute>? onStartNavigation;
   @override
   State<RainRoutePanel> createState() => RainRoutePanelState();
 }
@@ -135,27 +139,27 @@ class RainRoutePanelState extends State<RainRoutePanel> {
     final result = autoPick
         ? results.first
         : await showModalBottomSheet<Map<String, dynamic>>(
-      context: context,
-      useSafeArea: true,
-      builder: (context) => ListView(
-        shrinkWrap: true,
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(20),
-            child: Text(
-              s.chooseExactAddress,
-              style: Theme.of(context).textTheme.titleMedium,
+            context: context,
+            useSafeArea: true,
+            builder: (context) => ListView(
+              shrinkWrap: true,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Text(
+                    s.chooseExactAddress,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                for (final result in results)
+                  ListTile(
+                    leading: const Icon(Icons.place_outlined),
+                    title: Text('${result['label']}'),
+                    onTap: () => Navigator.pop(context, result),
+                  ),
+              ],
             ),
-          ),
-          for (final result in results)
-            ListTile(
-              leading: const Icon(Icons.place_outlined),
-              title: Text('${result['label']}'),
-              onTap: () => Navigator.pop(context, result),
-            ),
-        ],
-      ),
-    );
+          );
     if (result == null || !mounted) return null;
     final point = result['point'] as List;
     return LatLng((point[0] as num).toDouble(), (point[1] as num).toDouble());
@@ -212,6 +216,48 @@ class RainRoutePanelState extends State<RainRoutePanel> {
     } finally {
       if (mounted && revision == _revision) setState(() => _busy = false);
     }
+  }
+
+  /// Kết quả tìm đường hiện tại (null khi chưa tìm hoặc đã xóa).
+  RainPlan? get plan => _plan;
+
+  /// Tuyến đang chọn, mặc định là tuyến phù hợp nhất.
+  RainRoute? get selectedRoute =>
+      _plan?.routeById(_selectedRouteId) ?? _plan?.primary;
+
+  /// Tên nơi đến như người dùng nhập hoặc nói.
+  String get destinationLabel => _end.text.trim();
+
+  /// Chọn một tuyến khác trong kết quả (lệnh "tìm đường khác").
+  void selectRoute(RainRoute route) {
+    if (_plan?.routeById(route.id) == null) return;
+    setState(() => _selectedRouteId = route.id);
+    widget.onRouteSelected?.call(route);
+  }
+
+  /// Đi sai đường: tìm lại tuyến từ [position] tới cùng nơi đến, không hỏi
+  /// lại địa chỉ. Trả về kết quả mới hoặc câu báo lỗi.
+  Future<({RainPlan? plan, String? problem})> rerouteFrom(
+    UserPosition position,
+  ) async {
+    final s = AppStrings.of(context);
+    if (_endPoint == null && _end.text.trim().isEmpty) {
+      return (plan: null, problem: s.navNoRoute);
+    }
+    setState(() {
+      _invalidate();
+      _scheduled = false;
+      _departure = null;
+      _originOverridden = false;
+      _setLocationOrigin(position);
+    });
+    await _find(s, autoPick: true);
+    if (!mounted) return (plan: null, problem: null);
+    if (_plan != null) return (plan: _plan, problem: null);
+    return (
+      plan: null,
+      problem: _message?.isNotEmpty == true ? _message : s.navNoRoute,
+    );
   }
 
   /// Trợ lý giọng nói: điền điểm đi, điểm đến rồi tìm đường ngay.
@@ -534,6 +580,19 @@ class RainRoutePanelState extends State<RainRoutePanel> {
               ),
               if (_plan!.otherRoutes.isNotEmpty)
                 _otherRoutes(hw, s, _plan!.otherRoutes),
+              if (widget.onStartNavigation != null &&
+                  selectedRoute != null) ...[
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    key: const ValueKey('start-navigation'),
+                    onPressed: () => widget.onStartNavigation!(selectedRoute!),
+                    icon: const Icon(Icons.navigation_rounded),
+                    label: Text(s.navStart),
+                  ),
+                ),
+              ],
               const SizedBox(height: 8),
               Text(
                 s.routeLegendColorNote,

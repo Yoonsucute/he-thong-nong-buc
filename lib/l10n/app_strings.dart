@@ -220,8 +220,7 @@ class AppStrings {
   String get locationUnavailable => isVi
       ? 'Chưa lấy được vị trí của bạn. Bật quyền vị trí rồi thử lại.'
       : 'Could not get your location. Allow location access and try again.';
-  String get voiceTooltip =>
-      isVi ? 'Ra lệnh bằng giọng nói' : 'Voice command';
+  String get voiceTooltip => isVi ? 'Ra lệnh bằng giọng nói' : 'Voice command';
   String get voiceListening => isVi ? 'Đang nghe…' : 'Listening…';
   String get voiceHint => isVi
       ? 'Ví dụ: "Tìm đường tránh mưa đến chợ Bến Thành", "Thời tiết ở Đà Lạt", "Mở cảnh báo".'
@@ -235,6 +234,77 @@ class AppStrings {
   String get voiceUnavailable => isVi
       ? 'Thiết bị hoặc trình duyệt này chưa nhận được giọng nói (cần quyền micro; trên máy tính dùng Chrome hoặc Edge). Bạn có thể gõ lệnh.'
       : 'Speech recognition is unavailable here (needs microphone access; use Chrome or Edge on desktop). You can type a command.';
+  // Dẫn đường từng bước.
+  String get navStart => isVi ? 'Bắt đầu dẫn đường' : 'Start navigation';
+  String get navStop => isVi ? 'Dừng' : 'Stop';
+  String get navReroute => isVi ? 'Tìm đường khác' : 'Another route';
+  String get navWaitingGps =>
+      isVi ? 'Đang chờ tín hiệu GPS…' : 'Waiting for GPS…';
+  String get navRerouting =>
+      isVi ? 'Đang tìm đường mới…' : 'Finding a new route…';
+  String get navOffRoute =>
+      isVi ? 'Bạn đang lệch khỏi tuyến' : "You're off the route";
+  String get navWrongWay => isVi
+      ? 'Bạn đang đi ngược hướng, quay đầu khi an toàn'
+      : "Wrong way, turn around when it's safe";
+  String get navWeakGps => isVi
+      ? 'GPS yếu, đang giữ vị trí cũ'
+      : 'Weak GPS, keeping your last position';
+  String get navKeepGoing =>
+      isVi ? 'Đi tiếp theo tuyến' : 'Keep following the route';
+  String get navNoRoute => isVi
+      ? 'Chưa có tuyến để dẫn đường. Hãy tìm đường trước.'
+      : 'No route to follow yet. Find a route first.';
+  String get navNoAlternative => isVi
+      ? 'Không có tuyến khác khác biệt rõ, mình giữ tuyến hiện tại.'
+      : 'There is no clearly different route, keeping this one.';
+  String navArrivedAt(String place) => place.isEmpty
+      ? (isVi ? 'Bạn đã đến nơi.' : 'You have arrived.')
+      : (isVi ? 'Bạn đã đến $place.' : 'You have arrived at $place.');
+  String navDistance(double meters) {
+    if (meters >= 1000) {
+      final km = (meters / 1000).toStringAsFixed(1);
+      return isVi ? '${km.replaceAll('.', ',')} km' : '$km km';
+    }
+    final step = meters < 300 ? 10 : 50;
+    final rounded = ((meters / step).round() * step).clamp(10, 1000);
+    return isVi ? '$rounded m' : '$rounded m';
+  }
+
+  String navRemaining(double meters, double seconds) {
+    final minutes = (seconds / 60).round().clamp(1, 100000);
+    return isVi
+        ? 'Còn ${navDistance(meters)} · $minutes phút'
+        : '${navDistance(meters)} · $minutes min left';
+  }
+
+  String navRainAhead(double percent) => isVi
+      ? 'Mưa phía trước ${percent.round()}%'
+      : 'Rain ahead ${percent.round()}%';
+
+  /// Tóm tắt tuyến vừa tìm và hỏi có bắt đầu dẫn đường không.
+  String navAskStart(RainRoute route) {
+    final km = route.distanceKm.toStringAsFixed(1);
+    final minutes = (route.durationSeconds / 60).round().clamp(1, 100000);
+    final rain = route.peakRain;
+    final rainText = rain == null
+        ? ''
+        : isVi
+        ? ' Khả năng mưa cao nhất ${rain.round()}%.'
+        : ' Highest chance of rain ${rain.round()}%.';
+    return isVi
+        ? 'Tìm được tuyến ${km.replaceAll('.', ',')} km, khoảng $minutes phút.$rainText Bạn muốn bắt đầu dẫn đường không?'
+        : 'Found a $km km route, about $minutes minutes.$rainText Start navigation?';
+  }
+
+  String navAlternative(RainRoute route) {
+    final km = route.distanceKm.toStringAsFixed(1);
+    final minutes = (route.durationSeconds / 60).round().clamp(1, 100000);
+    return isVi
+        ? 'Đã chọn tuyến khác: ${km.replaceAll('.', ',')} km, khoảng $minutes phút.'
+        : 'Switched to another route: $km km, about $minutes minutes.';
+  }
+
   String get locatingStatus => isVi
       ? 'Đang kiểm tra quyền và lấy vị trí…'
       : 'Checking permission and fetching location…';

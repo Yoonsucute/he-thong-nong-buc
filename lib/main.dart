@@ -8,6 +8,7 @@ import 'l10n/app_strings.dart';
 import 'screens/dashboard_screen.dart';
 import 'services/api_service.dart';
 import 'services/background_alerts.dart';
+import 'services/user_location_service.dart';
 import 'services/voice_io.dart';
 import 'theme/app_theme.dart';
 
@@ -29,6 +30,7 @@ class MyApp extends StatefulWidget {
     this.initialThemeMode = ThemeMode.dark,
     this.initialLanguage = AppLanguage.vi,
     this.voice,
+    this.navigationPositions,
   });
 
   final ApiService? api;
@@ -40,6 +42,9 @@ class MyApp extends StatefulWidget {
 
   /// Micro và giọng đọc của trợ lý (test truyền bản giả).
   final VoiceIO? voice;
+
+  /// Nguồn tọa độ khi dẫn đường (test truyền bản giả).
+  final Stream<UserPosition> Function()? navigationPositions;
 
   @override
   State<MyApp> createState() => _MyAppState();
@@ -116,6 +121,7 @@ class _MyAppState extends State<MyApp> {
           loadMapTiles: widget.loadMapTiles,
           mapTileProvider: widget.mapTileProvider,
           voice: widget.voice,
+          navigationPositions: widget.navigationPositions,
         ),
       ),
     ),

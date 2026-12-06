@@ -103,8 +103,14 @@ class DeviceVoiceIO implements VoiceIO {
       final tts = _tts ??= FlutterTts();
       await tts.setLanguage('vi-VN');
       await tts.setSpeechRate(kIsWeb ? 1.0 : 0.5);
+      // Chờ đọc xong mới trả về: trợ lý hỏi lại rồi mới bật micro, để micro
+      // không nghe lẫn giọng của chính app.
+      await tts.awaitSpeakCompletion(true);
       await tts.stop();
-      await tts.speak(text);
+      // Máy không có giọng đọc có thể không bao giờ báo xong: đặt giới hạn.
+      await tts
+          .speak(text)
+          .timeout(Duration(seconds: 4 + text.length ~/ 8), onTimeout: () => 0);
     } catch (_) {
       // Không có giọng đọc tiếng Việt: chỉ hiện chữ.
     }

@@ -7,30 +7,40 @@ import '../models/assistant.dart';
 import '../services/voice_io.dart';
 import '../theme/app_theme.dart';
 
-/// Mở khung trợ lý: nghe ngay khi mở, hiện chữ đang nói, gửi câu nói cho
-/// [ask] rồi đóng lại và trả về thao tác để màn hình chính tự làm.
+/// Mở khung trò chuyện với trợ lý: nghe ngay khi mở, hiện chữ đang nói, gửi
+/// câu nói cho [ask].
+///
+/// Câu trả lời chỉ để trò chuyện thì giữ khung mở, đọc lên, và nếu trợ lý vừa
+/// hỏi lại ("Bạn muốn đi đến đâu?") thì tự nghe tiếp. Lệnh cần app làm (tìm
+/// đường, mở tab, dẫn đường…) thì đóng khung và trả về để màn hình chính làm.
 Future<AssistantCommand?> showVoiceAssistant(
   BuildContext context, {
   required Future<AssistantCommand> Function(String text) ask,
   required VoiceIO voice,
+  AssistantConversation? conversation,
 }) => showModalBottomSheet<AssistantCommand>(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
   showDragHandle: true,
-  builder: (_) => VoiceAssistantSheet(ask: ask, voice: voice),
+  builder: (_) =>
+      VoiceAssistantSheet(ask: ask, voice: voice, conversation: conversation),
 );
 
-enum _Phase { listening, thinking, idle }
+enum _Phase { listening, thinking, speaking, idle }
 
 class VoiceAssistantSheet extends StatefulWidget {
   const VoiceAssistantSheet({
     super.key,
     required this.ask,
     required this.voice,
+    this.conversation,
   });
   final Future<AssistantCommand> Function(String text) ask;
   final VoiceIO voice;
+
+  /// Hội thoại dùng chung với màn hình chính; null thì khung tự tạo.
+  final AssistantConversation? conversation;
 
   @override
   State<VoiceAssistantSheet> createState() => _VoiceAssistantSheetState();
@@ -39,6 +49,9 @@ class VoiceAssistantSheet extends StatefulWidget {
 class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
     with SingleTickerProviderStateMixin {
   final _typed = TextEditingController();
+  final _scroll = ScrollController();
+  late final AssistantConversation _chat =
+      widget.conversation ?? AssistantConversation();
   late final AnimationController _pulse = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 900),
@@ -51,20 +64,36 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
   @override
   void initState() {
     super.initState();
+    _chat.addListener(_scrollToEnd);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_listen());
+      if (!mounted) return;
+      // Mở lại giữa cuộc trò chuyện: hiện ngay câu mới nhất.
+      _scrollToEnd();
+      unawaited(_listen());
     });
   }
 
   @override
   void dispose() {
+    _chat.removeListener(_scrollToEnd);
+    if (widget.conversation == null) _chat.dispose();
     unawaited(widget.voice.stopListening());
     _pulse.dispose();
     _typed.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
+  void _scrollToEnd() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      }
+    });
+  }
+
   Future<void> _listen() async {
+    if (_micUnavailable) return;
     final s = AppStrings.of(context);
     setState(() {
       _phase = _Phase.listening;
@@ -112,20 +141,38 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
     if (clean.isEmpty || _phase == _Phase.thinking) return;
     await widget.voice.stopListening();
     _pulse.stop();
+    _typed.clear();
+    _chat.addUser(clean);
     setState(() {
       _phase = _Phase.thinking;
-      _words = clean;
+      _words = '';
       _message = null;
     });
+    final AssistantCommand command;
     try {
-      final command = await widget.ask(clean);
-      if (mounted) Navigator.of(context).pop(command);
+      command = await widget.ask(clean);
     } catch (error) {
       if (!mounted) return;
       setState(() {
         _phase = _Phase.idle;
         _message = '$error';
       });
+      return;
+    }
+    if (!mounted) return;
+    _chat.addAssistant(command.reply, awaiting: command.awaiting);
+    if (!command.isConversation) {
+      Navigator.of(context).pop(command);
+      return;
+    }
+    // Trò chuyện: đọc câu trả lời; nếu trợ lý vừa hỏi lại thì nghe tiếp.
+    setState(() => _phase = _Phase.speaking);
+    await widget.voice.speak(command.reply);
+    if (!mounted || _phase != _Phase.speaking) return;
+    if (command.awaiting.isNotEmpty && !_micUnavailable) {
+      await _listen();
+    } else {
+      setState(() => _phase = _Phase.idle);
     }
   }
 
@@ -135,7 +182,36 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
       await widget.voice.stopListening();
       return;
     }
-    if (_phase == _Phase.idle) await _listen();
+    if (_phase == _Phase.speaking) {
+      // Ngắt lời trợ lý để nói luôn.
+      await widget.voice.stopSpeaking();
+      if (!mounted) return;
+    }
+    if (_phase == _Phase.idle || _phase == _Phase.speaking) await _listen();
+  }
+
+  Widget _bubble(ChatTurn turn, HeatWatchColors hw, ColorScheme scheme) {
+    final mine = turn.fromUser;
+    return Align(
+      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        constraints: const BoxConstraints(maxWidth: 300),
+        decoration: BoxDecoration(
+          color: mine ? scheme.primary : hw.subtleSurface,
+          borderRadius: BorderRadius.circular(14),
+          border: mine ? null : Border.all(color: hw.cardBorder),
+        ),
+        child: Text(
+          turn.text,
+          style: TextStyle(
+            fontSize: 14,
+            color: mine ? scheme.onPrimary : hw.ink,
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -160,8 +236,26 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          ListenableBuilder(
+            listenable: _chat,
+            builder: (context, _) => _chat.turns.isEmpty
+                ? const SizedBox.shrink()
+                : ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 220),
+                    child: ListView(
+                      key: const ValueKey('voice-chat'),
+                      controller: _scroll,
+                      shrinkWrap: true,
+                      children: [
+                        for (final turn in _chat.turns)
+                          _bubble(turn, hw, scheme),
+                      ],
+                    ),
+                  ),
+          ),
+          const SizedBox(height: 10),
           Text(status, style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 18),
+          const SizedBox(height: 14),
           AnimatedBuilder(
             animation: _pulse,
             builder: (context, child) => Container(
@@ -199,30 +293,28 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
                     ),
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 14),
           ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
+            constraints: const BoxConstraints(minHeight: 40),
             child: Text(
-              _words.isNotEmpty ? '“$_words”' : (_message ?? s.voiceHint),
+              _words.isNotEmpty
+                  ? '“$_words”'
+                  : (_message ?? (_chat.turns.isEmpty ? s.voiceHint : '')),
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: _words.isNotEmpty ? 18 : 13,
                 fontWeight: _words.isNotEmpty
                     ? FontWeight.w600
                     : FontWeight.w400,
-                color: _words.isNotEmpty ? hw.ink : hw.muted,
+                color: _words.isNotEmpty
+                    ? hw.ink
+                    : (_message != null && !_micUnavailable
+                          ? scheme.error
+                          : hw.muted),
               ),
             ),
           ),
-          if (_message != null && _words.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(
-              _message!,
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: scheme.error),
-            ),
-          ],
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
           Row(
             children: [
               Expanded(
@@ -232,7 +324,11 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
                   enabled: !thinking,
                   textInputAction: TextInputAction.send,
                   onTap: () {
-                    // Chuyển sang gõ: dừng nghe và bỏ phần đã nghe dở.
+                    // Chuyển sang gõ: dừng nghe, dừng đọc, bỏ phần đã nghe dở.
+                    if (_phase == _Phase.speaking) {
+                      unawaited(widget.voice.stopSpeaking());
+                      setState(() => _phase = _Phase.idle);
+                    }
                     if (!listening) return;
                     _pulse.stop();
                     setState(() {

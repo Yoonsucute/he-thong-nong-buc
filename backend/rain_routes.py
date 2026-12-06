@@ -22,8 +22,10 @@ from flask import Blueprint, current_app, jsonify, request
 from pymysql import MySQLError
 
 try:
+    from .navigation_text import steps_from_maneuvers
     from .route_heat import heat_exposure, heat_risk, modeled_heat, observed_heat, station_candidates
 except ImportError:
+    from navigation_text import steps_from_maneuvers
     from route_heat import heat_exposure, heat_risk, modeled_heat, observed_heat, station_candidates
 
 bp = Blueprint("rain_routes", __name__)
@@ -207,7 +209,9 @@ def unpack_trip(trip):
     for seconds in edge_times:
         elapsed.append(elapsed[-1] + seconds * duration / total)
     return {"distance_km": length, "duration_seconds": duration, "geometry": shape,
-            "elapsed": elapsed, "has_time_restrictions": bool(trip["summary"].get("has_time_restrictions"))}
+            "elapsed": elapsed, "has_time_restrictions": bool(trip["summary"].get("has_time_restrictions")),
+            # Bước rẽ cho chế độ dẫn đường trên app.
+            "steps": steps_from_maneuvers(leg.get("maneuvers"), len(shape))}
 
 
 def samples_for_route(route, departure):

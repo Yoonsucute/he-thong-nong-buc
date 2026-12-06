@@ -1,5 +1,22 @@
+import 'package:flutter/foundation.dart';
+
 /// Thao tác trợ lý giọng nói trả về sau khi hiểu câu nói (POST /api/assistant).
-enum AssistantAction { rainRoute, weatherAt, openTab, locateMe, answer }
+enum AssistantAction {
+  rainRoute,
+  weatherAt,
+  openTab,
+  locateMe,
+  answer,
+
+  /// Bắt đầu dẫn đường từng bước theo tuyến đã tìm.
+  navStart,
+
+  /// Dừng dẫn đường.
+  navStop,
+
+  /// Đi sai, đi lạc hoặc muốn tuyến khác: tìm lại đường từ vị trí hiện tại.
+  reroute,
+}
 
 class AssistantCommand {
   const AssistantCommand({
@@ -9,6 +26,7 @@ class AssistantCommand {
     this.destination = '',
     this.place = '',
     this.tab = '',
+    this.awaiting = '',
     this.fromAi = false,
   });
 
@@ -27,8 +45,15 @@ class AssistantCommand {
   /// weather, map, alerts hoặc settings.
   final String tab;
 
+  /// Trợ lý vừa hỏi lại và chờ người dùng trả lời: "destination" (nơi đến)
+  /// hoặc "confirm_nav" (có bắt đầu dẫn đường không). Rỗng nếu không hỏi.
+  final String awaiting;
+
   /// true khi Claude hiểu câu nói, false khi máy chủ dùng bộ luật có sẵn.
   final bool fromAi;
+
+  /// Câu trả lời chỉ để nói chuyện, không cần app làm gì.
+  bool get isConversation => action == AssistantAction.answer;
 
   static const _actions = {
     'rain_route': AssistantAction.rainRoute,
@@ -36,12 +61,18 @@ class AssistantCommand {
     'open_tab': AssistantAction.openTab,
     'locate_me': AssistantAction.locateMe,
     'answer': AssistantAction.answer,
+    'nav_start': AssistantAction.navStart,
+    'nav_stop': AssistantAction.navStop,
+    'reroute': AssistantAction.reroute,
   };
+
+  static const awaitingValues = {'', 'destination', 'confirm_nav'};
 
   static AssistantCommand fromJson(Map<String, dynamic> json) {
     String text(String key) => (json[key] ?? '').toString().trim();
     final action = _actions[text('action')];
     if (action == null) throw const FormatException('unknown action');
+    final awaiting = text('awaiting');
     return AssistantCommand(
       action: action,
       reply: text('reply'),
@@ -49,7 +80,101 @@ class AssistantCommand {
       destination: text('destination'),
       place: text('place'),
       tab: text('tab'),
+      awaiting: awaitingValues.contains(awaiting) ? awaiting : '',
       fromAi: text('source') == 'claude',
     );
+  }
+}
+
+/// Một lượt nói trong khung trò chuyện.
+class ChatTurn {
+  const ChatTurn.user(this.text) : fromUser = true;
+  const ChatTurn.assistant(this.text) : fromUser = false;
+  final String text;
+  final bool fromUser;
+
+  Map<String, String> toJson() => {
+    'role': fromUser ? 'user' : 'assistant',
+    'text': text,
+  };
+}
+
+/// Cuộc trò chuyện với trợ lý: giữ vài lượt gần nhất và câu trợ lý đang chờ
+/// người dùng trả lời, để lượt sau hiểu được câu nói tiếp nối.
+class AssistantConversation extends ChangeNotifier {
+  AssistantConversation({DateTime Function()? clock})
+    : _clock = clock ?? DateTime.now;
+
+  /// Quá lâu không nói gì thì bắt đầu cuộc trò chuyện mới.
+  static const idleLimit = Duration(minutes: 5);
+  static const maxTurns = 12;
+
+  final DateTime Function() _clock;
+  final List<ChatTurn> _turns = [];
+  String _awaiting = '';
+  DateTime? _lastAt;
+
+  List<ChatTurn> get turns => List.unmodifiable(_turns);
+  String get awaiting => _awaiting;
+
+  void _touch() {
+    final now = _clock();
+    if (_lastAt != null && now.difference(_lastAt!) > idleLimit) {
+      _turns.clear();
+      _awaiting = '';
+    }
+    _lastAt = now;
+  }
+
+  /// Bỏ hội thoại cũ nếu đã quá lâu; gọi khi mở khung trợ lý.
+  void refresh() {
+    if (_lastAt != null && _clock().difference(_lastAt!) > idleLimit) {
+      _turns.clear();
+      _awaiting = '';
+      _lastAt = null;
+      notifyListeners();
+    }
+  }
+
+  void addUser(String text) {
+    _touch();
+    _turns.add(ChatTurn.user(text));
+    _trim();
+    notifyListeners();
+  }
+
+  /// Câu trợ lý nói; [awaiting] là câu nó đang chờ người dùng trả lời.
+  void addAssistant(String text, {String awaiting = ''}) {
+    _touch();
+    if (text.trim().isNotEmpty) _turns.add(ChatTurn.assistant(text));
+    _awaiting = AssistantCommand.awaitingValues.contains(awaiting)
+        ? awaiting
+        : '';
+    _trim();
+    notifyListeners();
+  }
+
+  void clearAwaiting() {
+    if (_awaiting.isEmpty) return;
+    _awaiting = '';
+    notifyListeners();
+  }
+
+  void _trim() {
+    if (_turns.length > maxTurns) {
+      _turns.removeRange(0, _turns.length - maxTurns);
+    }
+  }
+
+  /// Vài lượt gần nhất gửi kèm câu nói. Câu người dùng vừa nói (đang gửi đi
+  /// trong trường text) không lặp lại ở đây.
+  List<Map<String, String>> history() {
+    final past = _turns.isNotEmpty && _turns.last.fromUser
+        ? _turns.sublist(0, _turns.length - 1)
+        : _turns;
+    return [
+      for (final turn in past.skip(past.length > 8 ? past.length - 8 : 0))
+        turn.toJson(),
+    ];
   }
 }

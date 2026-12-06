@@ -94,6 +94,22 @@ Bấm nút **mic** ở góc dưới bên phải rồi nói, app tự làm luôn.
 | "Trạm nào nóng nhất", "Có bao nhiêu trạm", "Trạm ESP32_01" | Đọc số đo trạm |
 | "Tìm đường đi làm", "Về nhà" | Hỏi lại địa chỉ cụ thể, vì app chưa biết nhà hay nơi làm của bạn |
 
+#### Dẫn đường và trò chuyện
+
+Sau khi tìm đường, trợ lý hỏi "Bạn muốn bắt đầu dẫn đường không?". Nói "có" (hoặc bấm **Bắt đầu dẫn đường** dưới các tuyến) để bắt đầu. Thanh màu xanh ở đầu tab Bản đồ hiện chỗ rẽ tiếp theo, quãng đường và thời gian còn lại; app đọc to trước mỗi chỗ rẽ và khi phía trước có mưa hoặc nóng.
+
+| Trong lúc đi, nói | Trợ lý làm gì |
+| --- | --- |
+| "Còn bao xa", "Bao lâu nữa tới" | Đọc quãng đường và thời gian còn lại |
+| "Rẽ đâu tiếp", "Bước tiếp theo là gì" | Đọc chỗ rẽ tiếp theo |
+| "Phía trước có mưa không", "Đằng trước có nóng không" | Đọc khả năng mưa / độ nóng trên đoạn sắp tới |
+| "Mình đi đúng đường chưa" | Trả lời; nếu đang lệch thì tìm đường mới |
+| "Tôi đi sai đường rồi", "Tìm đường khác" | Tìm tuyến mới từ chỗ bạn đang đứng |
+| "Dừng dẫn đường", "Thôi không đi nữa" | Dừng |
+
+- Đi lệch khỏi tuyến hơn khoảng 40 m thì app tự báo và tìm đường mới, không cần nói gì. Đi ngược hướng thì app nhắc quay đầu.
+- Nói "tìm đường" mà chưa nói đi đâu thì trợ lý hỏi lại "Bạn muốn đi đến đâu?" và tự nghe tiếp câu trả lời.
+
 - Nói xong thì ngừng khoảng 3 giây, hoặc bấm nút dừng. App đọc câu trả lời bằng giọng tiếng Việt.
 - Trên máy tính, dùng Chrome hoặc Edge và cho phép trang dùng micro. Trình duyệt không nhận được giọng nói thì gõ lệnh vào ô bên dưới nút mic.
 - Địa điểm được tìm bằng OpenStreetMap. Tên nó không biết (ví dụ "Đại học Thủ Dầu Một") sẽ báo không tìm thấy; nói tên phổ biến hơn hoặc thêm tỉnh/thành.

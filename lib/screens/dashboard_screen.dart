@@ -10,10 +10,12 @@ import '../models/rain_route.dart';
 import '../models/sensor.dart';
 import '../services/api_service.dart';
 import '../services/background_alerts.dart';
+import '../services/navigation.dart';
 import '../services/user_location_service.dart';
 import '../services/voice_io.dart';
 import '../theme/app_theme.dart';
 import '../widgets/dashboard_widgets.dart';
+import '../widgets/navigation_banner.dart';
 import '../widgets/rain_route_panel.dart';
 import '../widgets/settings_panel.dart';
 import '../widgets/station_map.dart';
@@ -31,6 +33,7 @@ class DashboardScreen extends StatefulWidget {
     this.loadMapTiles = true,
     this.mapTileProvider,
     this.voice,
+    this.navigationPositions,
   });
   final ApiService? api;
   final bool autoRefresh, loadMapTiles;
@@ -38,6 +41,9 @@ class DashboardScreen extends StatefulWidget {
 
   /// Micro và giọng đọc của trợ lý; mặc định dùng của thiết bị.
   final VoiceIO? voice;
+
+  /// Tọa độ liên tục khi dẫn đường; mặc định hỏi GPS mỗi 3 giây.
+  final Stream<UserPosition> Function()? navigationPositions;
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
@@ -72,6 +78,19 @@ class _DashboardScreenState extends State<DashboardScreen>
   var _weatherPanelKey = GlobalKey<WeatherPanelState>();
   VoiceIO get _voice => widget.voice ?? DeviceVoiceIO.instance;
   bool _locating = false;
+
+  // Trò chuyện với trợ lý và dẫn đường từng bước.
+  final _conversation = AssistantConversation();
+  bool _assistantOpen = false;
+  NavigationSession? _nav;
+  NavUpdate? _navUpdate;
+  StreamSubscription<UserPosition>? _navSub;
+  bool _rerouting = false;
+  DateTime? _lastReroute;
+  final _navBannerKey = GlobalKey();
+
+  /// Đi sai liên tục thì cách nhau ít nhất chừng này mới tìm lại đường.
+  static const _rerouteCooldown = Duration(seconds: 20);
 
   @override
   void initState() {
@@ -143,6 +162,8 @@ class _DashboardScreenState extends State<DashboardScreen>
     _timer?.cancel();
     _sseRetryTimer?.cancel();
     _alertSub?.cancel();
+    _navSub?.cancel();
+    _conversation.dispose();
     _stationsSignal.dispose();
     _searchController.dispose();
     if (_ownsApi) _api.close();
@@ -283,6 +304,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       _refreshing = false;
       _rainPlan = null;
       _selectedRouteId = null;
+      _stopNavigationState();
       _routePanelKey = GlobalKey<RainRoutePanelState>();
       _weatherPanelKey = GlobalKey<WeatherPanelState>();
     });
@@ -291,6 +313,18 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   Map<String, dynamic> _assistantContext() => {
     'tab': const ['weather', 'map', 'alerts', 'settings'][_tab],
+    if (_conversation.awaiting.isNotEmpty) 'awaiting': _conversation.awaiting,
+    'history': _conversation.history(),
+    if (_nav != null)
+      'nav': _navContext()
+    else if (_routePanelKey.currentState?.selectedRoute case final route?)
+      'route': {
+        'destination': _routePanelKey.currentState!.destinationLabel,
+        'distance_km': route.distanceKm,
+        'duration_min': route.durationSeconds / 60,
+        'peak_rain': ?route.peakRain,
+        'peak_heat': ?route.peakHeat,
+      },
     if (_userPosition != null)
       'location':
           '${_userPosition!.point.latitude.toStringAsFixed(4)},'
@@ -307,14 +341,38 @@ class _DashboardScreenState extends State<DashboardScreen>
     ],
   };
 
-  Future<void> _openVoiceAssistant() async {
-    await _voice.stopSpeaking();
+  Map<String, dynamic> _navContext() {
+    final update = _navUpdate, session = _nav!;
+    final step = update?.nextStep;
+    return {
+      'active': true,
+      'destination': session.destination,
+      'remaining_km': (update?.remainingM ?? session.totalM) / 1000,
+      'remaining_min':
+          (update?.remainingSeconds ?? session.route.durationSeconds) / 60,
+      if (step != null) 'next': step.text,
+      'next_m': ?update?.toNextM,
+      'rain_ahead': ?update?.rainAhead,
+      'heat_ahead': ?update?.heatAhead,
+      'off_route': update?.status == NavStatus.offRoute,
+    };
+  }
+
+  /// Mở khung trò chuyện. [followUp]: trợ lý vừa hỏi (đã đọc xong câu hỏi),
+  /// mở để nghe câu trả lời.
+  Future<void> _openVoiceAssistant({bool followUp = false}) async {
+    if (_assistantOpen) return;
+    if (!followUp) await _voice.stopSpeaking();
     if (!mounted) return;
+    _conversation.refresh();
+    _assistantOpen = true;
     final command = await showVoiceAssistant(
       context,
       voice: _voice,
+      conversation: _conversation,
       ask: (text) => _api.assistant(text, context: _assistantContext()),
     );
+    _assistantOpen = false;
     if (command == null || !mounted) return;
     if (command.reply.isNotEmpty) {
       ScaffoldMessenger.of(context)
@@ -322,14 +380,205 @@ class _DashboardScreenState extends State<DashboardScreen>
         ..showSnackBar(
           SnackBar(
             content: Text(command.reply),
-            duration: Duration(
-              seconds: command.action == AssistantAction.answer ? 8 : 4,
-            ),
+            duration: const Duration(seconds: 4),
           ),
         );
       unawaited(_voice.speak(command.reply));
     }
     await _runAssistantCommand(command);
+  }
+
+  /// Trợ lý hỏi một câu (đọc lên rồi mở khung để nghe câu trả lời).
+  Future<void> _askFollowUp(String question, String awaiting) async {
+    _conversation.addAssistant(question, awaiting: awaiting);
+    if (_assistantOpen) return;
+    await _voice.speak(question);
+    if (!mounted || _assistantOpen) return;
+    await _openVoiceAssistant(followUp: true);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Dẫn đường từng bước
+  // ---------------------------------------------------------------------------
+
+  Stream<UserPosition> _pollPositions() async* {
+    while (mounted && _nav != null) {
+      final outcome = await _locations.locate();
+      if (!mounted || _nav == null) return;
+      if (outcome.position != null) yield outcome.position!;
+      await Future<void>.delayed(const Duration(seconds: 3));
+    }
+  }
+
+  /// Bắt đầu dẫn đường theo [route] (mặc định tuyến đang chọn).
+  void _startNavigation([RainRoute? route]) {
+    final s = AppStrings.of(context);
+    final panel = _routePanelKey.currentState;
+    final chosen = route ?? panel?.selectedRoute ?? _rainPlan?.primary;
+    if (chosen == null || !NavigationSession.canNavigate(chosen)) {
+      _reportProblem(s.navNoRoute);
+      return;
+    }
+    _beginSession(chosen, panel?.destinationLabel ?? '');
+  }
+
+  void _beginSession(
+    RainRoute route,
+    String destination, {
+    bool rerouted = false,
+    UserPosition? firstFix,
+  }) {
+    final s = AppStrings.of(context);
+    _navSub?.cancel();
+    setState(() {
+      _nav = NavigationSession(
+        route,
+        destination: destination,
+        vietnamese: s.isVi,
+        rerouted: rerouted,
+      );
+      _navUpdate = null;
+      _tab = 1;
+      _selectedRouteId = route.id;
+    });
+    _conversation.clearAwaiting();
+    // Cuộn lên thanh dẫn đường (trang có thể đang ở khung tìm đường).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final banner = _navBannerKey.currentContext;
+      if (banner != null && banner.mounted) {
+        unawaited(
+          Scrollable.ensureVisible(
+            banner,
+            duration: const Duration(milliseconds: 300),
+          ),
+        );
+      }
+    });
+    if (firstFix != null) _onNavFix(firstFix);
+    final positions = widget.navigationPositions ?? _pollPositions;
+    _navSub = positions().listen(_onNavFix);
+  }
+
+  void _onNavFix(UserPosition fix) {
+    final session = _nav;
+    if (session == null || !mounted) return;
+    final update = session.update(fix);
+    setState(() {
+      _navUpdate = update;
+      _userPosition = fix;
+    });
+    // Đang trò chuyện thì không chen giọng đọc, thanh dẫn đường vẫn cập nhật.
+    if (update.announcements.isNotEmpty && !_assistantOpen) {
+      unawaited(_voice.speak(update.announcements.join(' ')));
+    }
+    if (update.arrived) {
+      final s = AppStrings.of(context);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(s.navArrivedAt(session.destination))),
+        );
+      _stopNavigation(speak: false);
+      return;
+    }
+    if (update.needsReroute) unawaited(_reroute(fix));
+  }
+
+  void _stopNavigationState() {
+    _navSub?.cancel();
+    _navSub = null;
+    _nav = null;
+    _navUpdate = null;
+    _rerouting = false;
+  }
+
+  void _stopNavigation({bool speak = true}) {
+    if (_nav == null) return;
+    setState(_stopNavigationState);
+    if (speak) unawaited(_voice.stopSpeaking());
+  }
+
+  /// Đi sai đường: tìm lại tuyến từ [fix] tới cùng nơi đến rồi dẫn tiếp.
+  /// [manual]: người dùng bảo "tìm đường khác" — bỏ qua thời gian chờ và
+  /// ưu tiên tuyến khác hẳn tuyến đang đi.
+  Future<void> _reroute(UserPosition fix, {bool manual = false}) async {
+    if (_rerouting) return;
+    final now = DateTime.now();
+    if (!manual &&
+        _lastReroute != null &&
+        now.difference(_lastReroute!) < _rerouteCooldown) {
+      return;
+    }
+    final old = _nav;
+    final destination =
+        old?.destination ?? _routePanelKey.currentState?.destinationLabel ?? '';
+    setState(() {
+      _rerouting = true;
+      _lastReroute = now;
+    });
+    final panel = await _onTab(1, _routePanelKey);
+    final result = panel == null
+        ? (plan: null, problem: null)
+        : await panel.rerouteFrom(fix);
+    if (!mounted) return;
+    setState(() => _rerouting = false);
+    final plan = result.plan;
+    if (plan == null) {
+      _reportProblem(result.problem);
+      return;
+    }
+    var route = plan.primary;
+    if (manual && old != null) {
+      // Chọn tuyến trùng ít nhất với tuyến đang đi.
+      final ranked = [...plan.routes]
+        ..sort(
+          (a, b) => NavigationSession.overlap(
+            a,
+            old.route,
+          ).compareTo(NavigationSession.overlap(b, old.route)),
+        );
+      route = ranked.first;
+      if (NavigationSession.overlap(route, old.route) > .9) {
+        _reportProblem(AppStrings.of(context).navNoAlternative);
+      }
+      panel?.selectRoute(route);
+    }
+    if (old != null || _nav != null) {
+      _beginSession(route, destination, rerouted: true, firstFix: fix);
+    } else {
+      await _askFollowUp(
+        AppStrings.of(context).navAskStart(route),
+        'confirm_nav',
+      );
+    }
+  }
+
+  /// "Tìm đường khác" khi chưa dẫn đường: đổi sang tuyến khác trong kết quả.
+  Future<void> _alternativeRoute() async {
+    final s = AppStrings.of(context);
+    final panel = await _onTab(1, _routePanelKey);
+    final plan = panel?.plan, current = panel?.selectedRoute;
+    if (panel == null || plan == null || current == null) {
+      _reportProblem(s.navNoRoute);
+      return;
+    }
+    final others = plan.routes.where((r) => r.id != current.id).toList()
+      ..sort(
+        (a, b) => NavigationSession.overlap(
+          a,
+          current,
+        ).compareTo(NavigationSession.overlap(b, current)),
+      );
+    if (others.isEmpty ||
+        NavigationSession.overlap(others.first, current) > .9) {
+      _reportProblem(s.navNoAlternative);
+      return;
+    }
+    panel.selectRoute(others.first);
+    await _askFollowUp(
+      '${s.navAlternative(others.first)} ${s.isVi ? 'Bạn muốn bắt đầu dẫn đường không?' : 'Start navigation?'}',
+      'confirm_nav',
+    );
   }
 
   /// Chuyển tab rồi chờ khung mới dựng xong để gọi vào nó.
@@ -366,12 +615,21 @@ class _DashboardScreenState extends State<DashboardScreen>
             ),
           );
         }
-        _reportProblem(
-          await panel.planByVoice(
-            origin: command.origin,
-            destination: command.destination,
-          ),
+        final problem = await panel.planByVoice(
+          origin: command.origin,
+          destination: command.destination,
         );
+        if (!mounted) return;
+        if (problem != null) {
+          _reportProblem(problem);
+        } else if (panel.selectedRoute case final route?) {
+          if (_nav != null) _stopNavigation(speak: false);
+          // Tìm được tuyến: tóm tắt rồi hỏi có dẫn đường không.
+          await _askFollowUp(
+            AppStrings.of(context).navAskStart(route),
+            'confirm_nav',
+          );
+        }
       case AssistantAction.weatherAt:
         final panel = await _onTab(0, _weatherPanelKey);
         _reportProblem(await panel?.showWeatherFor(command.place));
@@ -388,6 +646,23 @@ class _DashboardScreenState extends State<DashboardScreen>
         await _locate();
       case AssistantAction.answer:
         break;
+      case AssistantAction.navStart:
+        if (_nav == null) _startNavigation();
+      case AssistantAction.navStop:
+        _stopNavigation(speak: false);
+      case AssistantAction.reroute:
+        if (_nav != null) {
+          final fix = _navUpdate?.position ?? _userPosition ?? await _locate();
+          if (fix == null) {
+            if (mounted) {
+              _reportProblem(AppStrings.of(context).locationUnavailable);
+            }
+            return;
+          }
+          await _reroute(fix, manual: true);
+        } else {
+          await _alternativeRoute();
+        }
     }
   }
 
@@ -881,6 +1156,19 @@ class _DashboardScreenState extends State<DashboardScreen>
   );
 
   List<Widget> _mapContent(HeatWatchColors hw, AppStrings s) => [
+    if (_nav != null)
+      NavigationBanner(
+        key: _navBannerKey,
+        destination: _nav!.destination,
+        update: _navUpdate,
+        rerouting: _rerouting,
+        fallbackRoute: _nav!.route,
+        onStop: _stopNavigation,
+        onReroute: () async {
+          final fix = _navUpdate?.position ?? _userPosition ?? await _locate();
+          if (fix != null && mounted) await _reroute(fix, manual: true);
+        },
+      ),
     const SizedBox(height: 12),
     StationMap(
       key: _routeMapKey,
@@ -950,6 +1238,7 @@ class _DashboardScreenState extends State<DashboardScreen>
         }
       },
       onUseLocation: () async => _userPosition ?? await _locate(),
+      onStartNavigation: _startNavigation,
     ),
     Padding(
       padding: const EdgeInsets.only(top: 10),

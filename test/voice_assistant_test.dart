@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:he_thong_nong_buc/main.dart';
 import 'package:he_thong_nong_buc/models/assistant.dart';
@@ -15,10 +17,16 @@ import 'package:latlong2/latlong.dart';
 
 import 'widget_test.dart' as fixtures;
 
-/// Micro giả: "nói" sẵn một câu, hoặc báo thiết bị không nghe được.
+/// Micro giả: lần nghe thứ n "nói" câu thứ n trong [script] (hết câu thì im
+/// lặng), hoặc báo thiết bị không nghe được, hoặc báo lỗi nhận dạng.
 class FakeVoice implements VoiceIO {
-  FakeVoice({this.words = '', this.available = true, this.error});
-  final String words;
+  FakeVoice({
+    String words = '',
+    List<String>? script,
+    this.available = true,
+    this.error,
+  }) : script = script ?? [words];
+  final List<String> script;
   final bool available;
 
   /// Lỗi nhận dạng giọng nói (ví dụ "no-speech", "network").
@@ -33,6 +41,7 @@ class FakeVoice implements VoiceIO {
   }) async {
     listens++;
     if (!available) return false;
+    final words = listens <= script.length ? script[listens - 1] : '';
     scheduleMicrotask(() {
       if (error != null) return onError(error!);
       onWords(words.split(' ').first, false);
@@ -86,11 +95,83 @@ Map<String, Object?> routePlan() => {
   'warnings': [],
 };
 
+// Tuyến dẫn đường thử: từ (10.77, 106.70) lên bắc 600 m rồi rẽ phải sang
+// đông 600 m. [east] dời cả tuyến sang đông (tuyến khác hoặc tuyến tìm lại).
+const lat0 = 10.77, lon0 = 106.70;
+final mPerDegLon = 111320.0 * math.cos(10.7754 * math.pi / 180);
+LatLng at(double north, double east) =>
+    LatLng(lat0 + north / 111320.0, lon0 + east / mPerDegLon);
+
+Map<String, Object?> navRoute(String id, {double east = 0}) => {
+  'id': id,
+  'distance_km': 1.2,
+  'duration_seconds': 360,
+  'weather_complete': true,
+  'heat_complete': true,
+  'max_heat_index': 37,
+  'heat_risk': 'moderate',
+  'max_rain_probability': 30,
+  'heat_source_percent': {'esp32': 100, 'lstm': 0, 'open_meteo': 0},
+  'geometry': [
+    for (var i = 0; i <= 6; i++)
+      [at(i * 100, east).latitude, at(i * 100, east).longitude],
+    for (var j = 1; j <= 6; j++)
+      [at(600, east + j * 100).latitude, at(600, east + j * 100).longitude],
+  ],
+  'segments': [
+    {
+      'start_index': 0,
+      'end_index': 12,
+      'heat_source': 'esp32',
+      'heat_index': 37,
+      'risk': 'moderate',
+      'probability_percent': 30,
+    },
+  ],
+  'steps': [
+    {'type': 1, 'begin_index': 0, 'text': 'Xuất phát theo Lê Lợi'},
+    {'type': 10, 'begin_index': 6, 'text': 'Rẽ phải vào Hàm Nghi'},
+    {'type': 4, 'begin_index': 12, 'text': 'Đến nơi'},
+  ],
+};
+
+Map<String, Object?> navPlan({double east = 0, bool twoRoutes = false}) => {
+  'routes': [
+    navRoute('route-1', east: east),
+    if (twoRoutes) navRoute('route-2', east: east + 500),
+  ],
+  'recommended_route_id': 'route-1',
+  'shortest_route_id': 'route-1',
+  'lowest_risk_route_id': 'route-1',
+  'reasons': {'recommended': 'Cân bằng điểm rủi ro và thời gian.'},
+  'warnings': [],
+};
+
+Map<String, Object?> command(
+  String action, {
+  String origin = '',
+  String destination = '',
+  String place = '',
+  String tab = 'none',
+  String reply = 'Được.',
+  String awaiting = '',
+}) => {
+  'action': action,
+  'origin': origin,
+  'destination': destination,
+  'place': place,
+  'tab': tab,
+  'reply': reply,
+  'awaiting': awaiting,
+  'source': 'rules',
+};
+
 /// Dựng một màn có nút mở khung trợ lý, bấm nút; kết quả về qua completer.
 Future<Completer<AssistantCommand?>> openSheet(
   WidgetTester tester, {
   required VoiceIO voice,
   required Future<AssistantCommand> Function(String text) ask,
+  AssistantConversation? conversation,
 }) async {
   final result = Completer<AssistantCommand?>();
   await tester.pumpWidget(
@@ -99,7 +180,12 @@ Future<Completer<AssistantCommand?>> openSheet(
         builder: (context) => Scaffold(
           body: TextButton(
             onPressed: () async => result.complete(
-              await showVoiceAssistant(context, ask: ask, voice: voice),
+              await showVoiceAssistant(
+                context,
+                ask: ask,
+                voice: voice,
+                conversation: conversation,
+              ),
             ),
             child: const Text('open'),
           ),
@@ -112,31 +198,50 @@ Future<Completer<AssistantCommand?>> openSheet(
   return result;
 }
 
-Map<String, Object?> command(
-  String action, {
-  String origin = '',
-  String destination = '',
-  String place = '',
-  String tab = 'none',
-  String reply = 'Được.',
-}) => {
-  'action': action,
-  'origin': origin,
-  'destination': destination,
-  'place': place,
-  'tab': tab,
-  'reply': reply,
-  'source': 'rules',
-};
+/// GPS giả cho nút "Định vị" và điểm đi mặc định.
+void mockLocation(WidgetTester tester, LatLng point) {
+  const channel = MethodChannel('heatwatch/location');
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(
+    channel,
+    (call) async => {
+      'status': 'success',
+      'latitude': point.latitude,
+      'longitude': point.longitude,
+      'accuracy': 10.0,
+    },
+  );
+  addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+}
 
-/// Mở app thật với máy chủ giả; trợ lý trả lời [reply] cho mọi câu nói.
-Future<({List<Uri> requests, FakeVoice voice})> runOnDashboard(
+class DashboardRun {
+  DashboardRun(this.requests, this.asked, this.voice, this.gps);
+  final List<Uri> requests;
+
+  /// Thân các yêu cầu gửi tới /api/assistant theo thứ tự.
+  final List<Map<String, dynamic>> asked;
+  final FakeVoice voice;
+  final StreamController<UserPosition> gps;
+
+  List<Uri> get routeRequests =>
+      requests.where((u) => u.path == '/api/rain-route').toList();
+}
+
+/// Mở app thật với máy chủ giả. Trợ lý lần lượt trả lời theo [replies]
+/// (hết thì trả lời "Ừ."); người dùng lần lượt nói theo [say].
+Future<DashboardRun> runOnDashboard(
   WidgetTester tester,
-  Map<String, Object?> reply, {
+  List<Map<String, Object?>> replies, {
+  List<String> say = const ['câu nói thử'],
   List<Map<String, Object?>>? geocode,
+  List<Map<String, Object?>>? plans,
+  bool tapMic = true,
+  double width = 390,
 }) async {
-  fixtures.phoneSize(tester, const Size(390, 844));
+  fixtures.phoneSize(tester, Size(width, 844));
   final requests = <Uri>[];
+  final asked = <Map<String, dynamic>>[];
+  var planIndex = 0;
   final api = ApiService(
     baseUrl: 'http://iot.test',
     client: MockClient((request) async {
@@ -161,32 +266,100 @@ Future<({List<Uri> requests, FakeVoice voice})> runOnDashboard(
                   {
                     'label': '$q, Việt Nam',
                     'point': q.contains('Bến Thành')
-                        ? [10.772, 106.698]
+                        ? [at(600, 600).latitude, at(600, 600).longitude]
                         : [10.98, 106.65],
                   },
                 ],
           });
         case '/api/rain-route':
-          return fixtures.respond(routePlan());
+          if (plans == null) return fixtures.respond(routePlan());
+          final plan = plans[math.min(planIndex, plans.length - 1)];
+          planIndex++;
+          return fixtures.respond(plan);
         case '/api/assistant':
+          asked.add(jsonDecode(request.body) as Map<String, dynamic>);
+          final reply = asked.length <= replies.length
+              ? replies[asked.length - 1]
+              : command('answer', reply: 'Ừ.');
           return fixtures.respond(reply);
       }
       return fixtures.respond({'error': 'không có'}, 404);
     }),
   );
   addTearDown(api.close);
-  final voice = FakeVoice(words: 'câu nói thử');
+  final gps = StreamController<UserPosition>.broadcast();
+  addTearDown(gps.close);
+  final voice = FakeVoice(script: say);
   await tester.pumpWidget(
-    MyApp(api: api, loadMapTiles: false, autoRefresh: false, voice: voice),
+    MyApp(
+      api: api,
+      loadMapTiles: false,
+      autoRefresh: false,
+      voice: voice,
+      navigationPositions: () => gps.stream,
+    ),
   );
   await tester.pumpAndSettle();
+  if (tapMic) await tapMicButton(tester);
+  return DashboardRun(requests, asked, voice, gps);
+}
+
+Future<void> tapMicButton(WidgetTester tester) async {
   await tester.tap(find.byKey(const ValueKey('voice-assistant')));
   await tester.pumpAndSettle();
-  return (requests: requests, voice: voice);
+}
+
+/// Đóng khung trợ lý nếu đang mở (vuốt xuống / bấm ra ngoài).
+Future<void> closeSheet(WidgetTester tester) async {
+  if (find.byType(VoiceAssistantSheet).evaluate().isEmpty) return;
+  final navigator = tester.state<NavigatorState>(find.byType(Navigator).first);
+  navigator.pop();
+  await tester.pumpAndSettle();
+}
+
+Future<void> drive(DashboardRun run, WidgetTester tester, LatLng point) async {
+  run.gps.add(UserPosition(point, 10));
+  await tester.pumpAndSettle();
 }
 
 int selectedTab(WidgetTester tester) =>
     tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex;
+
+String headline(WidgetTester tester) => tester
+    .widget<Text>(find.byKey(const ValueKey('navigation-headline')))
+    .data!;
+
+/// Hội thoại đầy đủ: "tìm đường" → hỏi nơi đến → "chợ Bến Thành" → tìm
+/// tuyến, hỏi có dẫn đường không → "có" → bắt đầu dẫn đường.
+Future<DashboardRun> startNavigationByVoice(
+  WidgetTester tester, {
+  List<Map<String, Object?>>? plans,
+  List<String> more = const [],
+  List<Map<String, Object?>> moreReplies = const [],
+  double width = 390,
+}) async {
+  mockLocation(tester, at(0, 0));
+  return runOnDashboard(
+    tester,
+    [
+      command(
+        'answer',
+        reply: 'Bạn muốn đi đến đâu?',
+        awaiting: 'destination',
+      ),
+      command(
+        'rain_route',
+        destination: 'chợ Bến Thành',
+        reply: 'Đang tìm đường tránh mưa đến chợ Bến Thành.',
+      ),
+      command('nav_start', reply: 'Bắt đầu dẫn đường đến chợ Bến Thành.'),
+      ...moreReplies,
+    ],
+    say: ['tìm đường', 'chợ Bến Thành', 'có', ...more],
+    plans: plans ?? [navPlan()],
+    width: width,
+  );
+}
 
 void main() {
   test('assistant API parses the command and reports server errors', () async {
@@ -197,26 +370,24 @@ void main() {
       client: MockClient((request) async {
         sent.add(jsonDecode(request.body) as Map<String, dynamic>);
         return status == 200
-            ? fixtures.respond({
-                'action': 'rain_route',
-                'origin': '',
-                'destination': 'chợ Bến Thành',
-                'place': '',
-                'tab': 'none',
-                'reply': 'Đang tìm đường.',
-                'source': 'rules',
-              })
+            ? fixtures.respond(
+                command(
+                  'rain_route',
+                  destination: 'chợ Bến Thành',
+                  reply: 'Đang tìm đường.',
+                ),
+              )
             : fixtures.respond({'error': 'Bạn hỏi nhanh quá.'}, status);
       }),
     );
     addTearDown(api.close);
-    final command = await api.assistant(
+    final result = await api.assistant(
       'tìm đường đến chợ Bến Thành',
       context: {'tab': 'map'},
     );
-    expect(command.action, AssistantAction.rainRoute);
-    expect(command.destination, 'chợ Bến Thành');
-    expect(command.fromAi, isFalse);
+    expect(result.action, AssistantAction.rainRoute);
+    expect(result.destination, 'chợ Bến Thành');
+    expect(result.fromAi, isFalse);
     expect(sent.single['text'], 'tìm đường đến chợ Bến Thành');
     expect(sent.single['context'], {'tab': 'map'});
 
@@ -224,9 +395,57 @@ void main() {
     await expectLater(
       api.assistant('mở bản đồ'),
       throwsA(
-        isA<ApiException>().having((e) => e.message, 'message', 'Bạn hỏi nhanh quá.'),
+        isA<ApiException>().having(
+          (e) => e.message,
+          'message',
+          'Bạn hỏi nhanh quá.',
+        ),
       ),
     );
+  });
+
+  test('new navigation actions and awaiting are parsed safely', () {
+    AssistantCommand parse(Map<String, Object?> json) =>
+        AssistantCommand.fromJson(Map<String, dynamic>.from(json));
+    expect(parse(command('nav_start')).action, AssistantAction.navStart);
+    expect(parse(command('nav_stop')).action, AssistantAction.navStop);
+    expect(parse(command('reroute')).action, AssistantAction.reroute);
+    expect(
+      parse(command('answer', awaiting: 'destination')).awaiting,
+      'destination',
+    );
+    expect(parse(command('answer', awaiting: 'lung tung')).awaiting, '');
+    expect(parse({...command('answer')}..remove('awaiting')).awaiting, '');
+    expect(() => parse(command('bay')), throwsFormatException);
+  });
+
+  test('conversation keeps recent turns and forgets after a long pause', () {
+    var now = DateTime(2026, 12, 6, 9);
+    final chat = AssistantConversation(clock: () => now);
+    addTearDown(chat.dispose);
+    chat
+      ..addUser('tìm đường')
+      ..addAssistant('Bạn muốn đi đến đâu?', awaiting: 'destination')
+      ..addUser('chợ Bến Thành');
+    expect(chat.awaiting, 'destination');
+    // Câu đang gửi không lặp lại trong lịch sử.
+    expect(chat.history(), [
+      {'role': 'user', 'text': 'tìm đường'},
+      {'role': 'assistant', 'text': 'Bạn muốn đi đến đâu?'},
+    ]);
+    for (var i = 0; i < 20; i++) {
+      chat
+        ..addUser('câu $i')
+        ..addAssistant('đáp $i');
+    }
+    expect(chat.turns.length, AssistantConversation.maxTurns);
+    expect(chat.history().length, 8);
+    expect(chat.awaiting, '');
+    chat.addAssistant('Bắt đầu dẫn đường không?', awaiting: 'bất kỳ');
+    expect(chat.awaiting, '');
+    now = now.add(const Duration(minutes: 6));
+    chat.refresh();
+    expect(chat.turns, isEmpty);
   });
 
   testWidgets('sheet listens, sends the spoken words and returns the command', (
@@ -247,38 +466,121 @@ void main() {
       },
     );
     expect(result.isCompleted, isTrue);
-    final command = await result.future;
+    final returned = await result.future;
     expect(voice.listens, 1);
     expect(asked, ['mở bản đồ']);
-    expect(command?.tab, 'map');
+    expect(returned?.tab, 'map');
     expect(find.byType(VoiceAssistantSheet), findsNothing);
   });
 
-  testWidgets('typed command works when the microphone is unavailable', (
+  testWidgets('typed chat works when the microphone is unavailable', (
     tester,
   ) async {
     final voice = FakeVoice(available: false);
     final asked = <String>[];
-    await openSheet(
+    final result = await openSheet(
       tester,
       voice: voice,
       ask: (text) async {
         asked.add(text);
         return const AssistantCommand(
           action: AssistantAction.answer,
-          reply: 'Xin chào.',
+          reply: 'Huế đang 31 độ.',
         );
       },
     );
     expect(find.textContaining('chưa nhận được giọng nói'), findsOneWidget);
     await tester.enterText(
       find.byKey(const ValueKey('voice-typed')),
-      'thời tiết ở Huế',
+      'Huế bao nhiêu độ',
     );
     await tester.testTextInput.receiveAction(TextInputAction.send);
     await tester.pumpAndSettle();
-    expect(asked, ['thời tiết ở Huế']);
-    expect(find.byType(VoiceAssistantSheet), findsNothing);
+    expect(asked, ['Huế bao nhiêu độ']);
+    // Trò chuyện: khung vẫn mở, hiện cả hai lượt nói và đọc câu trả lời.
+    expect(result.isCompleted, isFalse);
+    expect(find.text('Huế bao nhiêu độ'), findsOneWidget);
+    expect(find.text('Huế đang 31 độ.'), findsOneWidget);
+    expect(voice.spoken, ['Huế đang 31 độ.']);
+  });
+
+  testWidgets('a follow-up question listens again and carries on the chat', (
+    tester,
+  ) async {
+    final voice = FakeVoice(script: ['tìm đường', 'chợ Bến Thành']);
+    final chat = AssistantConversation();
+    addTearDown(chat.dispose);
+    final seen = <({String text, String awaiting, int history})>[];
+    final result = await openSheet(
+      tester,
+      voice: voice,
+      conversation: chat,
+      ask: (text) async {
+        seen.add((
+          text: text,
+          awaiting: chat.awaiting,
+          history: chat.history().length,
+        ));
+        return text == 'tìm đường'
+            ? const AssistantCommand(
+                action: AssistantAction.answer,
+                reply: 'Bạn muốn đi đến đâu?',
+                awaiting: 'destination',
+              )
+            : const AssistantCommand(
+                action: AssistantAction.rainRoute,
+                reply: 'Đang tìm đường.',
+                destination: 'chợ Bến Thành',
+              );
+      },
+    );
+    expect(voice.listens, 2);
+    expect(seen, [
+      (text: 'tìm đường', awaiting: '', history: 0),
+      (text: 'chợ Bến Thành', awaiting: 'destination', history: 2),
+    ]);
+    expect(voice.spoken, ['Bạn muốn đi đến đâu?']);
+    expect((await result.future)?.destination, 'chợ Bến Thành');
+  });
+
+  testWidgets('reopening a long chat shows the newest message', (
+    tester,
+  ) async {
+    final chat = AssistantConversation();
+    addTearDown(chat.dispose);
+    for (var i = 0; i < 6; i++) {
+      chat
+        ..addUser('câu hỏi số $i')
+        ..addAssistant('câu trả lời số $i');
+    }
+    await openSheet(
+      tester,
+      voice: FakeVoice(),
+      conversation: chat,
+      ask: (_) async =>
+          const AssistantCommand(action: AssistantAction.answer, reply: ''),
+    );
+    final list = tester.getRect(find.byKey(const ValueKey('voice-chat')));
+    final newest = tester.getRect(find.text('câu trả lời số 5'));
+    expect(newest.bottom, lessThanOrEqualTo(list.bottom + 1));
+    expect(newest.top, greaterThanOrEqualTo(list.top));
+  });
+
+  testWidgets('an answer without a question waits for the user', (
+    tester,
+  ) async {
+    final voice = FakeVoice(script: ['xin chào', 'mở bản đồ']);
+    await openSheet(
+      tester,
+      voice: voice,
+      ask: (_) async => const AssistantCommand(
+        action: AssistantAction.answer,
+        reply: 'Chào bạn!',
+      ),
+    );
+    expect(voice.listens, 1);
+    expect(find.text('Chào bạn!'), findsOneWidget);
+    expect(find.text('Bấm mic để nói'), findsOneWidget);
   });
 
   testWidgets('server error keeps the sheet open with the message', (
@@ -292,6 +594,35 @@ void main() {
     expect(find.byType(VoiceAssistantSheet), findsOneWidget);
     expect(find.text('Trợ lý đang bận.'), findsOneWidget);
   });
+
+  for (final (name, voice) in [
+    ('silence', FakeVoice(words: '')),
+    ('a recognition error', FakeVoice(error: 'no-speech')),
+  ]) {
+    testWidgets('$name asks the user to repeat without calling the server', (
+      tester,
+    ) async {
+      final asked = <String>[];
+      final result = await openSheet(
+        tester,
+        voice: voice,
+        ask: (text) async {
+          asked.add(text);
+          return const AssistantCommand(
+            action: AssistantAction.answer,
+            reply: '',
+          );
+        },
+      );
+      expect(asked, isEmpty);
+      expect(result.isCompleted, isFalse);
+      expect(find.text('Chưa nghe rõ, bạn nói lại nhé.'), findsOneWidget);
+      // Bấm mic lần nữa để nói lại.
+      await tester.tap(find.byKey(const ValueKey('voice-mic')));
+      await tester.pumpAndSettle();
+      expect(voice.listens, 2);
+    });
+  }
 
   testWidgets(
     'voice route fills both points, auto-picks the address and plans',
@@ -336,8 +667,11 @@ void main() {
           ),
         ),
       );
-      await key.currentState!.planByVoice(destination: 'chợ Bến Thành');
+      final problem = await key.currentState!.planByVoice(
+        destination: 'chợ Bến Thành',
+      );
       await tester.pumpAndSettle();
+      expect(problem, isNull);
       // Không mở bảng chọn địa chỉ: lấy kết quả khớp nhất.
       expect(find.text('Bến Thành, nơi khác'), findsNothing);
       final route = requests.last;
@@ -345,60 +679,26 @@ void main() {
       expect(route.queryParameters['start'], '10.76,106.68');
       expect(route.queryParameters['end'], '10.772,106.698');
       expect(find.text('Tuyến phù hợp nhất'), findsOneWidget);
+      expect(key.currentState!.selectedRoute?.id, 'route-1');
+      expect(key.currentState!.destinationLabel, 'chợ Bến Thành');
     },
   );
 
   testWidgets('mic button runs the spoken command on the dashboard', (
     tester,
   ) async {
-    fixtures.phoneSize(tester, const Size(390, 844));
-    final asked = <Map<String, dynamic>>[];
-    final api = ApiService(
-      baseUrl: 'http://iot.test',
-      client: MockClient((request) async {
-        switch (request.url.path) {
-          case '/api/devices':
-            return fixtures.respond([
-              fixtures.station('ESP32_01', 'Trạm Bình Dương'),
-            ]);
-          case '/api/alerts':
-            return fixtures.respond([]);
-          case '/api/weather':
-            return fixtures.respond(fixtures.mockWeather());
-          case '/api/sensor/forecast':
-            return fixtures.respond(fixtures.mockForecast('ESP32_01'));
-          case '/api/assistant':
-            asked.add(jsonDecode(request.body) as Map<String, dynamic>);
-            return fixtures.respond({
-              'action': 'open_tab',
-              'origin': '',
-              'destination': '',
-              'place': '',
-              'tab': 'alerts',
-              'reply': 'Mở danh sách cảnh báo.',
-              'source': 'rules',
-            });
-        }
-        return fixtures.respond({'error': 'không có'}, 404);
-      }),
+    final run = await runOnDashboard(
+      tester,
+      [command('open_tab', tab: 'alerts', reply: 'Mở danh sách cảnh báo.')],
+      say: ['có cảnh báo gì không'],
     );
-    addTearDown(api.close);
-    final voice = FakeVoice(words: 'có cảnh báo gì không');
-    await tester.pumpWidget(
-      MyApp(api: api, loadMapTiles: false, autoRefresh: false, voice: voice),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('voice-assistant')));
-    await tester.pumpAndSettle();
-    expect(asked.single['text'], 'có cảnh báo gì không');
-    final stations = asked.single['context']['stations'] as List;
+    expect(run.asked.single['text'], 'có cảnh báo gì không');
+    final stations = run.asked.single['context']['stations'] as List;
     expect(stations.single['id'], 'ESP32_01');
     expect(stations.single['heat_index'], 35.1);
-    expect(
-      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-      2,
-    );
-    expect(voice.spoken, ['Mở danh sách cảnh báo.']);
+    expect(run.asked.single['context']['history'], isEmpty);
+    expect(selectedTab(tester), 2);
+    expect(run.voice.spoken, ['Mở danh sách cảnh báo.']);
     expect(find.text('Mở danh sách cảnh báo.'), findsOneWidget);
   });
 
@@ -409,20 +709,20 @@ void main() {
     ('settings', 3),
   ]) {
     testWidgets('open_tab $tab switches to tab $index', (tester) async {
-      await runOnDashboard(tester, command('open_tab', tab: tab));
+      await runOnDashboard(tester, [command('open_tab', tab: tab)]);
       expect(selectedTab(tester), index);
       expect(find.byType(VoiceAssistantSheet), findsNothing);
     });
   }
 
-  testWidgets('unknown tab and plain answers only speak the reply', (
+  testWidgets('chat answers stay in the sheet and are read out', (
     tester,
   ) async {
-    final run = await runOnDashboard(
-      tester,
+    final run = await runOnDashboard(tester, [
       command('answer', reply: 'Nóng nhất là trạm ESP32_01.'),
-    );
+    ]);
     expect(selectedTab(tester), 0);
+    expect(find.byType(VoiceAssistantSheet), findsOneWidget);
     expect(run.voice.spoken, ['Nóng nhất là trạm ESP32_01.']);
     expect(find.text('Nóng nhất là trạm ESP32_01.'), findsOneWidget);
     expect(run.requests.where((u) => u.path.contains('rain-route')), isEmpty);
@@ -431,10 +731,13 @@ void main() {
   testWidgets('weather_at a place geocodes it on the weather tab', (
     tester,
   ) async {
-    final run = await runOnDashboard(
-      tester,
-      command('weather_at', place: 'Đà Lạt', reply: 'Đang xem thời tiết ở Đà Lạt.'),
-    );
+    final run = await runOnDashboard(tester, [
+      command(
+        'weather_at',
+        place: 'Đà Lạt',
+        reply: 'Đang xem thời tiết ở Đà Lạt.',
+      ),
+    ]);
     expect(selectedTab(tester), 0);
     final geocode = run.requests.lastWhere(
       (u) => u.path == '/api/rain-route/geocode',
@@ -448,11 +751,9 @@ void main() {
   testWidgets('weather_at an unknown place says it was not found', (
     tester,
   ) async {
-    final run = await runOnDashboard(
-      tester,
+    final run = await runOnDashboard(tester, [
       command('weather_at', place: 'Xyzabc', reply: 'Đang xem.'),
-      geocode: const [],
-    );
+    ], geocode: const []);
     // Hiện trong khung thời tiết và trên thanh thông báo, rồi đọc lên.
     expect(
       find.descendant(
@@ -464,72 +765,383 @@ void main() {
     expect(run.voice.spoken.last, 'Không tìm thấy địa chỉ phù hợp.');
   });
 
-  testWidgets('rain_route with a spoken origin plans between both places', (
-    tester,
-  ) async {
-    final run = await runOnDashboard(
-      tester,
-      command(
-        'rain_route',
-        origin: 'chợ Thủ Dầu Một',
-        destination: 'chợ Bến Thành',
-        reply: 'Đang tìm đường.',
-      ),
-    );
-    expect(selectedTab(tester), 1);
-    final route = run.requests.lastWhere((u) => u.path == '/api/rain-route');
-    expect(route.queryParameters['start'], '10.98,106.65');
-    expect(route.queryParameters['end'], '10.772,106.698');
-    expect(find.text('Tuyến phù hợp nhất'), findsOneWidget);
-    expect(run.voice.spoken, ['Đang tìm đường.']);
-  });
+  testWidgets(
+    'rain_route with a spoken origin plans and asks to start navigating',
+    (tester) async {
+      final run = await runOnDashboard(tester, [
+        command(
+          'rain_route',
+          origin: 'chợ Thủ Dầu Một',
+          destination: 'chợ Bến Thành',
+          reply: 'Đang tìm đường.',
+        ),
+      ]);
+      expect(selectedTab(tester), 1);
+      final route = run.routeRequests.last;
+      expect(route.queryParameters['start'], '10.98,106.65');
+      expect(
+        route.queryParameters['end'],
+        '${at(600, 600).latitude},${at(600, 600).longitude}',
+      );
+      expect(find.text('Tuyến phù hợp nhất'), findsOneWidget);
+      expect(run.voice.spoken.first, 'Đang tìm đường.');
+      expect(
+        run.voice.spoken[1],
+        'Tìm được tuyến 5,0 km, khoảng 10 phút. Khả năng mưa cao nhất 42%. '
+        'Bạn muốn bắt đầu dẫn đường không?',
+      );
+      // Khung trợ lý mở lại để nghe câu trả lời (người dùng chưa nói gì).
+      expect(find.byType(VoiceAssistantSheet), findsOneWidget);
+      expect(run.voice.listens, 2);
+    },
+  );
 
   testWidgets('rain_route to an unknown place reads out the problem', (
     tester,
   ) async {
-    final run = await runOnDashboard(
-      tester,
+    final run = await runOnDashboard(tester, [
       command(
         'rain_route',
         origin: 'chợ Thủ Dầu Một',
         destination: 'Xyzabc',
         reply: 'Đang tìm đường.',
       ),
-      geocode: const [],
-    );
+    ], geocode: const []);
     expect(selectedTab(tester), 1);
-    expect(run.requests.where((u) => u.path == '/api/rain-route'), isEmpty);
+    expect(run.routeRequests, isEmpty);
     expect(run.voice.spoken.last, startsWith('Không tìm thấy địa chỉ.'));
+    expect(find.byType(VoiceAssistantSheet), findsNothing);
+  });
+
+  testWidgets('rain_route from here without GPS says location is missing', (
+    tester,
+  ) async {
+    final run = await runOnDashboard(tester, [
+      command(
+        'rain_route',
+        destination: 'chợ Bến Thành',
+        reply: 'Đang tìm đường.',
+      ),
+    ]);
+    expect(run.routeRequests, isEmpty);
+    expect(run.voice.spoken.last, startsWith('Chưa lấy được vị trí'));
   });
 
   testWidgets('locate_me opens the map', (tester) async {
-    await runOnDashboard(tester, command('locate_me', reply: 'Đang định vị.'));
+    await runOnDashboard(tester, [
+      command('locate_me', reply: 'Đang định vị.'),
+    ]);
     expect(selectedTab(tester), 1);
   });
 
-  for (final (name, voice) in [
-    ('silence', FakeVoice(words: '')),
-    ('a recognition error', FakeVoice(error: 'no-speech')),
-  ]) {
-    testWidgets('$name asks the user to repeat without calling the server', (
-      tester,
-    ) async {
-      final asked = <String>[];
-      final result = await openSheet(
-        tester,
-        voice: voice,
-        ask: (text) async {
-          asked.add(text);
-          return const AssistantCommand(action: AssistantAction.answer, reply: '');
-        },
+  testWidgets(
+    'full voice conversation ends in turn-by-turn navigation to arrival',
+    (tester) async {
+      final run = await startNavigationByVoice(tester);
+      // Lượt 2 mang câu hỏi trước và lịch sử; lượt 3 mang tuyến đã tìm.
+      expect(run.asked.map((a) => a['text']), [
+        'tìm đường',
+        'chợ Bến Thành',
+        'có',
+      ]);
+      expect(run.asked[1]['context']['awaiting'], 'destination');
+      expect(run.asked[1]['context']['history'], [
+        {'role': 'user', 'text': 'tìm đường'},
+        {'role': 'assistant', 'text': 'Bạn muốn đi đến đâu?'},
+      ]);
+      final third = run.asked[2]['context'] as Map;
+      expect(third['awaiting'], 'confirm_nav');
+      expect(third['route']['destination'], 'chợ Bến Thành');
+      expect(third['route']['distance_km'], 1.2);
+      // Điểm đi là vị trí GPS của người dùng.
+      final route = run.routeRequests.single;
+      expect(
+        route.queryParameters['start'],
+        '${at(0, 0).latitude},${at(0, 0).longitude}',
       );
-      expect(asked, isEmpty);
-      expect(result.isCompleted, isFalse);
-      expect(find.text('Chưa nghe rõ, bạn nói lại nhé.'), findsOneWidget);
-      // Bấm mic lần nữa để nói lại.
-      await tester.tap(find.byKey(const ValueKey('voice-mic')));
+      expect(selectedTab(tester), 1);
+      expect(find.byKey(const ValueKey('navigation-banner')), findsOneWidget);
+      // Trang đã cuộn tới khung tìm đường; bắt đầu dẫn đường thì cuộn lên thanh.
+      final banner = tester.getRect(
+        find.byKey(const ValueKey('navigation-banner')),
+      );
+      expect(banner.top, greaterThanOrEqualTo(0));
+      expect(banner.bottom, lessThan(844 - 80));
+      expect(headline(tester), 'Đang chờ tín hiệu GPS…');
+
+      await drive(run, tester, at(0, 0));
+      expect(headline(tester), 'Rẽ phải vào Hàm Nghi');
+      expect(find.text('600 m'), findsOneWidget);
+      expect(run.voice.spoken.last, contains('Bắt đầu dẫn đường đến chợ Bến Thành'));
+      expect(run.voice.spoken.last, contains('Xuất phát theo Lê Lợi'));
+
+      await drive(run, tester, at(350, 0));
+      expect(run.voice.spoken.last, 'Khoảng 250 mét nữa, rẽ phải vào Hàm Nghi.');
+      await drive(run, tester, at(560, 0));
+      expect(run.voice.spoken.last, 'Rẽ phải vào Hàm Nghi.');
+      await drive(run, tester, at(600, 320));
+      expect(headline(tester), 'Đến nơi');
+      expect(run.voice.spoken.last, 'Còn 280 mét nữa là đến nơi.');
+
+      await drive(run, tester, at(600, 595));
+      expect(run.voice.spoken.last, 'Bạn đã đến chợ Bến Thành.');
+      expect(find.byKey(const ValueKey('navigation-banner')), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(SnackBar),
+          matching: find.text('Bạn đã đến chợ Bến Thành.'),
+        ),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets('going off the route finds a new route from where you are', (
+    tester,
+  ) async {
+    // Tuyến tìm lại dời sang đông 150 m, đi qua chỗ người dùng đang đứng.
+    final run = await startNavigationByVoice(
+      tester,
+      plans: [navPlan(), navPlan(east: 150)],
+    );
+    await drive(run, tester, at(0, 0));
+    await drive(run, tester, at(100, 0));
+    // Một lần GPS nhảy xa: chưa tìm lại đường.
+    await drive(run, tester, at(110, 150));
+    expect(run.routeRequests, hasLength(1));
+    expect(headline(tester), 'Rẽ phải vào Hàm Nghi');
+    // Lần thứ hai vẫn xa tuyến: đi sai thật.
+    await drive(run, tester, at(120, 150));
+    expect(run.routeRequests, hasLength(2));
+    final start = run.routeRequests.last.queryParameters['start']!.split(',');
+    expect(double.parse(start[0]), closeTo(at(120, 150).latitude, 1e-9));
+    expect(double.parse(start[1]), closeTo(at(120, 150).longitude, 1e-9));
+    expect(
+      run.voice.spoken,
+      contains('Bạn đã đi lệch khỏi tuyến. Mình đang tìm đường mới.'),
+    );
+    expect(run.voice.spoken.last, startsWith('Đã có đường mới. Còn'));
+    // Tiếp tục trên tuyến mới, không bị coi là lệch nữa.
+    await drive(run, tester, at(200, 150));
+    expect(headline(tester), 'Rẽ phải vào Hàm Nghi');
+    expect(run.routeRequests, hasLength(2));
+  });
+
+  testWidgets('weak GPS does not reroute', (tester) async {
+    final run = await startNavigationByVoice(tester);
+    await drive(run, tester, at(0, 0));
+    for (var i = 0; i < 3; i++) {
+      run.gps.add(UserPosition(at(100, 800), 250));
       await tester.pumpAndSettle();
-      expect(voice.listens, 2);
-    });
-  }
+    }
+    expect(run.routeRequests, hasLength(1));
+    expect(headline(tester), 'GPS yếu, đang giữ vị trí cũ');
+    expect(
+      run.voice.spoken.where((s) => s.contains('GPS yếu')),
+      hasLength(1),
+    );
+  });
+
+  testWidgets('going the wrong way is said on the banner and out loud', (
+    tester,
+  ) async {
+    final run = await startNavigationByVoice(tester);
+    await drive(run, tester, at(0, 0));
+    await drive(run, tester, at(400, 0));
+    await drive(run, tester, at(300, 0));
+    await drive(run, tester, at(280, 0));
+    expect(headline(tester), 'Bạn đang đi ngược hướng, quay đầu khi an toàn');
+    expect(run.voice.spoken.last, contains('ngược hướng'));
+  });
+
+  testWidgets('asking during navigation sends live trip numbers', (
+    tester,
+  ) async {
+    final run = await startNavigationByVoice(
+      tester,
+      more: ['còn bao xa'],
+      moreReplies: [
+        command('answer', reply: 'Còn 1,1 km, khoảng 6 phút nữa là đến.'),
+      ],
+    );
+    await drive(run, tester, at(100, 0));
+    await tapMicButton(tester);
+    final nav = run.asked.last['context']['nav'] as Map;
+    expect(run.asked.last['text'], 'còn bao xa');
+    expect(nav['active'], isTrue);
+    expect(nav['destination'], 'chợ Bến Thành');
+    expect(nav['remaining_km'], closeTo(1.1, .01));
+    expect(nav['next'], 'Rẽ phải vào Hàm Nghi');
+    expect(nav['next_m'], closeTo(500, 5));
+    expect(nav['off_route'], isFalse);
+    expect(find.text('Còn 1,1 km, khoảng 6 phút nữa là đến.'), findsOneWidget);
+    // Đang trò chuyện: không chen câu dẫn đường vào giọng đọc.
+    final before = run.voice.spoken.length;
+    await drive(run, tester, at(350, 0));
+    expect(run.voice.spoken.length, before);
+    expect(find.byKey(const ValueKey('navigation-banner')), findsOneWidget);
+  });
+
+  testWidgets('stop navigation by voice and by the stop button', (
+    tester,
+  ) async {
+    final run = await startNavigationByVoice(
+      tester,
+      more: ['dừng dẫn đường'],
+      moreReplies: [command('nav_stop', reply: 'Đã dừng dẫn đường.')],
+    );
+    await drive(run, tester, at(0, 0));
+    await tapMicButton(tester);
+    expect(find.byKey(const ValueKey('navigation-banner')), findsNothing);
+    // GPS mới không còn làm gì.
+    final spoken = run.voice.spoken.length;
+    await drive(run, tester, at(560, 0));
+    expect(run.voice.spoken.length, spoken);
+
+    // Bắt đầu lại bằng nút, rồi dừng bằng nút.
+    await tester.ensureVisible(find.byKey(const ValueKey('start-navigation')));
+    await tester.tap(find.byKey(const ValueKey('start-navigation')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('navigation-banner')), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const ValueKey('nav-stop')));
+    await tester.tap(find.byKey(const ValueKey('nav-stop')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('navigation-banner')), findsNothing);
+  });
+
+  testWidgets('"another route" while navigating picks a different road', (
+    tester,
+  ) async {
+    final run = await startNavigationByVoice(
+      tester,
+      plans: [navPlan(), navPlan(twoRoutes: true)],
+      more: ['đường này ngập rồi, tìm đường khác'],
+      moreReplies: [command('reroute', reply: 'Mình tìm đường khác nhé.')],
+    );
+    await drive(run, tester, at(100, 0));
+    await tapMicButton(tester);
+    expect(run.routeRequests, hasLength(2));
+    // Tuyến route-2 (cách 500 m) được chọn vì ít trùng tuyến cũ nhất.
+    expect(run.voice.spoken.last, startsWith('Đã có đường mới.'));
+    await drive(run, tester, at(100, 500));
+    expect(headline(tester), 'Rẽ phải vào Hàm Nghi');
+    expect(run.routeRequests, hasLength(2));
+  });
+
+  testWidgets('"another route" before navigating switches the route', (
+    tester,
+  ) async {
+    mockLocation(tester, at(0, 0));
+    final run = await runOnDashboard(
+      tester,
+      [
+        command(
+          'rain_route',
+          destination: 'chợ Bến Thành',
+          reply: 'Đang tìm đường.',
+        ),
+        command('reroute', reply: 'Mình tìm đường khác nhé.'),
+      ],
+      say: ['tìm đường đến chợ Bến Thành', 'tìm đường khác'],
+      plans: [navPlan(twoRoutes: true)],
+    );
+    expect(run.routeRequests, hasLength(1));
+    expect(
+      run.voice.spoken.last,
+      'Đã chọn tuyến khác: 1,2 km, khoảng 6 phút. '
+      'Bạn muốn bắt đầu dẫn đường không?',
+    );
+    expect(run.asked.last['context']['route'], isNotNull);
+  });
+
+  testWidgets('"another route" with only one road keeps it', (tester) async {
+    mockLocation(tester, at(0, 0));
+    final run = await runOnDashboard(
+      tester,
+      [
+        command(
+          'rain_route',
+          destination: 'chợ Bến Thành',
+          reply: 'Đang tìm đường.',
+        ),
+        command('reroute', reply: 'Mình tìm đường khác nhé.'),
+      ],
+      say: ['tìm đường đến chợ Bến Thành', 'tìm đường khác'],
+      plans: [navPlan()],
+    );
+    await closeSheet(tester);
+    expect(
+      run.voice.spoken.last,
+      'Không có tuyến khác khác biệt rõ, mình giữ tuyến hiện tại.',
+    );
+  });
+
+  testWidgets('saying "no" to navigation keeps the route without starting', (
+    tester,
+  ) async {
+    mockLocation(tester, at(0, 0));
+    final run = await runOnDashboard(
+      tester,
+      [
+        command(
+          'rain_route',
+          destination: 'chợ Bến Thành',
+          reply: 'Đang tìm đường.',
+        ),
+        command(
+          'answer',
+          reply: 'Được, khi nào muốn đi bạn nói "bắt đầu dẫn đường" nhé.',
+        ),
+      ],
+      say: ['tìm đường đến chợ Bến Thành', 'không'],
+      plans: [navPlan()],
+    );
+    expect(run.asked.last['context']['awaiting'], 'confirm_nav');
+    expect(find.byKey(const ValueKey('navigation-banner')), findsNothing);
+    expect(find.text('Tuyến phù hợp nhất'), findsOneWidget);
+    expect(find.byType(VoiceAssistantSheet), findsOneWidget);
+  });
+
+  testWidgets('navigation banner fits a 320px phone with long street names', (
+    tester,
+  ) async {
+    final long = navPlan();
+    final route = (long['routes'] as List).first as Map<String, Object?>;
+    route['steps'] = [
+      {'type': 1, 'begin_index': 0, 'text': 'Xuất phát theo Lê Lợi'},
+      {
+        'type': 26,
+        'begin_index': 6,
+        'text':
+            'Vào vòng xoay, ra ở lối thứ 3 vào Đại lộ Võ Văn Kiệt hướng về cầu Thủ Thiêm và Quận 2',
+      },
+      {'type': 4, 'begin_index': 12, 'text': 'Đến nơi'},
+    ];
+    final run = await startNavigationByVoice(
+      tester,
+      plans: [long],
+      width: 320,
+    );
+    await drive(run, tester, at(100, 0));
+    expect(headline(tester), startsWith('Vào vòng xoay'));
+    expect(tester.takeException(), isNull);
+    run.gps.add(UserPosition(at(100, 300), 5));
+    await tester.pumpAndSettle();
+    run.gps.add(UserPosition(at(110, 300), 5));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('nav_start without any route says to find one first', (
+    tester,
+  ) async {
+    final run = await runOnDashboard(tester, [
+      command('nav_start', reply: 'Bắt đầu dẫn đường.'),
+    ]);
+    expect(find.byKey(const ValueKey('navigation-banner')), findsNothing);
+    expect(
+      run.voice.spoken.last,
+      'Chưa có tuyến để dẫn đường. Hãy tìm đường trước.',
+    );
+  });
 }
