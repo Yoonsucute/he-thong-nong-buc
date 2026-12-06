@@ -100,7 +100,20 @@ class DeviceVoiceIO implements VoiceIO {
   Future<void> speak(String text) async {
     if (text.trim().isEmpty) return;
     try {
+      final fresh = _tts == null;
       final tts = _tts ??= FlutterTts();
+      if (fresh && !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+        // iPhone: vẫn đọc hướng dẫn khi tắt màn hình, nhạc đang mở chỉ nhỏ lại.
+        await tts.setSharedInstance(true);
+        await tts.setIosAudioCategory(
+          IosTextToSpeechAudioCategory.playback,
+          [
+            IosTextToSpeechAudioCategoryOptions.duckOthers,
+            IosTextToSpeechAudioCategoryOptions.mixWithOthers,
+          ],
+          IosTextToSpeechAudioMode.voicePrompt,
+        );
+      }
       await tts.setLanguage('vi-VN');
       await tts.setSpeechRate(kIsWeb ? 1.0 : 0.5);
       // Chờ đọc xong mới trả về: trợ lý hỏi lại rồi mới bật micro, để micro

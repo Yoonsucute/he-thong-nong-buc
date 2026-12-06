@@ -45,3 +45,12 @@ Future<Map<String, dynamic>?> locate({required bool automatic}) async {
 
 // Browser permissions must be changed through its site settings UI.
 Future<void> openSettings() async {}
+
+// Trình duyệt không chạy nền được: app tự hỏi vị trí 3 giây/lần khi mở trang.
+Future<bool> startTracking(String title, String text) async => false;
+
+Stream<Map<String, dynamic>> trackedFixes() => const Stream.empty();
+
+Future<void> updateTracking(String title, String text) async {}
+
+Future<void> stopTracking() async {}

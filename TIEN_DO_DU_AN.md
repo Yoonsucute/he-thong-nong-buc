@@ -1,6 +1,6 @@
 # Tiến độ dự án HeatWatch
 
-Cập nhật: 06/12/2026. Bảng tổng hợp tích xanh/đỏ: [BAO_CAO_TINH_TRANG.md](BAO_CAO_TINH_TRANG.md). Dựa trên mã nguồn hiện tại và cấu hình `backend/.env` trên máy phát triển.
+Cập nhật: 07/12/2026. Bảng tổng hợp tích xanh/đỏ: [BAO_CAO_TINH_TRANG.md](BAO_CAO_TINH_TRANG.md). Dựa trên mã nguồn hiện tại và cấu hình `backend/.env` trên máy phát triển.
 
 ## ✅ Đã làm được
 
@@ -48,7 +48,10 @@ Cập nhật: 06/12/2026. Bảng tổng hợp tích xanh/đỏ: [BAO_CAO_TINH_TR
 - [x] Đi sai đường: lệch khỏi tuyến quá 40 m (2 lần liên tiếp) thì tự tìm đường mới từ chỗ đang đứng; đi ngược hướng thì nhắc quay đầu, lùi quá 300 m thì tìm đường mới; GPS yếu thì không báo lệch nhầm, 06/12/2026.
 - [x] Trò chuyện nhiều lượt với trợ lý: hỏi lại điểm đến, sau khi tìm đường hỏi "Bạn muốn bắt đầu dẫn đường không?"; trong lúc đi hỏi được "còn bao xa", "rẽ đâu tiếp", "phía trước có mưa không", "mình đi đúng đường chưa", "tìm đường khác", "dừng dẫn đường". Khung trò chuyện giữ lịch sử, tự nghe tiếp khi trợ lý đang chờ câu trả lời, 06/12/2026.
 - [x] Kiểm thử dẫn đường và hội thoại: khoảng 75 câu hội thoại trong `backend/test_navigation.py`, 19 test phiên dẫn đường (`test/navigation_test.dart`), các kịch bản app từ lúc nói đến khi đến nơi, lệch tuyến, GPS yếu, đi ngược, dừng, màn hình hẹp 320 px (`test/voice_assistant_test.dart`); đã thử trên web với GPS giả, 06/12/2026.
-- [ ] Thử dẫn đường bằng GPS thật trên điện thoại khi đi xe (đi lệch, quay đầu, đến nơi).
+- [ ] Thử dẫn đường bằng GPS thật trên điện thoại khi đi xe (đi lệch, quay đầu, đến nơi, tắt màn hình giữa đường).
+- [x] Dẫn đường chạy nền trên Android: tắt màn hình hoặc chuyển app khác vẫn nhận GPS 2 giây/lần, vẫn đọc chỗ rẽ, vẫn tự tìm đường mới khi đi lệch; thông báo "Đang dẫn đường đến …" hiện chỗ rẽ tiếp theo và quãng đường còn lại (`NavigationService.kt`, foreground service loại location). Chỉ cần quyền vị trí "khi dùng ứng dụng". Máy không hỗ trợ thì tự quay về hỏi GPS 3 giây/lần, 07/12/2026.
+- [x] iOS: đã viết phần xin quyền vị trí, lấy vị trí, dẫn đường nền và mở Telegram/Zalo (`ios/Runner/AppDelegate.swift`, `Info.plist`: NSLocationWhenInUseUsageDescription, UIBackgroundModes location/audio); giọng đọc vẫn chạy khi tắt màn hình, 07/12/2026.
+- [ ] Build và thử bản iOS trên iPhone (cần máy Mac có Xcode; mã Swift chưa được biên dịch lần nào).
 - [ ] Thử nút mic bằng giọng nói thật trên Chrome và trên điện thoại Android (đã thử bằng ô gõ lệnh; trình duyệt thử nghiệm của Claude không có micro).
 - [ ] Đặt `ANTHROPIC_API_KEY` trong `backend/.env` nếu muốn trợ lý hiểu câu nói tự do bằng AI (người dùng tự lấy khóa).
 - [ ] Kiểm tra trên Chrome thật rằng ảnh vệ tinh hiện đủ khi mở tab Bản đồ (trình duyệt thử nghiệm của Claude bị giới hạn khung hình nên chưa xác nhận được).
@@ -91,7 +94,9 @@ Cập nhật: 06/12/2026. Bảng tổng hợp tích xanh/đỏ: [BAO_CAO_TINH_TR
 - [x] Tìm ra nguyên nhân UV 1,4: chân UV luôn 142 mV, dao động 0 = mức sàn ADC (đầu vào ≈ 0 V), cảm biến không nhận tia UV. Máy chủ giờ không lưu số này và dùng UV Open-Meteo (`uv_at_adc_floor` trong `app.py`, có test); firmware mới báo UV 0 kèm `hw.uv.floor = true` (đã biên dịch thử, 27 % bộ nhớ).
 - [ ] **Cảm biến UV không nhận tia UV** (05/12 lúc trưa: 0 V trong khi Open-Meteo báo UV 7,3). Người dùng kiểm tra cửa sổ UV trên nắp có bị che, nguồn 3,3 V và dây OUT của GUVA-S12SD, rồi nạp firmware mới.
 - [ ] **Cảm biến bụi mới dùng thông số danh định, chưa hiệu chuẩn** (05/12: Vo 0,237 V nên luôn ra 0 µg/m³, Open-Meteo báo PM2.5 25,3). Cần đo song song với máy đo chuẩn rồi chỉnh hệ số trong firmware. Cách làm có trong `firmware/README.md`.
-- [ ] **Chưa có cảnh báo Telegram/Zalo.** Code có sẵn; cần thêm `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` hoặc `ZALO_WEBHOOK_URL` vào `backend/.env`. Người dùng tự thêm vì đây là mã bí mật.
+- [x] Khi mở app (sau hộp xin quyền vị trí), app hỏi "Nhận cảnh báo qua Zalo hoặc Telegram?" một lần. Chọn kênh thì app đưa mã 6 số; người dùng gửi mã cho bot (Telegram: bấm "Mở Telegram" rồi Bắt đầu) là kết nối xong. Tab Cài đặt có thẻ "Cảnh báo qua Zalo / Telegram" để kết nối, tắt, gửi tin thử. Máy chủ gửi cảnh báo nóng bức/UV/bụi tới mọi người đã kết nối (`backend/notify_links.py`, `lib/widgets/notify_consent.dart`), 07/12/2026.
+- [ ] **Tạo bot và điền mã bí mật** (người dùng tự làm): bot Telegram bằng @BotFather → `TELEGRAM_BOT_TOKEN`; Zalo Bot ở https://bot.zaloplatforms.com → `ZALO_BOT_TOKEN`, thêm `ZALO_BOT_LINK` (đường dẫn mở chat với bot) nếu có. Điền vào `backend/.env` rồi khởi động lại Flask. Chưa có mã thì app không hỏi.
+- [ ] Thử thật với bot thật: kết nối Telegram và Zalo trên điện thoại, gửi tin thử, chờ một cảnh báo thật. Phần Zalo viết theo tài liệu API Zalo Bot (getUpdates trả từng tin, lỗi 408 = chưa có tin) nhưng chưa thử với bot thật.
 - [ ] **Mô hình LSTM mới ở mức khá (R² 0,61).** Cần thêm dữ liệu đo thật rồi huấn luyện lại.
 - [x] Đã đặt lịch Windows **HeatWatch Auto Finetune** (Chủ nhật 21:00, chạy bù khi máy bật lại) qua `tool/auto_finetune_task.cmd`; nhật ký `backend/ml/auto_finetune.log`. Thêm chốt: chỉ thay mô hình khi RMSE mới thấp hơn (đã thử: mô hình kém hơn bị bỏ, mô hình cũ giữ nguyên); thiếu dữ liệu thì bỏ qua êm.
 - [ ] **ESP32 chưa có đoạn dữ liệu liên tục đủ 17 giờ** trong MySQL (4.657 bản ghi từ 29/10 nhưng bị gián đoạn), nên chưa huấn luyện lại bằng dữ liệu thật được. Cần để trạm chạy liên tục.
@@ -110,6 +115,7 @@ Cập nhật: 06/12/2026. Bảng tổng hợp tích xanh/đỏ: [BAO_CAO_TINH_TR
 - [x] Đã commit các thay đổi ngày 03/12/2026 (`f95674b`).
 - [x] **Khởi động lại Flask** (cổng 5000, đã chạy lại 10:27 ngày 05/12; 8 trạm ảo đang gửi) để chạy code backend mới: cột UV/mưa/bụi, tìm đường trên web, bù dữ liệu dự báo, trạm ảo chạy cùng máy chủ.
 - [x] Đã build lại APK 05/12 (`build/app/outputs/flutter-apk/app-release.apk`, 53,4 MB): có tìm kiếm trạm, ô UV/mưa/bụi tại trạm, chọn trạm ở tab Thời tiết, thẻ Kết nối máy chủ, thông báo khi đóng app. Đã đặt `kotlin.incremental=false` vì build qua ổ ảo bị lỗi Kotlin.
+- [x] Đã build lại APK 07/12 (`app-release.apk`, 54,4 MB): có dẫn đường từng bước, dẫn đường chạy nền, hỏi nhận cảnh báo Zalo/Telegram.
 - [ ] Cài APK mới lên điện thoại.
 - [x] Sửa lỗi `flutter test` bị crash: cache `.dart_tool/hooks_runner/objective_c` còn ghi ổ `W:\` cũ. Đã chuyển cache ra chỗ khác; test chạy lại được qua `tool/check_flutter.ps1`.
 - [x] ~~16/49 test Flutter đang hỏng từ trước~~ Đã sửa: 05/12 chạy 50 đạt, 2 bỏ qua; `flutter analyze` sạch. Ghi chú cũ: (bản commit `f95674b` cũng hỏng đúng 16 test này). Test được viết theo giao diện cũ nên tìm chữ, nút hoặc thứ tự gọi API không còn nữa. Cần sửa lại test theo giao diện hiện tại. Các file: `test/widget_test.dart`, `theme_l10n_test.dart`, `weather_widget_test.dart`.

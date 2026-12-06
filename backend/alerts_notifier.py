@@ -6,6 +6,11 @@ import os
 import threading
 import urllib.request
 
+try:
+    from .notify_links import hub as notify_hub
+except ImportError:
+    from notify_links import hub as notify_hub
+
 LOCAL_TZ = timezone(timedelta(hours=7))
 LOGGER = logging.getLogger("heatwatch.alerts")
 
@@ -156,11 +161,16 @@ def should_trigger_alert(reading):
 
 
 def dispatch_alert_async(device_id, reading):
-    """Gửi cảnh báo qua Telegram và/hoặc Zalo Webhook chạy nền (có cooldown chống spam)."""
+    """Gửi cảnh báo qua Telegram và/hoặc Zalo chạy nền (có cooldown chống spam).
+
+    Người nhận: chat cố định trong .env (TELEGRAM_CHAT_ID, ZALO_WEBHOOK_URL) và mọi
+    người dùng đã bấm nhận cảnh báo qua Telegram/Zalo trong app (notify_links).
+    """
     tg_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     tg_chat = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     zalo_webhook = os.getenv("ZALO_WEBHOOK_URL", "").strip()
-    if not ((tg_token and tg_chat) or zalo_webhook):
+    hub = notify_hub()
+    if not ((tg_token and tg_chat) or zalo_webhook or hub.has_subscribers()):
         return False
     if not should_trigger_alert(reading):
         return False
@@ -192,6 +202,10 @@ def dispatch_alert_async(device_id, reading):
                 )
             except Exception as err:
                 LOGGER.warning("Gửi cảnh báo Zalo Webhook thất bại: %s", err)
+        try:
+            hub.broadcast(text)
+        except Exception as err:
+            LOGGER.warning("Gửi cảnh báo cho người dùng đã liên kết thất bại: %s", err)
 
     threading.Thread(target=_worker, daemon=True).start()
     return True

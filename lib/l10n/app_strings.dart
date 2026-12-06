@@ -133,6 +133,70 @@ class AppStrings {
   String get backgroundAlertsSubtitle => isVi
       ? 'Kiểm tra máy chủ 15 phút/lần, báo khi trạm thật vượt ngưỡng nóng bức.'
       : 'Checks the server every 15 minutes and notifies when a real station is too hot.';
+
+  // Cảnh báo qua Telegram / Zalo
+  String get notifyAskTitle => isVi
+      ? 'Nhận cảnh báo qua Zalo hoặc Telegram?'
+      : 'Get alerts on Zalo or Telegram?';
+  String get notifyAskBody => isVi
+      ? 'Khi trạm đo thấy nóng bức nguy hiểm, UV rất cao hoặc bụi mịn cao, HeatWatch sẽ nhắn tin cho bạn qua ứng dụng bạn chọn, kể cả khi không mở app.'
+      : 'When a station detects dangerous heat, very high UV or high fine dust, HeatWatch messages you on the app you pick, even when HeatWatch is closed.';
+  String get notifyLater => isVi ? 'Để sau' : 'Not now';
+  String notifyVia(String name) => isVi ? 'Nhận qua $name' : 'Use $name';
+  String notifyLinkTitle(String name) =>
+      isVi ? 'Kết nối $name' : 'Connect $name';
+  String notifyStepOpen(String name, String bot, bool hasLink) {
+    if (hasLink) {
+      return isVi
+          ? 'Bấm "Mở $name", rồi bấm Bắt đầu (Start) hoặc gửi mã bên dưới cho bot.'
+          : 'Tap "Open $name", then tap Start or send the code below to the bot.';
+    }
+    final who = bot.isEmpty ? 'HeatWatch' : bot;
+    return isVi
+        ? 'Mở $name, tìm bot $who rồi gửi mã bên dưới.'
+        : 'Open $name, find the $who bot and send the code below.';
+  }
+
+  String get notifyStepCode => isVi ? 'Mã kết nối' : 'Link code';
+  String notifyOpen(String name) => isVi ? 'Mở $name' : 'Open $name';
+  String get notifyCopy => isVi ? 'Chép mã' : 'Copy code';
+  String get notifyCopied => isVi ? 'Đã chép mã.' : 'Code copied.';
+  String get notifyWaiting =>
+      isVi ? 'Đang chờ bạn gửi mã cho bot…' : 'Waiting for you to send the code…';
+  String notifyLinked(String name, String who) => isVi
+      ? 'Đã kết nối $name${who.isEmpty ? '' : ' ($who)'}. Bạn sẽ nhận cảnh báo qua đây.'
+      : '$name connected${who.isEmpty ? '' : ' ($who)'}. Alerts will arrive there.';
+  String get notifyExpired => isVi
+      ? 'Mã đã hết hạn hoặc không còn dùng được.'
+      : 'This code has expired.';
+  String get notifyNewCode => isVi ? 'Lấy mã mới' : 'New code';
+  String get notifyDone => isVi ? 'Xong' : 'Done';
+  String notifyCannotOpen(String name) => isVi
+      ? 'Không mở được $name trên máy này. Hãy tự mở $name và gửi mã cho bot.'
+      : 'Could not open $name here. Open it yourself and send the code to the bot.';
+  String get notifyCardTitle =>
+      isVi ? 'Cảnh báo qua Zalo / Telegram' : 'Alerts on Zalo / Telegram';
+  String get notifyNotOnServer =>
+      isVi ? 'Máy chủ chưa cài bot' : 'Not set up on the server';
+  String get notifyNotLinked => isVi ? 'Chưa kết nối' : 'Not connected';
+  String get notifyLoading =>
+      isVi ? 'Đang kiểm tra kết nối…' : 'Checking connections…';
+  String notifyLinkedAs(String who) => isVi
+      ? 'Đã kết nối${who.isEmpty ? '' : ' · $who'}'
+      : 'Connected${who.isEmpty ? '' : ' · $who'}';
+  String get notifyConnect => isVi ? 'Kết nối' : 'Connect';
+  String get notifyDisconnect => isVi ? 'Tắt' : 'Turn off';
+  String get notifySendTest => isVi ? 'Gửi tin thử' : 'Send a test';
+  String get notifyTestSent =>
+      isVi ? 'Đã gửi tin nhắn thử.' : 'Test message sent.';
+  String get notifyNoChannels => isVi
+      ? 'Máy chủ chưa cài bot Telegram hay Zalo. Người quản trị cần thêm mã bot vào backend/.env.'
+      : 'The server has no Telegram or Zalo bot yet. The admin needs to add a bot token to backend/.env.';
+
+  // Dẫn đường chạy nền
+  String navNotificationTitle(String destination) => isVi
+      ? 'Đang dẫn đường${destination.isEmpty ? '' : ' đến $destination'}'
+      : 'Navigating${destination.isEmpty ? '' : ' to $destination'}';
   String get cancel => isVi ? 'Hủy' : 'Cancel';
   String get connect => isVi ? 'Kết nối' : 'Connect';
 

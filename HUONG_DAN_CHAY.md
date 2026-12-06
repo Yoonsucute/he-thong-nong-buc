@@ -108,12 +108,30 @@ Sau khi tìm đường, trợ lý hỏi "Bạn muốn bắt đầu dẫn đườ
 | "Dừng dẫn đường", "Thôi không đi nữa" | Dừng |
 
 - Đi lệch khỏi tuyến hơn khoảng 40 m thì app tự báo và tìm đường mới, không cần nói gì. Đi ngược hướng thì app nhắc quay đầu.
+- **Tắt màn hình hoặc mở app khác vẫn dẫn đường** (Android, iPhone): app vẫn nhận GPS, đọc chỗ rẽ và tìm đường mới khi đi lệch. Trên Android có thông báo "Đang dẫn đường đến …" ghi chỗ rẽ tiếp theo; bấm vào để quay lại app. Vuốt tắt hẳn app hoặc bấm **Dừng** thì ngừng dẫn đường. Trên web (trình duyệt) thì phải để trang mở.
 - Nói "tìm đường" mà chưa nói đi đâu thì trợ lý hỏi lại "Bạn muốn đi đến đâu?" và tự nghe tiếp câu trả lời.
 
 - Nói xong thì ngừng khoảng 3 giây, hoặc bấm nút dừng. App đọc câu trả lời bằng giọng tiếng Việt.
 - Trên máy tính, dùng Chrome hoặc Edge và cho phép trang dùng micro. Trình duyệt không nhận được giọng nói thì gõ lệnh vào ô bên dưới nút mic.
 - Địa điểm được tìm bằng OpenStreetMap. Tên nó không biết (ví dụ "Đại học Thủ Dầu Một") sẽ báo không tìm thấy; nói tên phổ biến hơn hoặc thêm tỉnh/thành.
 - **Hiểu câu nói tự do bằng AI (tùy chọn):** đặt `ANTHROPIC_API_KEY` trong `backend/.env` (lấy khóa ở console.anthropic.com), hoặc chạy `ant auth login` rồi đặt `ASSISTANT_AI=1`. Sau đó khởi động lại Flask. Khi đó trợ lý dùng Claude để hiểu câu nói thoải mái hơn và trả lời câu hỏi về số đo. Không có khóa, máy chủ dùng bộ hiểu lệnh tiếng Việt có sẵn cho các câu như bảng trên. Muốn nhanh và rẻ hơn thì đặt `ASSISTANT_MODEL=claude-haiku-5-5`.
+
+### Nhận cảnh báo qua Zalo / Telegram
+
+**Người quản trị làm một lần** (mã bot là mã bí mật, không đưa lên git):
+
+1. Telegram: nhắn @BotFather lệnh `/newbot`, đặt tên, nhận mã dạng `123456:ABC...`.
+2. Zalo: vào https://bot.zaloplatforms.com, tạo Zalo Bot, lấy mã bot. Lấy thêm đường dẫn mở chat với bot nếu có.
+3. Điền vào `backend/.env`: `TELEGRAM_BOT_TOKEN=...`, `ZALO_BOT_TOKEN=...`, `ZALO_BOT_LINK=...` (có kênh nào điền kênh đó), rồi khởi động lại Flask. Log sẽ có dòng "Đã bật bot Telegram nhận mã liên kết".
+
+**Người dùng:**
+
+1. Mở app. Sau hộp xin quyền vị trí, app hỏi "Nhận cảnh báo qua Zalo hoặc Telegram?". Chọn **Nhận qua Telegram**, **Nhận qua Zalo** hoặc **Để sau**.
+2. App hiện mã 6 số. Telegram: bấm **Mở Telegram** rồi bấm **Bắt đầu** (Start), mã tự gửi. Zalo: mở chat với bot rồi gửi mã (bấm **Chép mã** để dán).
+3. App báo "Đã kết nối". Từ đó, khi trạm thật thấy nóng bức ≥ 38 °C, UV ≥ 8 hoặc bụi mịn ≥ 55,5 µg/m³, bot nhắn tin cho bạn (tối đa 1 tin mỗi 30 phút mỗi trạm).
+4. Đổi ý: tab **Cài đặt** → thẻ **Cảnh báo qua Zalo / Telegram** có nút **Kết nối**, **Tắt** và **Gửi tin thử**. Cũng có thể nhắn "dừng" cho bot.
+
+Mã có hạn 10 phút. Máy chủ chưa có mã bot thì app không hỏi, và thẻ trong Cài đặt ghi "Máy chủ chưa cài bot".
 
 ## 3. Cài app Android và kết nối
 

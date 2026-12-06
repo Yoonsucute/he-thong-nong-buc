@@ -16,8 +16,15 @@ from werkzeug.security import check_password_hash, generate_password_hash
 _attempts = OrderedDict()
 _attempt_lock = threading.Lock()
 _dummy_hash = generate_password_hash(secrets.token_urlsafe(24))
-# Endpoint POST dưới /api/ được gọi không cần đăng nhập. Chỉ thêm endpoint không ghi dữ liệu.
-PUBLIC_API_POSTS = frozenset({"voice_assistant.assistant"})
+# Endpoint POST/DELETE dưới /api/ được gọi không cần đăng nhập. Chỉ thêm endpoint không ghi
+# dữ liệu chung: trợ lý giọng nói chỉ hiểu câu nói; liên kết Telegram/Zalo chỉ đụng tới
+# dòng của chính máy gửi (mã máy ngẫu nhiên do app tạo, người nhận phải tự gửi mã cho bot).
+PUBLIC_API_POSTS = frozenset({
+    "voice_assistant.assistant",
+    "notify_links.create_link",
+    "notify_links.remove_link",
+    "notify_links.send_test",
+})
 
 
 def configured():
@@ -93,7 +100,7 @@ def init_admin_auth(app):
         api_write = (
             request.path.startswith("/api/")
             and request.method not in ("GET", "HEAD", "OPTIONS")
-            # POST công khai không ghi dữ liệu: trợ lý giọng nói chỉ hiểu câu nói.
+            # POST công khai: xem PUBLIC_API_POSTS.
             and request.endpoint not in PUBLIC_API_POSTS
         )
         if (admin_page and request.endpoint not in (None, "admin_login")) or api_write:

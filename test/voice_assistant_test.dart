@@ -237,6 +237,7 @@ Future<DashboardRun> runOnDashboard(
   List<Map<String, Object?>>? plans,
   bool tapMic = true,
   double width = 390,
+  bool liveGps = false,
 }) async {
   fixtures.phoneSize(tester, Size(width, 844));
   final requests = <Uri>[];
@@ -296,7 +297,8 @@ Future<DashboardRun> runOnDashboard(
       loadMapTiles: false,
       autoRefresh: false,
       voice: voice,
-      navigationPositions: () => gps.stream,
+      // liveGps: dùng GPS thật của app (dẫn đường nền hoặc hỏi 3 giây/lần).
+      navigationPositions: liveGps ? null : () => gps.stream,
     ),
   );
   await tester.pumpAndSettle();
@@ -337,6 +339,7 @@ Future<DashboardRun> startNavigationByVoice(
   List<String> more = const [],
   List<Map<String, Object?>> moreReplies = const [],
   double width = 390,
+  bool liveGps = false,
 }) async {
   mockLocation(tester, at(0, 0));
   return runOnDashboard(
@@ -358,7 +361,77 @@ Future<DashboardRun> startNavigationByVoice(
     say: ['tìm đường', 'chợ Bến Thành', 'có', ...more],
     plans: plans ?? [navPlan()],
     width: width,
+    liveGps: liveGps,
   );
+}
+
+/// Dẫn đường nền giả (kênh heatwatch/system + luồng heatwatch/navigation_fixes).
+class BackgroundNav {
+  final calls = <MethodCall>[];
+  MockStreamHandlerEventSink? sink;
+  int listens = 0, cancels = 0;
+
+  List<String> get methods => [for (final c in calls) c.method];
+  Map get lastNotice =>
+      calls.lastWhere((c) => c.method == 'updateNavigation').arguments as Map;
+
+  void fix(LatLng point, {double accuracy = 10}) => sink!.success({
+    'latitude': point.latitude,
+    'longitude': point.longitude,
+    'accuracy': accuracy,
+    'timestamp': 0,
+  });
+}
+
+BackgroundNav mockBackgroundNav(WidgetTester tester, {bool supported = true}) {
+  final nav = BackgroundNav();
+  final messenger = tester.binding.defaultBinaryMessenger;
+  const system = MethodChannel('heatwatch/system');
+  const fixes = EventChannel('heatwatch/navigation_fixes');
+  messenger.setMockMethodCallHandler(system, (call) async {
+    nav.calls.add(call);
+    return call.method == 'startNavigation' ? supported : null;
+  });
+  messenger.setMockStreamHandler(
+    fixes,
+    MockStreamHandler.inline(
+      onListen: (arguments, events) {
+        nav.listens++;
+        nav.sink = events;
+      },
+      onCancel: (arguments) => nav.cancels++,
+    ),
+  );
+  addTearDown(() {
+    messenger.setMockMethodCallHandler(system, null);
+    messenger.setMockStreamHandler(fixes, null);
+  });
+  return nav;
+}
+
+/// Đếm số lần app hỏi vị trí (đường dự phòng khi không có dẫn đường nền).
+List<LatLng> countLocate(WidgetTester tester, LatLng Function() where) {
+  final asked = <LatLng>[];
+  const channel = MethodChannel('heatwatch/location');
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+    call,
+  ) async {
+    final point = where();
+    asked.add(point);
+    return {
+      'status': 'success',
+      'latitude': point.latitude,
+      'longitude': point.longitude,
+      'accuracy': 10.0,
+    };
+  });
+  return asked;
+}
+
+Future<void> stopByButton(WidgetTester tester) async {
+  await tester.ensureVisible(find.byKey(const ValueKey('nav-stop')));
+  await tester.tap(find.byKey(const ValueKey('nav-stop')));
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -1130,6 +1203,132 @@ void main() {
     run.gps.add(UserPosition(at(110, 300), 5));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('navigation keeps going in the background with a notification', (
+    tester,
+  ) async {
+    final bg = mockBackgroundNav(tester);
+    final run = await startNavigationByVoice(
+      tester,
+      liveGps: true,
+      plans: [navPlan(), navPlan(east: 150)],
+    );
+    expect(bg.methods.first, 'startNavigation');
+    expect(
+      (bg.calls.first.arguments as Map)['title'],
+      'Đang dẫn đường đến chợ Bến Thành',
+    );
+    expect(bg.listens, 1);
+
+    bg.fix(at(0, 0));
+    await tester.pumpAndSettle();
+    expect(headline(tester), 'Rẽ phải vào Hàm Nghi');
+    expect(bg.lastNotice['title'], 'Đang dẫn đường đến chợ Bến Thành');
+    expect(bg.lastNotice['text'], contains('Rẽ phải vào Hàm Nghi'));
+    expect(bg.lastNotice['text'], contains('Còn'));
+    // Cùng một nội dung thì không gửi lại thông báo.
+    final notices = bg.methods.where((m) => m == 'updateNavigation').length;
+    bg.fix(at(0, 0));
+    await tester.pumpAndSettle();
+    expect(
+      bg.methods.where((m) => m == 'updateNavigation').length,
+      notices,
+    );
+
+    // Tắt màn hình / chuyển app: GPS vẫn tới, app vẫn đọc chỗ rẽ.
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    bg.fix(at(100, 0));
+    await tester.pump(const Duration(milliseconds: 100));
+    bg.fix(at(560, 0));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(run.voice.spoken.last, contains('Hàm Nghi'));
+    expect(bg.lastNotice['text'], startsWith('40 m · Rẽ phải vào Hàm Nghi'));
+
+    // Đi lệch hai lần khi đang ở nền: tìm đường mới, không bật lại dịch vụ.
+    bg.fix(at(450, 200));
+    await tester.pump(const Duration(milliseconds: 100));
+    bg.fix(at(440, 200));
+    await tester.pump(const Duration(seconds: 1));
+    expect(run.routeRequests, hasLength(2));
+    expect(run.voice.spoken.last, startsWith('Đã có đường mới. Còn'));
+    expect(bg.methods.where((m) => m == 'startNavigation'), hasLength(1));
+    expect(bg.listens, 1);
+    expect(bg.cancels, 0);
+
+    for (final state in [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('navigation-banner')), findsOneWidget);
+    await stopByButton(tester);
+    expect(bg.methods, contains('stopNavigation'));
+    expect(bg.cancels, 1);
+  });
+
+  testWidgets('arriving stops the background navigation', (tester) async {
+    final bg = mockBackgroundNav(tester);
+    await startNavigationByVoice(tester, liveGps: true);
+    bg.fix(at(0, 0));
+    await tester.pumpAndSettle();
+    bg.fix(at(600, 590));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('navigation-banner')), findsNothing);
+    expect(bg.methods, contains('stopNavigation'));
+    expect(bg.cancels, 1);
+  });
+
+  testWidgets('phone without background navigation asks GPS every 3 seconds', (
+    tester,
+  ) async {
+    final bg = mockBackgroundNav(tester, supported: false);
+    await startNavigationByVoice(tester, liveGps: true);
+    var here = at(0, 0);
+    final asked = countLocate(tester, () => here);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(seconds: 3));
+    expect(asked.length, greaterThanOrEqualTo(2));
+    expect(bg.listens, 0);
+    here = at(560, 0);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(headline(tester), 'Rẽ phải vào Hàm Nghi');
+    // Không có dịch vụ nền thì không gửi thông báo.
+    expect(bg.methods, isNot(contains('updateNavigation')));
+    await stopByButton(tester);
+    final after = asked.length;
+    await tester.pump(const Duration(seconds: 9));
+    expect(asked.length, after);
+  });
+
+  testWidgets('background GPS error falls back to asking every 3 seconds', (
+    tester,
+  ) async {
+    final bg = mockBackgroundNav(tester);
+    await startNavigationByVoice(tester, liveGps: true);
+    final asked = countLocate(tester, () => at(100, 0));
+    bg.sink!.error(code: 'permission_denied');
+    await tester.pump();
+    expect(bg.methods, contains('stopNavigation'));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(asked, isNotEmpty);
+    expect(headline(tester), 'Rẽ phải vào Hàm Nghi');
+    await stopByButton(tester);
+    // Lượt hỏi GPS đang chờ thì kết thúc, không hỏi thêm.
+    final after = asked.length;
+    await tester.pump(const Duration(seconds: 3));
+    expect(asked.length, after);
   });
 
   testWidgets('nav_start without any route says to find one first', (

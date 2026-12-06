@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import '../models/assistant.dart';
 import '../models/sensor.dart';
 import '../models/rain_route.dart';
+import '../models/notify.dart';
 import '../models/weather.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -257,6 +258,84 @@ class ApiService {
       throw const ApiException('Trợ lý trả về thao tác không hợp lệ.');
     }
   }
+
+  /// POST/DELETE gửi JSON; lỗi trả về câu báo của máy chủ.
+  Future<Map<String, dynamic>> _send(
+    String method,
+    String path,
+    Map<String, dynamic> body,
+  ) async {
+    dynamic data;
+    int status;
+    try {
+      final request = http.Request(method, Uri.parse('$baseUrl$path'))
+        ..headers['Content-Type'] = 'application/json'
+        ..body = jsonEncode(body);
+      final response = await http.Response.fromStream(
+        await _client.send(request).timeout(const Duration(seconds: 15)),
+      );
+      status = response.statusCode;
+      data = jsonDecode(utf8.decode(response.bodyBytes));
+    } on FormatException {
+      throw const ApiException('Máy chủ trả về dữ liệu không hợp lệ.');
+    } catch (_) {
+      throw const ApiException(
+        'Không kết nối được máy chủ. Kiểm tra địa chỉ và mạng Wi-Fi.',
+      );
+    }
+    if (status < 200 || status >= 300 || data is! Map) {
+      throw ApiException(
+        data is Map
+            ? '${data['error'] ?? 'Máy chủ trả về lỗi $status.'}'
+            : 'Máy chủ trả về lỗi $status.',
+        statusCode: status,
+      );
+    }
+    return Map<String, dynamic>.from(data);
+  }
+
+  /// Kênh nhắn cảnh báo (Telegram, Zalo) và máy này đã kết nối kênh nào.
+  Future<List<NotifyChannel>> notifyChannels(String client) async {
+    final data = await _get('/api/notify/channels', {'client': client});
+    final rows = data is Map ? data['channels'] : null;
+    if (rows is! List) {
+      throw const ApiException('Máy chủ trả về dữ liệu không hợp lệ.');
+    }
+    return [
+      for (final row in rows)
+        if (row is Map) NotifyChannel.fromJson(Map<String, dynamic>.from(row)),
+    ];
+  }
+
+  /// Xin mã 6 số để gửi cho bot [channel].
+  Future<NotifyLink> notifyLink(String channel, String client) async {
+    final data = await _send('POST', '/api/notify/link', {
+      'channel': channel,
+      'client': client,
+    });
+    final link = NotifyLink.tryParse(data);
+    if (link == null) {
+      throw const ApiException('Máy chủ trả về dữ liệu không hợp lệ.');
+    }
+    return link;
+  }
+
+  /// Trạng thái mã: pending, linked, expired, replaced.
+  Future<NotifyLinkStatus> notifyLinkStatus(String code) async {
+    final data = await _get('/api/notify/link/$code');
+    return NotifyLinkStatus.fromJson(
+      data is Map ? Map<String, dynamic>.from(data) : const {},
+    );
+  }
+
+  Future<void> notifyUnlink(String channel, String client) =>
+      _send('DELETE', '/api/notify/link', {
+        'channel': channel,
+        'client': client,
+      });
+
+  Future<void> notifyTest(String client) =>
+      _send('POST', '/api/notify/test', {'client': client});
 
   /// Luồng Server-Sent Events (SSE) nhận cảnh báo nóng bức trực tiếp từ Flask.
   Stream<Reading> alertStream() {

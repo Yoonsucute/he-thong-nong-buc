@@ -10,6 +10,6 @@ Những mục cần người dùng tự làm hoặc quyết định (mã bí m�
 
 ## Ghi chú kỹ thuật
 - Trả lời người dùng bằng tiếng Việt.
-- Test backend: `python -m unittest backend.test_weather backend.test_app backend.test_rain_routes backend.test_admin_auth backend.test_virtual_devices backend.test_virtual_acceptance backend.test_voice_assistant backend.test_voice_corpus backend.test_navigation`
+- Test backend: `python -m unittest backend.test_weather backend.test_app backend.test_rain_routes backend.test_admin_auth backend.test_virtual_devices backend.test_virtual_acceptance backend.test_voice_assistant backend.test_voice_corpus backend.test_navigation backend.test_notify_links`
 - Flutter: `flutter analyze`. Test và build qua `tool/check_flutter.ps1` (đường dẫn có dấu `'` làm Flutter lỗi).
 - Không tự dừng tiến trình Flask của người dùng; nhắc họ khởi động lại khi sửa backend.

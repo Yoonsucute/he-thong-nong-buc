@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/app_strings.dart';
+import '../services/api_service.dart';
 import '../services/background_alerts.dart';
+import '../services/notify_links.dart';
 import '../theme/app_theme.dart';
 import 'dashboard_widgets.dart';
+import 'notify_consent.dart';
 
 /// Cài đặt của app: app dùng tự do, không cần tài khoản nên chỉ có tùy chọn giao diện.
 class SettingsPanel extends StatefulWidget {
@@ -11,6 +14,7 @@ class SettingsPanel extends StatefulWidget {
     super.key,
     required this.serverUrl,
     required this.onOpenServerSettings,
+    this.api,
   });
 
   static const String appVersion = '1.0.0';
@@ -18,6 +22,9 @@ class SettingsPanel extends StatefulWidget {
 
   final String serverUrl;
   final VoidCallback onOpenServerSettings;
+
+  /// Có thì hiện thẻ nhận cảnh báo qua Telegram/Zalo.
+  final ApiService? api;
 
   @override
   State<SettingsPanel> createState() => _SettingsPanelState();
@@ -205,7 +212,22 @@ class _SettingsPanelState extends State<SettingsPanel> {
         ),
         const SizedBox(height: 14),
 
-        // 3. PHIÊN BẢN ỨNG DỤNG
+        // 3. CẢNH BÁO QUA ZALO / TELEGRAM
+        if (widget.api != null) ...[
+          Container(
+            decoration: elevatedCardDecoration(hw, radius: 22),
+            padding: const EdgeInsets.all(18),
+            child: NotifyChannelsCard(
+              // Đổi máy chủ thì tải lại trạng thái kết nối.
+              key: ValueKey(widget.api!.baseUrl),
+              api: widget.api!,
+              clientId: NotifyPrefs.clientId,
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
+
+        // 4. PHIÊN BẢN ỨNG DỤNG
         Container(
           decoration: elevatedCardDecoration(hw, radius: 22),
           padding: const EdgeInsets.all(18),

@@ -11,11 +11,13 @@ import '../models/sensor.dart';
 import '../services/api_service.dart';
 import '../services/background_alerts.dart';
 import '../services/navigation.dart';
+import '../services/notify_links.dart';
 import '../services/user_location_service.dart';
 import '../services/voice_io.dart';
 import '../theme/app_theme.dart';
 import '../widgets/dashboard_widgets.dart';
 import '../widgets/navigation_banner.dart';
+import '../widgets/notify_consent.dart';
 import '../widgets/rain_route_panel.dart';
 import '../widgets/settings_panel.dart';
 import '../widgets/station_map.dart';
@@ -34,6 +36,7 @@ class DashboardScreen extends StatefulWidget {
     this.mapTileProvider,
     this.voice,
     this.navigationPositions,
+    this.askNotifyOnStart = true,
   });
   final ApiService? api;
   final bool autoRefresh, loadMapTiles;
@@ -44,6 +47,9 @@ class DashboardScreen extends StatefulWidget {
 
   /// Tọa độ liên tục khi dẫn đường; mặc định hỏi GPS mỗi 3 giây.
   final Stream<UserPosition> Function()? navigationPositions;
+
+  /// Hỏi nhận cảnh báo qua Telegram/Zalo khi mở app (tắt trong một số test).
+  final bool askNotifyOnStart;
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
@@ -86,6 +92,10 @@ class _DashboardScreenState extends State<DashboardScreen>
   NavUpdate? _navUpdate;
   StreamSubscription<UserPosition>? _navSub;
   bool _rerouting = false;
+
+  /// Đang nhận GPS từ dẫn đường nền (Android/iOS), có thông báo "Đang dẫn đường".
+  bool _tracking = false;
+  String? _lastNotice;
   DateTime? _lastReroute;
   final _navBannerKey = GlobalKey();
 
@@ -101,7 +111,14 @@ class _DashboardScreenState extends State<DashboardScreen>
     _load();
     if (widget.api == null) unawaited(_restoreServerUrl());
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_locate(automatic: true));
+      if (!mounted) return;
+      // Như lúc cài app: xin quyền vị trí trước, xong rồi mới hỏi nhận
+      // cảnh báo qua Zalo/Telegram để hai hộp không chồng lên nhau.
+      unawaited(
+        _locate(automatic: true).then((_) {
+          if (mounted) return _askNotifyChannels();
+        }),
+      );
     });
     if (widget.autoRefresh) {
       _timer = Timer.periodic(const Duration(seconds: 15), (_) {
@@ -163,6 +180,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     _sseRetryTimer?.cancel();
     _alertSub?.cancel();
     _navSub?.cancel();
+    if (_tracking) unawaited(_locations.stopTracking());
     _conversation.dispose();
     _stationsSignal.dispose();
     _searchController.dispose();
@@ -199,6 +217,31 @@ class _DashboardScreenState extends State<DashboardScreen>
       _loading = false;
       _refreshing = false;
     });
+  }
+
+  /// Hỏi một lần: có muốn nhận cảnh báo qua Telegram/Zalo không. Máy chủ chưa
+  /// cài bot nào thì chưa hỏi (để khi cài xong sẽ hỏi).
+  Future<void> _askNotifyChannels() async {
+    if (!widget.askNotifyOnStart) return;
+    try {
+      if (await NotifyPrefs.asked()) return;
+      final client = await NotifyPrefs.clientId();
+      final channels = await _api.notifyChannels(client);
+      final open = [for (final c in channels) if (c.available) c];
+      if (open.isEmpty || !mounted) return;
+      await NotifyPrefs.markAsked();
+      if (open.any((c) => c.linked) || !mounted) return;
+      final choice = await showNotifyConsent(context, open);
+      if (choice == null || !mounted) return;
+      await connectNotifyChannel(
+        context,
+        api: _api,
+        client: client,
+        channel: open.firstWhere((c) => c.id == choice),
+      );
+    } catch (_) {
+      // Máy chủ cũ chưa có API này hoặc mất mạng: lần mở sau hỏi lại.
+    }
   }
 
   Future<UserPosition?> _locate({bool automatic = false}) async {
@@ -429,7 +472,6 @@ class _DashboardScreenState extends State<DashboardScreen>
     UserPosition? firstFix,
   }) {
     final s = AppStrings.of(context);
-    _navSub?.cancel();
     setState(() {
       _nav = NavigationSession(
         route,
@@ -455,8 +497,63 @@ class _DashboardScreenState extends State<DashboardScreen>
       }
     });
     if (firstFix != null) _onNavFix(firstFix);
-    final positions = widget.navigationPositions ?? _pollPositions;
-    _navSub = positions().listen(_onNavFix);
+    // Tìm lại đường thì giữ luồng GPS đang chạy: app có thể đang ở nền, lúc đó
+    // Android không cho bật lại dịch vụ dẫn đường.
+    if (_navSub != null) return;
+    final positions = widget.navigationPositions ?? _livePositions;
+    _navSub = positions().listen(
+      _onNavFix,
+      onError: (Object _) {
+        // Dẫn đường nền lỗi (mất quyền…): chuyển sang hỏi vị trí 3 giây/lần.
+        if (_nav == null || !_tracking) return;
+        _tracking = false;
+        unawaited(_navSub?.cancel());
+        unawaited(_locations.stopTracking());
+        _navSub = _pollPositions().listen(_onNavFix);
+      },
+    );
+  }
+
+  /// GPS khi dẫn đường: dịch vụ nền nếu máy hỗ trợ (vẫn chạy khi tắt màn
+  /// hình), không thì hỏi vị trí 3 giây/lần.
+  Stream<UserPosition> _livePositions() async* {
+    final session = _nav;
+    if (session == null) return;
+    final s = AppStrings.of(context);
+    final started = await _locations.startTracking(
+      s.navNotificationTitle(session.destination),
+      s.navWaitingGps,
+    );
+    if (!mounted || _nav == null) {
+      if (started) unawaited(_locations.stopTracking());
+      return;
+    }
+    if (started) {
+      _tracking = true;
+      _lastNotice = null;
+      yield* _locations.trackedPositions();
+    } else {
+      yield* _pollPositions();
+    }
+  }
+
+  /// Dòng chữ trên thông báo dẫn đường nền.
+  String _navNotice(NavUpdate update, AppStrings s) {
+    final step = update.nextStep;
+    final head = _rerouting
+        ? s.navRerouting
+        : switch (update.status) {
+            NavStatus.offRoute => s.navOffRoute,
+            NavStatus.wrongWay => s.navWrongWay,
+            NavStatus.weakSignal => s.navWeakGps,
+            NavStatus.arrived => s.navArrivedAt(_nav?.destination ?? ''),
+            NavStatus.onRoute =>
+              step == null
+                  ? s.navKeepGoing
+                  : '${update.toNextM == null ? '' : '${s.navDistance(update.toNextM!)} · '}'
+                        '${s.isVi || step.textEn.isEmpty ? step.text : step.textEn}',
+          };
+    return '$head\n${s.navRemaining(update.remainingM, update.remainingSeconds)}';
   }
 
   void _onNavFix(UserPosition fix) {
@@ -467,6 +564,19 @@ class _DashboardScreenState extends State<DashboardScreen>
       _navUpdate = update;
       _userPosition = fix;
     });
+    if (_tracking) {
+      final s = AppStrings.of(context);
+      final notice = _navNotice(update, s);
+      if (notice != _lastNotice) {
+        _lastNotice = notice;
+        unawaited(
+          _locations.updateTracking(
+            s.navNotificationTitle(session.destination),
+            notice,
+          ),
+        );
+      }
+    }
     // Đang trò chuyện thì không chen giọng đọc, thanh dẫn đường vẫn cập nhật.
     if (update.announcements.isNotEmpty && !_assistantOpen) {
       unawaited(_voice.speak(update.announcements.join(' ')));
@@ -487,6 +597,9 @@ class _DashboardScreenState extends State<DashboardScreen>
   void _stopNavigationState() {
     _navSub?.cancel();
     _navSub = null;
+    if (_tracking) unawaited(_locations.stopTracking());
+    _tracking = false;
+    _lastNotice = null;
     _nav = null;
     _navUpdate = null;
     _rerouting = false;
@@ -856,6 +969,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                                 SettingsPanel(
                                   serverUrl: _api.baseUrl,
                                   onOpenServerSettings: _settings,
+                                  api: _api,
                                 )
                               else if (_tab == 1)
                                 _mapSummary(hw, s, online, hot)

@@ -16,6 +16,7 @@ try:
     from .admin_auth import admin_required, init_admin_auth
     from .alerts_notifier import dispatch_alert_async, health_advisory
     from .env_file import load_env_file
+    from .notify_links import bp as notify_api, start_bots as start_notify_bots
     from .rain_routes import http_json, init_rain_routes
     from .virtual_devices import is_virtual
     from .voice_assistant import bp as assistant_api
@@ -24,6 +25,7 @@ except ImportError:
     from admin_auth import admin_required, init_admin_auth
     from alerts_notifier import dispatch_alert_async, health_advisory
     from env_file import load_env_file
+    from notify_links import bp as notify_api, start_bots as start_notify_bots
     from rain_routes import http_json, init_rain_routes
     from virtual_devices import is_virtual
     from voice_assistant import bp as assistant_api
@@ -39,6 +41,7 @@ app.config["TEMPLATES_AUTO_RELOAD"] = True
 init_admin_auth(app)
 app.register_blueprint(weather_api)
 app.register_blueprint(assistant_api)
+app.register_blueprint(notify_api)
 app.logger.setLevel(os.getenv("LOG_LEVEL", "INFO"))
 app.json.ensure_ascii = False
 CORS(app, resources={r"/api/*": {"origins": os.getenv("CORS_ORIGINS", "*").split(",")}})
@@ -1140,4 +1143,5 @@ init_rain_routes(app, load_devices, route_station_forecast)
 if __name__ == "__main__":
     start_mqtt()
     start_virtual_devices()
+    start_notify_bots(app.logger)
     app.run(host="0.0.0.0", port=int(os.getenv("PORT", "5000")), debug=os.getenv("FLASK_DEBUG", "0")=="1", use_reloader=False, threaded=True)
