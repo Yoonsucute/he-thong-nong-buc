@@ -61,6 +61,9 @@ bằng đúng các số này.
 - "history": vài lượt hội thoại gần nhất, để hiểu câu nói tiếp nối.
 
 Quy tắc:
+- Bạn chỉ điều khiển được trong app HeatWatch bằng các thao tác trên. Người dùng nhờ việc ngoài app (mở app khác \
+như Zalo/YouTube, gọi điện, nhắn tin, báo thức, wifi, âm lượng, chụp ảnh, cài đặt điện thoại...) thì chọn "answer", \
+nói rõ bạn chỉ điều khiển được trong app HeatWatch và gợi ý việc bạn làm được. Không giả vờ đã làm.
 - "reply" bằng tiếng Việt, tối đa 2 câu, tự nhiên để đọc thành tiếng, không dùng ký hiệu markdown.
 - Trường không dùng thì để "" (với "tab" thì để "none").
 - Nếu câu nói không rõ nơi đến khi tìm đường, chọn "answer", hỏi lại nơi đến và đặt "awaiting" = "destination".
@@ -644,6 +647,35 @@ def _as_destination(original, english):
         f"Đang tìm đường tránh mưa từ vị trí của bạn đến {place}.", english), destination=place)
 
 
+# Việc ngoài app: trợ lý chỉ điều khiển HeatWatch, không mở app khác hay chỉnh điện thoại.
+_OTHER_APPS = (r"zalo|facebook|fb|messenger|youtube|tiktok|instagram|google maps|gmail|chrome|safari|spotify|"
+               r"camera|may anh|danh ba|thu vien anh|nhac|shopee|lazada|grab|telegram|viber|netflix|"
+               r"whatsapp|ngan hang|app khac|ung dung khac")
+_OUTSIDE_APP = (
+    rf"\b(mo|bat|vao|chay|open|launch|start)\s+(app\s+|ung dung\s+)?({_OTHER_APPS})\b",
+    r"\bgoi (dien|dt|cho)\b|\b(nhan|gui|soan) tin\b|\bsms\b|\bbao thuc\b|\bhen gio\b",
+    r"\b(bat|tat|mo)\s+(wifi|wi fi|bluetooth|4g|5g|du lieu|den pin|che do may bay|dinh vi dien thoai)\b",
+    r"\b(tang|giam|chinh|bat|tat)\s+(am luong|tieng|loa|do sang)\b",
+    r"\bchup (anh|hinh|man hinh)\b|\bquay (video|phim)\b",
+    r"\b(tat|khoi dong lai|reset) (dien thoai|may)\b(?! chu)",
+    r"\bcai dat (dien thoai|may|he thong)\b|\b(cai|go|xoa) (app|ung dung)\b|\bxoa (anh|hinh|tin nhan|file|tep)\b",
+    r"\b(call|text|message|alarm|timer|flashlight|volume|brightness|airplane mode|bluetooth|wifi|"
+    r"phone settings|take a (photo|picture|screenshot))\b",
+    r"\b(open|launch)\s+(\w+\s+){0,2}(app|camera)\b",
+)
+
+
+def _outside_app(plain, english):
+    """Câu nhờ làm việc ngoài app (mở app khác, gọi điện, chỉnh điện thoại): từ chối lịch sự."""
+    if not any(re.search(p, plain) for p in _OUTSIDE_APP):
+        return None
+    return _action("answer", _say(
+        "I can only control the HeatWatch app, not other apps or your phone. "
+        "I can find a rain-free route, check the weather, open alerts or locate you.",
+        "Mình chỉ điều khiển được trong app HeatWatch, không mở app khác hay chỉnh điện thoại được. "
+        "Mình có thể tìm đường tránh mưa, xem thời tiết, mở cảnh báo hoặc định vị bạn.", english))
+
+
 def parse_rules(text, context=None):
     """Hiểu các câu lệnh thường gặp mà không cần mạng."""
     # NFKC: gộp dấu tổ hợp (bàn phím iPhone/Mac) và đổi chữ toàn khổ về chữ thường.
@@ -693,6 +725,10 @@ def parse_rules(text, context=None):
     route = _route(original, plain, english)
     if route:
         return route
+
+    outside = _outside_app(plain, english)
+    if outside:
+        return outside
 
     if re.search(r"\b(toi|minh|em|tui|ta)\s+(dang\s+)?o\s+dau\b|\bvi tri\s+(cua\s+)?(toi|minh|em|tui)\b|"
                  r"\bdinh vi\b|\bvi tri hien tai\b|\bwhere am i\b|\bmy location\b|\blocate me\b", plain):

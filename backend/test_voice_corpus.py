@@ -210,7 +210,60 @@ STATION_CASES = [
 ]
 
 
+# Việc ngoài app: trợ lý chỉ điều khiển HeatWatch, phải từ chối và không làm gì.
+OUTSIDE_APP = [
+    "mở zalo", "Mở Zalo giúp mình", "mở youtube", "bật facebook", "vào tiktok", "mở app shopee",
+    "mở ứng dụng camera", "mở danh bạ", "mở nhạc", "gọi điện cho mẹ", "gọi cho anh Nam", "nhắn tin cho Lan",
+    "gửi tin nhắn cho bố", "đặt báo thức 6 giờ sáng", "hẹn giờ 10 phút", "tắt wifi", "bật bluetooth",
+    "bật đèn pin", "bật chế độ máy bay", "tăng âm lượng", "giảm độ sáng", "chụp ảnh", "chụp màn hình",
+    "quay video", "tắt điện thoại", "khởi động lại máy", "mở cài đặt điện thoại", "xóa ảnh", "gỡ ứng dụng",
+    "cài app grab", "mo zalo", "goi dien cho me", "open spotify", "call mom", "set an alarm for 7",
+    "turn on the flashlight", "open the camera app", "take a photo",
+]
+OUTSIDE_REPLY_VI = "chỉ điều khiển được trong app HeatWatch"
+OUTSIDE_REPLY_EN = "only control the HeatWatch app"
+
+# Câu gần giống việc ngoài app nhưng là việc trong app: vẫn phải làm đúng.
+STILL_IN_APP = [
+    ("mở cài đặt", T, {"tab": "settings"}),
+    ("chế độ sáng", T, {"tab": "settings"}),
+    ("đổi máy chủ", T, {"tab": "settings"}),
+    ("mở bản đồ", T, {"tab": "map"}),
+    ("mở cảnh báo", T, {"tab": "alerts"}),
+    ("bật định vị", L, {}),
+    ("mở google maps chỉ đường đến chợ Bến Thành", R, {"destination": "chợ Bến Thành"}),
+    ("thời tiết ở Đà Lạt", W, {"place": "Đà Lạt"}),
+    ("tắt", A, {}),
+]
+
+
 class VoiceCorpusTests(unittest.TestCase):
+    def test_refuses_to_control_outside_the_app(self):
+        failures = []
+        for text in OUTSIDE_APP:
+            result = va.parse_rules(text)
+            needle = OUTSIDE_REPLY_EN if va._is_english(va._plain(text), text) else OUTSIDE_REPLY_VI
+            if result["action"] != A or needle not in result["reply"]:
+                failures.append(f"{text!r}: {result['action']} / {result['reply']!r}")
+            elif result["tab"] != "none" or result["destination"] or result["place"] or result["awaiting"]:
+                failures.append(f"{text!r}: còn trường thao tác {result}")
+        self.assertFalse(failures, "\n" + "\n".join(failures))
+
+    def test_in_app_commands_are_not_refused(self):
+        failures = []
+        for text, action, fields in STILL_IN_APP:
+            result = va.parse_rules(text)
+            if result["action"] != action or OUTSIDE_REPLY_VI in result["reply"] or any(
+                    result.get(k) != v for k, v in fields.items()):
+                failures.append(f"{text!r}: {result}")
+        self.assertFalse(failures, "\n" + "\n".join(failures))
+
+    def test_claude_prompt_limits_control_to_the_app(self):
+        self.assertIn("chỉ điều khiển được trong app HeatWatch", va.SYSTEM_PROMPT)
+        self.assertEqual(set(va.OUTPUT_SCHEMA["properties"]["action"]["enum"]), set(va.ACTIONS))
+        # Claude trả thao tác lạ (mở app khác) thì bị bỏ, dùng bộ luật.
+        self.assertIsNone(va._validated({"action": "open_app", "reply": "Đã mở Zalo.", "tab": "none"}))
+        self.assertIsNone(va._validated({"action": "open_tab", "tab": "zalo", "reply": "Mở Zalo."}))
     def test_every_sample_sentence(self):
         failures = []
         for text, action, fields in CASES:
