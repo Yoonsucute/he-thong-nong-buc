@@ -10,6 +10,7 @@ import 'package:he_thong_nong_buc/models/assistant.dart';
 import 'package:he_thong_nong_buc/services/api_service.dart';
 import 'package:he_thong_nong_buc/services/user_location_service.dart';
 import 'package:he_thong_nong_buc/services/voice_io.dart';
+import 'package:he_thong_nong_buc/widgets/assistant_avatar.dart';
 import 'package:he_thong_nong_buc/widgets/rain_route_panel.dart';
 import 'package:he_thong_nong_buc/widgets/voice_assistant.dart';
 import 'package:http/testing.dart';
@@ -1329,6 +1330,43 @@ void main() {
     final after = asked.length;
     await tester.pump(const Duration(seconds: 3));
     expect(asked.length, after);
+  });
+
+  testWidgets('the assistant button is an AI avatar with a mic badge', (
+    tester,
+  ) async {
+    await runOnDashboard(tester, [
+      command('answer', reply: 'Chào bạn, mình là trợ lý HeatWatch.'),
+    ]);
+    final fab = find.byKey(const ValueKey('voice-assistant'));
+    final avatar = tester.widget<AssistantAvatar>(
+      find.descendant(of: fab, matching: find.byType(AssistantAvatar)),
+    );
+    expect(avatar.showMic, isTrue);
+    expect(
+      find.descendant(of: fab, matching: find.byIcon(Icons.mic)),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget<FloatingActionButton>(fab).tooltip,
+      'Trợ lý AI HeatWatch',
+    );
+    // Khung trò chuyện: tên trợ lý ở đầu, ảnh đại diện cạnh câu trả lời.
+    expect(find.byKey(const ValueKey('assistant-header')), findsOneWidget);
+    expect(find.text('Trợ lý AI HeatWatch'), findsOneWidget);
+    final reply = find.text('Chào bạn, mình là trợ lý HeatWatch.');
+    expect(reply, findsOneWidget);
+    final row = find.ancestor(of: reply, matching: find.byType(Row)).first;
+    expect(
+      find.descendant(of: row, matching: find.byType(AssistantAvatar)),
+      findsOneWidget,
+    );
+    // Câu của người dùng thì không có ảnh đại diện.
+    final mine = find.ancestor(
+      of: find.text('câu nói thử'),
+      matching: find.byType(Row),
+    );
+    expect(mine, findsNothing);
   });
 
   testWidgets('nav_start without any route says to find one first', (

@@ -6,6 +6,7 @@ import '../l10n/app_strings.dart';
 import '../models/assistant.dart';
 import '../services/voice_io.dart';
 import '../theme/app_theme.dart';
+import 'assistant_avatar.dart';
 
 /// Mở khung trò chuyện với trợ lý: nghe ngay khi mở, hiện chữ đang nói, gửi
 /// câu nói cho [ask].
@@ -192,7 +193,7 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
 
   Widget _bubble(ChatTurn turn, HeatWatchColors hw, ColorScheme scheme) {
     final mine = turn.fromUser;
-    return Align(
+    final bubble = Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 3),
@@ -211,6 +212,18 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
           ),
         ),
       ),
+    );
+    if (mine) return bubble;
+    // Câu của trợ lý: ảnh đại diện nhỏ bên trái.
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        const Padding(
+          padding: EdgeInsets.only(right: 6, bottom: 4),
+          child: AssistantAvatar(size: 24),
+        ),
+        Flexible(child: bubble),
+      ],
     );
   }
 
@@ -236,22 +249,51 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          ListenableBuilder(
-            listenable: _chat,
-            builder: (context, _) => _chat.turns.isEmpty
-                ? const SizedBox.shrink()
-                : ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 220),
-                    child: ListView(
-                      key: const ValueKey('voice-chat'),
-                      controller: _scroll,
-                      shrinkWrap: true,
-                      children: [
-                        for (final turn in _chat.turns)
-                          _bubble(turn, hw, scheme),
-                      ],
+          Row(
+            key: const ValueKey('assistant-header'),
+            children: [
+              const AssistantAvatar(size: 40),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      s.assistantName,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  ),
+                    Text(
+                      s.assistantRole,
+                      style: TextStyle(fontSize: 12, color: hw.muted),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          // Flexible: màn hình thấp (hoặc đang mở bàn phím) thì phần tin nhắn
+          // co lại, các nút vẫn nằm trọn trong khung.
+          Flexible(
+            child: ListenableBuilder(
+              listenable: _chat,
+              builder: (context, _) => _chat.turns.isEmpty
+                  ? const SizedBox.shrink()
+                  : ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 220),
+                      child: ListView(
+                        key: const ValueKey('voice-chat'),
+                        controller: _scroll,
+                        shrinkWrap: true,
+                        children: [
+                          for (final turn in _chat.turns)
+                            _bubble(turn, hw, scheme),
+                        ],
+                      ),
+                    ),
+            ),
           ),
           const SizedBox(height: 10),
           Text(status, style: Theme.of(context).textTheme.titleMedium),

@@ -284,7 +284,12 @@ class AppStrings {
   String get locationUnavailable => isVi
       ? 'Chưa lấy được vị trí của bạn. Bật quyền vị trí rồi thử lại.'
       : 'Could not get your location. Allow location access and try again.';
-  String get voiceTooltip => isVi ? 'Ra lệnh bằng giọng nói' : 'Voice command';
+  String get voiceTooltip =>
+      isVi ? 'Trợ lý AI HeatWatch' : 'HeatWatch AI assistant';
+  String get assistantName => isVi ? 'Trợ lý AI HeatWatch' : 'HeatWatch AI assistant';
+  String get assistantRole => isVi
+      ? 'Tìm đường tránh mưa, dẫn đường, xem thời tiết'
+      : 'Rain-safe routes, navigation and weather';
   String get voiceListening => isVi ? 'Đang nghe…' : 'Listening…';
   String get voiceHint => isVi
       ? 'Ví dụ: "Tìm đường tránh mưa đến chợ Bến Thành", "Thời tiết ở Đà Lạt", "Mở cảnh báo".'

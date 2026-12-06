@@ -15,6 +15,7 @@ import '../services/notify_links.dart';
 import '../services/user_location_service.dart';
 import '../services/voice_io.dart';
 import '../theme/app_theme.dart';
+import '../widgets/assistant_avatar.dart';
 import '../widgets/dashboard_widgets.dart';
 import '../widgets/navigation_banner.dart';
 import '../widgets/notify_consent.dart';
@@ -1030,7 +1031,11 @@ class _DashboardScreenState extends State<DashboardScreen>
         key: const ValueKey('voice-assistant'),
         tooltip: s.voiceTooltip,
         onPressed: _openVoiceAssistant,
-        child: const Icon(Icons.mic),
+        shape: const CircleBorder(),
+        backgroundColor: Colors.transparent,
+        foregroundColor: Colors.white,
+        elevation: 6,
+        child: const AssistantAvatar(showMic: true),
       ),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
