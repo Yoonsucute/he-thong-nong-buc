@@ -137,7 +137,9 @@ class DeviceVoiceIO implements VoiceIO {
           IosTextToSpeechAudioMode.voicePrompt,
         );
       }
-      if (fresh) await _useFemaleVoice(tts);
+      // Đọc bằng giọng đúng tiếng của câu trả lời: người dùng nói tiếng Việt
+      // thì trợ lý đáp và đọc tiếng Việt, nói tiếng Anh thì đọc tiếng Anh.
+      if (!await _useVoiceFor(tts, looksEnglish(text) ? 'en' : 'vi')) return;
       await tts.setSpeechRate(kIsWeb ? speechRateWeb : speechRateDevice);
       await tts.setPitch(pitch);
       // Chờ đọc xong mới trả về: trợ lý hỏi lại rồi mới bật micro, để micro
@@ -159,15 +161,51 @@ class DeviceVoiceIO implements VoiceIO {
   static const speechRateWeb = 1.05;
   static const speechRateDevice = 0.52;
 
-  Future<void> _useFemaleVoice(FlutterTts tts) async {
-    await tts.setLanguage('vi-VN');
-    try {
-      final voices = await tts.getVoices;
-      final voice = pickFemaleVietnameseVoice(voices is List ? voices : []);
-      if (voice != null) await tts.setVoice(voice);
-    } catch (_) {
-      // Không đọc được danh sách giọng: dùng giọng tiếng Việt mặc định.
+  /// Giọng đã chọn cho từng tiếng ('vi', 'en'); null = máy không có giọng
+  /// tiếng đó. Chỉ ghi nhớ khi đã đọc được danh sách giọng.
+  final _voiceFor = <String, Map<String, String>?>{};
+  String? _activeLanguage;
+
+  /// Đặt giọng nữ cho tiếng [language]. Trả về false khi máy có danh sách
+  /// giọng nhưng không có giọng tiếng đó: thà chỉ hiện chữ còn hơn để giọng
+  /// tiếng Anh đọc sai câu tiếng Việt.
+  Future<bool> _useVoiceFor(FlutterTts tts, String language) async {
+    if (!_voiceFor.containsKey(language)) {
+      final voices = await _voices(tts);
+      if (voices.isEmpty) {
+        // Không đọc được danh sách giọng: đặt ngôn ngữ, để máy tự chọn giọng.
+        if (_activeLanguage != language) {
+          await tts.setLanguage(language == 'en' ? 'en-US' : 'vi-VN');
+          _activeLanguage = language;
+        }
+        return true;
+      }
+      _voiceFor[language] = pickVoice(voices, language);
+      _activeLanguage = null;
     }
+    final voice = _voiceFor[language];
+    if (voice == null) return false;
+    if (_activeLanguage != language) {
+      await tts.setLanguage(voice['locale']!);
+      await tts.setVoice(voice);
+      _activeLanguage = language;
+    }
+    return true;
+  }
+
+  /// Danh sách giọng của máy. Chrome nạp giọng chậm: lần hỏi đầu thường trả về
+  /// danh sách rỗng, nên trên web hỏi lại trong khoảng 2 giây.
+  Future<List<dynamic>> _voices(FlutterTts tts) async {
+    for (var attempt = 0; attempt < (kIsWeb ? 10 : 1); attempt++) {
+      try {
+        final voices = await tts.getVoices;
+        if (voices is List && voices.isNotEmpty) return voices;
+      } catch (_) {
+        return const [];
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    return const [];
   }
 
   @override
@@ -233,4 +271,97 @@ Map<String, String>? pickFemaleVietnameseVoice(List<dynamic> voices) {
     }
   }
   return best;
+}
+
+
+/// Giọng cho tiếng [language] ('vi' hoặc 'en'): ưu tiên giọng nữ; máy chỉ có
+/// giọng nam (ví dụ Windows chỉ cài "Microsoft An") thì vẫn dùng giọng đó.
+Map<String, String>? pickVoice(List<dynamic> voices, String language) {
+  if (language == 'vi') {
+    return pickFemaleVietnameseVoice(voices) ?? _anyVoice(voices, 'vi');
+  }
+  return pickFemaleEnglishVoice(voices) ?? _anyVoice(voices, 'en');
+}
+
+Map<String, String>? _anyVoice(List<dynamic> voices, String language) {
+  for (final raw in voices) {
+    if (raw is! Map) continue;
+    final name = '${raw['name'] ?? ''}';
+    final locale = '${raw['locale'] ?? raw['lang'] ?? ''}';
+    if (name.isNotEmpty && locale.toLowerCase().startsWith(language)) {
+      return {'name': name, 'locale': locale};
+    }
+  }
+  return null;
+}
+
+/// Giọng nữ tiếng Anh: Windows "Zira"/"Aria"/"Jenny", Mac/iPhone "Samantha",
+/// Chrome "Google US English", Android "en-us-x-…" giọng nữ. Ưu tiên en-US.
+Map<String, String>? pickFemaleEnglishVoice(List<dynamic> voices) {
+  const female = [
+    'zira',
+    'aria',
+    'jenny',
+    'michelle',
+    'samantha',
+    'karen',
+    'moira',
+    'tessa',
+    'google us english',
+    'google uk english female',
+    'en-us-x-sfg',
+    'en-us-x-tpc',
+    'en-us-x-iob',
+  ];
+  const male = ['david', 'mark', 'guy', 'daniel', 'alex', 'fred', 'male'];
+  Map<String, String>? best;
+  var bestScore = -1;
+  for (final raw in voices) {
+    if (raw is! Map) continue;
+    final name = '${raw['name'] ?? ''}';
+    final locale = '${raw['locale'] ?? raw['lang'] ?? ''}';
+    final key = name.toLowerCase();
+    final lang = locale.toLowerCase().replaceAll('_', '-');
+    if (name.isEmpty || !lang.startsWith('en')) continue;
+    final gender = '${raw['gender'] ?? ''}'.toLowerCase();
+    final isFemale = gender == 'female' || female.any(key.contains);
+    if (gender == 'male' || (!isFemale && male.any(key.contains))) continue;
+    if (!isFemale) continue;
+    var score = 1;
+    if (lang == 'en-us') score += 2;
+    if (key.contains('natural') || key.contains('online')) score += 1;
+    if (score > bestScore) {
+      bestScore = score;
+      best = {'name': name, 'locale': locale};
+    }
+  }
+  return best;
+}
+
+final _englishHints = RegExp(
+  r"\b(the|to|in|at|is|it|its|what|whats|where|which|who|how|show|open|find|"
+  r"route|directions?|navigate|weather|hello|hi|hey|thanks?|map|alerts?|"
+  r"settings?|raining|rain|temperature|from|me|my|please|can|could|you|your|"
+  r"i|am|are|was|hottest|hot|station|stations|go|get|take|stop|start|yes|no|"
+  r"okay|cancel|help|now|today|tomorrow|there|here|far|left|right|turn|next|"
+  r"again|another|sorry|checking|don't|isn't|i'm|let's)\b",
+);
+final _vietnameseHints = RegExp(
+  r'\b(toi|minh|ban|cho|den|di|duong|nao|gi|khong|ko|co|o|tai|tu|xem|mo|'
+  r'tim|tram|nong|mua|thoi tiet|bao nhieu|bao xa|dau|nhe|nha|oi|la|cua|voi|'
+  r'giup|chao|xin|cam on|duoc|roi|sao|may|gio|hom nay|ngay mai|dan|dung|tat|'
+  r'bat|nhat|nhu|the nao|vay|canh bao|cai dat|ban do|nhiet do|re|trai|phai|'
+  r'tiep|nua|khac|dinh vi|vi tri|bay gio)\b',
+);
+
+/// Câu tiếng Anh: không có chữ có dấu và nhiều từ tiếng Anh hơn từ tiếng
+/// Việt không dấu. Dùng để chọn giọng đọc đúng tiếng của câu.
+bool looksEnglish(String text) {
+  final hasNonAscii = text.runes.any(
+    (c) => c > 0x7F && !(c >= 0x2000 && c <= 0x206F),
+  );
+  if (hasNonAscii) return false;
+  final plain = text.toLowerCase();
+  return _englishHints.allMatches(plain).length >
+      _vietnameseHints.allMatches(plain).length;
 }

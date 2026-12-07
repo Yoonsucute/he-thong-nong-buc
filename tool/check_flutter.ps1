@@ -25,7 +25,16 @@ try {
         'test' { & $flutterCommand test --no-pub }
         'web-location-test' { & $flutterCommand test --no-pub --platform chrome test/location_web.dart }
         # CanvasKit đóng gói kèm bản build, không phải tải từ CDN khi mở app.
-        'web' { & $flutterCommand build web --release --no-pub --no-web-resources-cdn --no-wasm-dry-run }
+        'web' {
+            & $flutterCommand build web --release --no-pub --no-web-resources-cdn --no-wasm-dry-run
+            # Bộ nhớ đệm build cũ có thể bỏ sót plugin web (micro, giọng đọc):
+            # bản web thiếu nhận dạng giọng nói thì xóa bộ nhớ đệm, build lại.
+            if ($LASTEXITCODE -eq 0 -and -not (Select-String -LiteralPath 'build\web\main.dart.js' -Pattern 'webkitSpeechRecognition' -SimpleMatch -Quiet)) {
+                Write-Host 'Ban web thieu plugin micro/giong doc: xoa .dart_tool\flutter_build va build lai.'
+                Remove-Item -Recurse -Force '.dart_tool\flutter_build'
+                & $flutterCommand build web --release --no-pub --no-web-resources-cdn --no-wasm-dry-run
+            }
+        }
         'apk' { & $flutterCommand build apk --debug --no-pub }
         'release-apk' { & $flutterCommand build apk --release --no-pub }
         'ui-apk' { & $flutterCommand build apk --debug --no-pub -t tool/ui_preview.dart }

@@ -306,6 +306,30 @@ class VoiceCorpusTests(unittest.TestCase):
             for key in ("origin", "destination", "place"):
                 self.assertLessEqual(len(result[key]), 120, text)
 
+    def test_replies_in_the_language_the_user_spoke(self):
+        """Người dùng nói tiếng nào thì trợ lý đáp tiếng đó (kể cả gõ không dấu)."""
+        vietnamese = ["trạm nào nóng nhất", "tram nao nong nhat", "ok", "mo ban do",
+                      "Hue co mua khong", "con bao xa", "duong khac", "xin chao",
+                      "goi dien cho me", "thoi tiet o Hue the nao", "cam on ban"]
+        english = ["hi", "hello", "hey", "which station is hottest", "open zalo", "yes",
+                   "is it raining in Hue", "how far", "another route", "thank you",
+                   "what is the weather in Hue"]
+        accents = set("ăâđêôơưáàảãạấầẩẫậắằẳẵặéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ")
+        failures = []
+        for text in vietnamese:
+            reply = va.parse_rules(text, {"stations": []})["reply"]
+            if not accents & set(reply.lower()):
+                failures.append(f"{text!r} cần trả lời tiếng Việt: {reply!r}")
+        for text in english:
+            reply = va.parse_rules(text, {"stations": []})["reply"]
+            if accents & set(reply.lower()):
+                failures.append(f"{text!r} cần trả lời tiếng Anh: {reply!r}")
+        self.assertFalse(failures, "\n" + "\n".join(failures))
+
+    def test_claude_prompt_mirrors_the_user_language(self):
+        self.assertIn("đúng ngôn ngữ người dùng vừa nói", va.SYSTEM_PROMPT)
+        self.assertNotIn('"reply" bằng tiếng Việt', va.SYSTEM_PROMPT)
+
     def test_replies_are_short_enough_to_speak(self):
         for text, _, _ in CASES:
             self.assertLessEqual(len(va.parse_rules(text)["reply"]), 220, text)

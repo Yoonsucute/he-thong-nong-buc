@@ -582,6 +582,70 @@ void main() {
       },
     );
 
+    test('this Windows PC: only Microsoft An still reads Vietnamese', () {
+      final windows = [
+        v('Microsoft David - English (United States)', 'en-US'),
+        v('Microsoft Zira - English (United States)', 'en-US'),
+        v('Microsoft Mark - English (United States)', 'en-US'),
+        v('Microsoft An - Vietnamese (Vietnam)', 'vi-VN'),
+      ];
+      expect(pickVoice(windows, 'vi')!['name'], startsWith('Microsoft An'));
+      expect(pickVoice(windows, 'en')!['name'], startsWith('Microsoft Zira'));
+      // Không có giọng tiếng Việt: không để giọng tiếng Anh đọc câu tiếng Việt.
+      expect(pickVoice(windows.take(3).toList(), 'vi'), isNull);
+    });
+
+    test('English replies use a female English voice', () {
+      expect(
+        pickFemaleEnglishVoice([
+          v('Google UK English Male', 'en-GB'),
+          v('Google US English', 'en-US'),
+        ])!['name'],
+        'Google US English',
+      );
+      expect(
+        pickFemaleEnglishVoice([
+          v('Microsoft Guy Online (Natural)', 'en-US'),
+          v('Microsoft Aria Online (Natural)', 'en-US'),
+        ])!['name'],
+        startsWith('Microsoft Aria'),
+      );
+      expect(
+        pickFemaleEnglishVoice([v('Samantha', 'en-US', 'female')])!['name'],
+        'Samantha',
+      );
+      expect(pickFemaleEnglishVoice([v('Microsoft David', 'en-US')]), isNull);
+      // Chỉ có giọng nam tiếng Anh thì vẫn đọc được câu tiếng Anh.
+      expect(
+        pickVoice([v('Microsoft David', 'en-US')], 'en')!['name'],
+        'Microsoft David',
+      );
+    });
+
+    test('reply language decides the voice', () {
+      const vietnamese = [
+        'Mình đây! Bạn cần gì nào?',
+        'Đang xem thời tiết ở Huế.',
+        'tram nao nong nhat',
+        'mo ban do',
+        'Hue co mua khong',
+        '',
+      ];
+      const english = [
+        'Hi! You can say: find a route to Ben Thanh Market.',
+        'Checking the weather in Hue.',
+        "I don't have any station readings yet.",
+        'Okay. Tell me whenever you need something.',
+        'Navigation isn\'t running. Where do you want to go?',
+      ];
+      for (final text in vietnamese) {
+        expect(looksEnglish(text), isFalse, reason: text);
+      }
+      for (final text in english) {
+        expect(looksEnglish(text), isTrue, reason: text);
+      }
+    });
+
     test('voice sounds a bit higher and livelier than default', () {
       expect(DeviceVoiceIO.pitch, greaterThan(1.0));
       expect(DeviceVoiceIO.pitch, lessThanOrEqualTo(1.3));

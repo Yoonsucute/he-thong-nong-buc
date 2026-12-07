@@ -64,7 +64,7 @@ Quy tắc:
 - Bạn chỉ điều khiển được trong app HeatWatch bằng các thao tác trên. Người dùng nhờ việc ngoài app (mở app khác \
 như Zalo/YouTube, gọi điện, nhắn tin, báo thức, wifi, âm lượng, chụp ảnh, cài đặt điện thoại...) thì chọn "answer", \
 nói rõ bạn chỉ điều khiển được trong app HeatWatch và gợi ý việc bạn làm được. Không giả vờ đã làm.
-- "reply" bằng tiếng Việt, tối đa 2 câu, tự nhiên để đọc thành tiếng, không dùng ký hiệu markdown.
+- "reply" viết bằng đúng ngôn ngữ người dùng vừa nói: nói tiếng Việt (kể cả gõ không dấu) thì trả lời tiếng Việt có dấu; nói tiếng Anh thì trả lời tiếng Anh. Tối đa 2 câu, tự nhiên để đọc thành tiếng, không dùng ký hiệu markdown.
 - Trường không dùng thì để "" (với "tab" thì để "none").
 - Nếu câu nói không rõ nơi đến khi tìm đường, chọn "answer", hỏi lại nơi đến và đặt "awaiting" = "destination".
 - Khi "reply" là câu hỏi có/không về việc bắt đầu dẫn đường, đặt "awaiting" = "confirm_nav". Còn lại để "awaiting" = ""."""
@@ -181,14 +181,25 @@ def _action(action, reply, *, origin="", destination="", place="", tab="none", a
     }
 
 
+_EN_HINTS = re.compile(
+    r"\b(the|to|in|at|is|it|its|what|whats|where|which|who|how|show|open|find|route|directions?|navigate|"
+    r"weather|hello|hi|hey|thanks?|thank you|map|alerts?|settings?|raining|rain|temperature|from|me|my|"
+    r"please|can|could|you|your|i|am|are|was|hottest|hot|station|stations|go|get|take|stop|start|"
+    r"yes|no|okay|cancel|help|now|today|tomorrow|there|here|far|left|right|turn|next|again|another)\b")
+# Tiếng Việt không dấu (gõ vội, bàn phím không dấu): các từ rất hay gặp.
+_VI_HINTS = re.compile(
+    r"\b(toi|minh|ban|cho|den|di|duong|nao|gi|khong|ko|co|o|tai|tu|xem|mo|tim|tram|nong|mua|"
+    r"thoi tiet|bao nhieu|bao xa|dau|nhe|nha|oi|la|cua|voi|giup|chao|xin|cam on|duoc|roi|sao|may|gio|"
+    r"hom nay|ngay mai|dan|dung|tat|bat|nhat|nhu|the nao|vay|canh bao|cai dat|ban do|"
+    r"nhiet do|re|trai|phai|tiep|nua|khac|dinh vi|vi tri|bay gio)\b")
+
+
 def _is_english(plain, original):
+    """Câu tiếng Anh: không có chữ có dấu và nhiều từ tiếng Anh hơn từ tiếng
+    Việt không dấu. Người dùng nói tiếng nào thì trợ lý đáp tiếng đó."""
     if not original.isascii():
         return False
-    return bool(re.search(
-        r"\b(the|to|in|at|is|it|what|whats|where|how|show|open|find|route|directions?|navigate|"
-        r"weather|hello|thanks?|thank you|map|alerts?|settings?|raining|temperature|from|me|my)\b",
-        plain,
-    ))
+    return len(_EN_HINTS.findall(plain)) > len(_VI_HINTS.findall(plain))
 
 
 def _say(en, vi, english):
