@@ -3,6 +3,8 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
+import 'cloud_audio.dart';
+
 /// Micro và loa của trợ lý: nhận dạng giọng nói tiếng Việt và đọc câu trả lời.
 abstract class VoiceIO {
   /// Bắt đầu nghe. [onWords] nhận chữ nhận dạng được; `done` = true khi
@@ -139,13 +141,21 @@ class DeviceVoiceIO implements VoiceIO {
       }
       // Đọc bằng giọng đúng tiếng của câu trả lời: người dùng nói tiếng Việt
       // thì trợ lý đáp và đọc tiếng Việt, nói tiếng Anh thì đọc tiếng Anh.
-      if (!await _useVoiceFor(tts, looksEnglish(text) ? 'en' : 'vi')) return;
-      await tts.setSpeechRate(kIsWeb ? speechRateWeb : speechRateDevice);
-      await tts.setPitch(pitch);
+      final language = looksEnglish(text) ? 'en' : 'vi';
       // Chờ đọc xong mới trả về: trợ lý hỏi lại rồi mới bật micro, để micro
       // không nghe lẫn giọng của chính app.
       await tts.awaitSpeakCompletion(true);
       await tts.stop();
+      stopAudio();
+      if (!await _useVoiceFor(tts, language, femaleOnly: _cloud)) {
+        // Trình duyệt không có giọng nữ tiếng này (Chrome trên Windows chỉ có
+        // David, Zira tiếng Anh): đọc bằng giọng HoaiMy tạo ở máy chủ.
+        if (await _speakFromServer(text, language)) return;
+        // Máy chủ không đọc được: dùng giọng bất kỳ của tiếng đó nếu có.
+        if (!await _useVoiceFor(tts, language, femaleOnly: false)) return;
+      }
+      await tts.setSpeechRate(kIsWeb ? speechRateWeb : speechRateDevice);
+      await tts.setPitch(pitch);
       // Máy không có giọng đọc có thể không bao giờ báo xong: đặt giới hạn.
       await tts
           .speak(text)
@@ -161,34 +171,55 @@ class DeviceVoiceIO implements VoiceIO {
   static const speechRateWeb = 1.05;
   static const speechRateDevice = 0.52;
 
-  /// Giọng đã chọn cho từng tiếng ('vi', 'en'); null = máy không có giọng
-  /// tiếng đó. Chỉ ghi nhớ khi đã đọc được danh sách giọng.
-  final _voiceFor = <String, Map<String, String>?>{};
-  String? _activeLanguage;
+  /// Địa chỉ tải câu trả lời đã đọc thành tiếng từ máy chủ (`/api/tts`),
+  /// dùng trên web khi trình duyệt không có giọng nữ đúng tiếng.
+  String Function(String text, String language)? cloudVoiceUrl;
+  bool get _cloud => cloudAudioSupported && cloudVoiceUrl != null;
 
-  /// Đặt giọng nữ cho tiếng [language]. Trả về false khi máy có danh sách
-  /// giọng nhưng không có giọng tiếng đó: thà chỉ hiện chữ còn hơn để giọng
-  /// tiếng Anh đọc sai câu tiếng Việt.
-  Future<bool> _useVoiceFor(FlutterTts tts, String language) async {
-    if (!_voiceFor.containsKey(language)) {
-      final voices = await _voices(tts);
+  Future<bool> _speakFromServer(String text, String language) async {
+    final url = cloudVoiceUrl?.call(text, language);
+    if (url == null || !cloudAudioSupported) return false;
+    // Máy chủ cần vài giây để tạo giọng, cộng thời gian đọc câu.
+    return playAudioUrl(url, timeout: Duration(seconds: 15 + text.length ~/ 8));
+  }
+
+  /// Giọng đã chọn cho từng tiếng ('vi', 'en', chỉ giọng nữ hay giọng bất
+  /// kỳ); null = máy không có giọng như vậy.
+  final _voiceFor = <String, Map<String, String>?>{};
+  List<dynamic>? _voiceList;
+  String? _activeVoice;
+
+  /// Đặt giọng cho tiếng [language]. Trả về false khi máy có danh sách giọng
+  /// nhưng không có giọng hợp: thà chỉ hiện chữ còn hơn để giọng tiếng Anh
+  /// đọc sai câu tiếng Việt. [femaleOnly]: chỉ nhận giọng nữ (trên web, giọng
+  /// khác thì để máy chủ đọc bằng giọng nữ).
+  Future<bool> _useVoiceFor(
+    FlutterTts tts,
+    String language, {
+    required bool femaleOnly,
+  }) async {
+    final key = femaleOnly ? '$language-female' : language;
+    if (!_voiceFor.containsKey(key)) {
+      final voices = _voiceList ??= await _voices(tts);
       if (voices.isEmpty) {
+        if (femaleOnly) return false;
         // Không đọc được danh sách giọng: đặt ngôn ngữ, để máy tự chọn giọng.
-        if (_activeLanguage != language) {
+        if (_activeVoice != language) {
           await tts.setLanguage(language == 'en' ? 'en-US' : 'vi-VN');
-          _activeLanguage = language;
+          _activeVoice = language;
         }
         return true;
       }
-      _voiceFor[language] = pickVoice(voices, language);
-      _activeLanguage = null;
+      _voiceFor[key] = femaleOnly
+          ? pickFemaleVoice(voices, language)
+          : pickVoice(voices, language);
     }
-    final voice = _voiceFor[language];
+    final voice = _voiceFor[key];
     if (voice == null) return false;
-    if (_activeLanguage != language) {
+    if (_activeVoice != voice['name']) {
       await tts.setLanguage(voice['locale']!);
       await tts.setVoice(voice);
-      _activeLanguage = language;
+      _activeVoice = voice['name'];
     }
     return true;
   }
@@ -210,6 +241,7 @@ class DeviceVoiceIO implements VoiceIO {
 
   @override
   Future<void> stopSpeaking() async {
+    stopAudio();
     try {
       await _tts?.stop();
     } catch (_) {}
@@ -273,14 +305,16 @@ Map<String, String>? pickFemaleVietnameseVoice(List<dynamic> voices) {
   return best;
 }
 
+/// Giọng nữ cho tiếng [language] ('vi' hoặc 'en'), hoặc null.
+Map<String, String>? pickFemaleVoice(List<dynamic> voices, String language) =>
+    language == 'vi'
+    ? pickFemaleVietnameseVoice(voices)
+    : pickFemaleEnglishVoice(voices);
 
 /// Giọng cho tiếng [language] ('vi' hoặc 'en'): ưu tiên giọng nữ; máy chỉ có
 /// giọng nam (ví dụ Windows chỉ cài "Microsoft An") thì vẫn dùng giọng đó.
 Map<String, String>? pickVoice(List<dynamic> voices, String language) {
-  if (language == 'vi') {
-    return pickFemaleVietnameseVoice(voices) ?? _anyVoice(voices, 'vi');
-  }
-  return pickFemaleEnglishVoice(voices) ?? _anyVoice(voices, 'en');
+  return pickFemaleVoice(voices, language) ?? _anyVoice(voices, language);
 }
 
 Map<String, String>? _anyVoice(List<dynamic> voices, String language) {

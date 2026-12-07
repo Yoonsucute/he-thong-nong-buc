@@ -622,6 +622,49 @@ void main() {
       );
     });
 
+    test('Chrome on Windows has no female voice: the server reads instead', () {
+      final chrome = [
+        v('Microsoft David - English (United States)', 'en-US'),
+        v('Microsoft Zira - English (United States)', 'en-US'),
+        v('Google US English', 'en-US'),
+        v('Google Deutsch', 'de-DE'),
+      ];
+      expect(pickFemaleVoice(chrome, 'vi'), isNull);
+      expect(
+        pickFemaleVoice(chrome, 'en')!['name'],
+        startsWith('Microsoft Zira'),
+      );
+      // Edge có HoaiMy: đọc ngay trên trình duyệt, không cần máy chủ.
+      expect(
+        pickFemaleVoice([
+          v('Microsoft An - Vietnamese (Vietnam)', 'vi-VN'),
+          v(
+            'Microsoft HoaiMy Online (Natural) - Vietnamese (Vietnam)',
+            'vi-VN',
+          ),
+        ], 'vi')!['name'],
+        startsWith('Microsoft HoaiMy'),
+      );
+      // Chỉ có giọng nam "An": giọng nữ để máy chủ đọc.
+      expect(
+        pickFemaleVoice([v('Microsoft An - Vietnamese', 'vi-VN')], 'vi'),
+        isNull,
+      );
+    });
+
+    test('server voice address carries the sentence and its language', () {
+      final api = ApiService(baseUrl: 'http://127.0.0.1:5000');
+      final url = Uri.parse(
+        api.voiceUrl('Chào buổi tối! Bạn cần gì & ở đâu?', 'vi'),
+      );
+      expect(url.origin, 'http://127.0.0.1:5000');
+      expect(url.path, '/api/tts');
+      expect(url.queryParameters, {
+        'text': 'Chào buổi tối! Bạn cần gì & ở đâu?',
+        'lang': 'vi',
+      });
+    });
+
     test('reply language decides the voice', () {
       const vietnamese = [
         'Mình đây! Bạn cần gì nào?',

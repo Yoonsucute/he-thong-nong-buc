@@ -13,6 +13,7 @@ from flask import Flask, Response, jsonify, render_template, request, stream_wit
 from flask_cors import CORS
 import pymysql
 try:
+    from .cloud_voice import bp as voice_api, start_warm_up as start_voice_warm_up
     from .admin_auth import admin_required, init_admin_auth
     from .alerts_notifier import dispatch_alert_async, health_advisory
     from .env_file import load_env_file
@@ -22,6 +23,7 @@ try:
     from .voice_assistant import bp as assistant_api
     from .weather import weather_api
 except ImportError:
+    from cloud_voice import bp as voice_api, start_warm_up as start_voice_warm_up
     from admin_auth import admin_required, init_admin_auth
     from alerts_notifier import dispatch_alert_async, health_advisory
     from env_file import load_env_file
@@ -41,6 +43,7 @@ app.config["TEMPLATES_AUTO_RELOAD"] = True
 init_admin_auth(app)
 app.register_blueprint(weather_api)
 app.register_blueprint(assistant_api)
+app.register_blueprint(voice_api)
 app.register_blueprint(notify_api)
 app.logger.setLevel(os.getenv("LOG_LEVEL", "INFO"))
 app.json.ensure_ascii = False
@@ -1144,4 +1147,5 @@ if __name__ == "__main__":
     start_mqtt()
     start_virtual_devices()
     start_notify_bots(app.logger)
+    start_voice_warm_up(app.logger)
     app.run(host="0.0.0.0", port=int(os.getenv("PORT", "5000")), debug=os.getenv("FLASK_DEBUG", "0")=="1", use_reloader=False, threaded=True)

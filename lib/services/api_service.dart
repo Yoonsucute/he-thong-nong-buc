@@ -220,6 +220,12 @@ class ApiService {
         .toList();
   }
 
+  /// Địa chỉ file âm thanh câu [text] do máy chủ đọc bằng giọng nữ tiếng
+  /// [language] ('vi'/'en'): dùng khi trình duyệt không có giọng tiếng Việt.
+  String voiceUrl(String text, String language) => Uri.parse(
+    '$baseUrl/api/tts',
+  ).replace(queryParameters: {'text': text, 'lang': language}).toString();
+
   /// Gửi câu nói đã nhận dạng cho trợ lý; máy chủ trả về một thao tác.
   Future<AssistantCommand> assistant(
     String text, {

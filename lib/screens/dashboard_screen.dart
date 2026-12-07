@@ -118,6 +118,9 @@ class _DashboardScreenState extends State<DashboardScreen>
   void initState() {
     super.initState();
     _api = widget.api ?? ApiService();
+    // Trình duyệt không có giọng tiếng Việt thì máy chủ đọc thay.
+    DeviceVoiceIO.instance.cloudVoiceUrl = (text, language) =>
+        _api.voiceUrl(text, language);
     _ownsApi = widget.api == null;
     WidgetsBinding.instance.addObserver(this);
     _load();
