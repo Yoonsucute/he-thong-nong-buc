@@ -420,6 +420,24 @@ class AppStrings {
         : 'Found a $km km route, about $minutes minutes.$rainText Start navigation?';
   }
 
+  /// Tóm tắt tuyến cho chuyến đi sau (giờ khởi hành người dùng nói).
+  String navScheduled(RainRoute route, DateTime departure) {
+    final km = route.distanceKm.toStringAsFixed(1);
+    final minutes = (route.durationSeconds / 60).round().clamp(1, 100000);
+    final at =
+        '${departure.hour.toString().padLeft(2, '0')}:'
+        '${departure.minute.toString().padLeft(2, '0')}';
+    final rain = route.peakRain;
+    final rainText = rain == null
+        ? ''
+        : isVi
+        ? ' Lúc đó khả năng mưa cao nhất ${rain.round()}%.'
+        : ' Highest chance of rain then ${rain.round()}%.';
+    return isVi
+        ? 'Tìm được tuyến khởi hành lúc $at: ${km.replaceAll('.', ',')} km, khoảng $minutes phút.$rainText Đến giờ bạn nói "bắt đầu dẫn đường" nhé.'
+        : 'Found a route leaving at $at: $km km, about $minutes minutes.$rainText Say "start navigation" when it is time.';
+  }
+
   String navAlternative(RainRoute route) {
     final km = route.distanceKm.toStringAsFixed(1);
     final minutes = (route.durationSeconds / 60).round().clamp(1, 100000);
@@ -720,7 +738,14 @@ class AppStrings {
       isVi ? 'Chọn giờ khởi hành' : 'Schedule departure';
   String get leaveNow => isVi ? 'Đi ngay' : 'Leave now';
   String get deviceTime => isVi ? 'Giờ trên thiết bị' : 'Device time';
-  String get chooseDateTime => isVi ? 'Chọn ngày giờ' : 'Pick date & time';
+  String get chooseDateTime =>
+      isVi ? 'Chọn giờ khởi hành' : 'Pick departure time';
+  String get departureWithin5h => isVi
+      ? 'Chỉ chọn được trong 5 giờ tới (dự báo LSTM có 5 giờ).'
+      : 'Within the next 5 hours only (the LSTM forecast covers 5 hours).';
+  String departureTooLate(String until) => isVi
+      ? 'Giờ khởi hành phải trong 5 giờ tới, tức là trước $until.'
+      : 'Departure must be within the next 5 hours, before $until.';
   String get findRoute => isVi ? 'Tìm đường' : 'Find route';
   String get findingRoute => isVi ? 'Đang tìm…' : 'Searching…';
   String get clearRoute => isVi ? 'Xóa tuyến' : 'Clear';

@@ -209,6 +209,7 @@ Map<String, Object?> command(
   String tab = 'none',
   String reply = 'Được.',
   String awaiting = '',
+  int departMinutes = 0,
 }) => {
   'action': action,
   'origin': origin,
@@ -217,6 +218,7 @@ Map<String, Object?> command(
   'tab': tab,
   'reply': reply,
   'awaiting': awaiting,
+  'depart_minutes': departMinutes,
   'source': 'rules',
 };
 
@@ -2378,6 +2380,159 @@ void main() {
       matching: find.byType(Row),
     );
     expect(mine, findsNothing);
+  });
+
+  group('departure time (5-hour LSTM forecast)', () {
+    test('the command carries the departure, clamped to 5 hours', () {
+      AssistantCommand parse(Object? minutes) => AssistantCommand.fromJson({
+        ...command('rain_route', destination: 'Huế'),
+        'depart_minutes': minutes,
+      });
+      final now = DateTime(2026, 12, 7, 13, 10);
+      expect(parse(90).departMinutes, 90);
+      expect(parse(90).departureFrom(now), DateTime(2026, 12, 7, 14, 40));
+      expect(parse('45').departMinutes, 45);
+      expect(parse(0).departureFrom(now), isNull);
+      expect(parse(2).departureFrom(now), isNull);
+      expect(parse(null).departMinutes, 0);
+      expect(parse(-30).departMinutes, 0);
+      expect(parse(999).departMinutes, AssistantCommand.maxDepartMinutes);
+      expect(parse(double.nan).departMinutes, 0);
+      expect(
+        AssistantCommand.fromJson(
+          command('answer', awaiting: 'departure'),
+        ).awaiting,
+        'departure',
+      );
+    });
+
+    test('while asking the time again, the trip is remembered', () {
+      final chat = AssistantConversation();
+      chat.addAssistant(
+        'Mình chỉ dự báo được trong 5 giờ tới…',
+        awaiting: 'departure',
+        trip: {'origin': '', 'destination': 'Bình Dương'},
+      );
+      expect(chat.trip, {'origin': '', 'destination': 'Bình Dương'});
+      // Nhắc lại câu hỏi vẫn giữ chuyến đi.
+      chat.addAssistant('Bạn muốn đi lúc mấy giờ?', awaiting: 'departure');
+      expect(chat.trip?['destination'], 'Bình Dương');
+      chat.addAssistant('Đang tìm đường.');
+      expect(chat.trip, isNull);
+      expect(chat.awaiting, '');
+    });
+
+    test('a picked clock time must be within the next 5 hours', () {
+      final now = DateTime(2026, 12, 7, 21, 0);
+      expect(
+        departureFromClock(const TimeOfDay(hour: 23, minute: 30), now),
+        DateTime(2026, 12, 7, 23, 30),
+      );
+      // Qua nửa đêm: ngày mai.
+      expect(
+        departureFromClock(const TimeOfDay(hour: 1, minute: 45), now),
+        DateTime(2026, 12, 8, 1, 45),
+      );
+      expect(
+        departureFromClock(const TimeOfDay(hour: 2, minute: 30), now),
+        isNull,
+      );
+      // Giờ đã qua: là ngày mai, quá 5 giờ.
+      expect(
+        departureFromClock(const TimeOfDay(hour: 20, minute: 0), now),
+        isNull,
+      );
+      expect(
+        departureFromClock(const TimeOfDay(hour: 21, minute: 0), now),
+        now,
+      );
+      expect(departureLimitLabel(now), '02:00');
+    });
+
+    testWidgets('"lúc 3 giờ chiều" picks the time and searches by itself', (
+      tester,
+    ) async {
+      mockLocation(tester, at(0, 0));
+      final before = DateTime.now();
+      final run = await runOnDashboard(
+        tester,
+        [
+          command(
+            'rain_route',
+            destination: 'chợ Bến Thành',
+            reply: 'Đang tìm đường, khởi hành lúc 15:00.',
+            departMinutes: 90,
+          ),
+        ],
+        say: ['tìm đường đến chợ Bến Thành lúc 3 giờ chiều'],
+        plans: [navPlan()],
+      );
+      // Người dùng không bấm gì: app tự gửi giờ khởi hành khi tìm đường.
+      final route = run.routeRequests.single;
+      final departure = DateTime.parse(route.queryParameters['departure']!);
+      expect(departure.difference(before).inMinutes, inInclusiveRange(89, 91));
+      expect(find.text('Tuyến phù hợp nhất'), findsOneWidget);
+      expect(find.byKey(const ValueKey('departure-limit')), findsOneWidget);
+      // Đi sau: không hỏi "bắt đầu dẫn đường không", chỉ tóm tắt tuyến.
+      final said = run.voice.log.where((l) => l.contains('khởi hành lúc'));
+      expect(said, isNotEmpty);
+      expect(said.last, contains('Đến giờ bạn nói "bắt đầu dẫn đường" nhé.'));
+      expect(find.byType(VoiceAssistantSheet), findsNothing);
+      expect(find.byKey(const ValueKey('navigation-banner')), findsNothing);
+    });
+
+    testWidgets('a time too far away asks again, then only the time is needed', (
+      tester,
+    ) async {
+      mockLocation(tester, at(0, 0));
+      final run = await runOnDashboard(
+        tester,
+        [
+          command(
+            'answer',
+            destination: 'chợ Bến Thành',
+            reply:
+                'Mình chỉ dự báo được mưa và nắng nóng trong 5 giờ tới. Bạn muốn đi lúc mấy giờ?',
+            awaiting: 'departure',
+          ),
+          command(
+            'rain_route',
+            destination: 'chợ Bến Thành',
+            reply: 'Đang tìm đường, khởi hành lúc 15:00.',
+            departMinutes: 60,
+          ),
+        ],
+        say: ['tìm đường đến chợ Bến Thành lúc 9 giờ tối', '3 giờ chiều'],
+        plans: [navPlan()],
+      );
+      expect(run.asked.last['context']['awaiting'], 'departure');
+      expect(run.asked.last['context']['trip'], {
+        'origin': '',
+        'destination': 'chợ Bến Thành',
+      });
+      expect(run.routeRequests, hasLength(1));
+      expect(
+        run.routeRequests.single.queryParameters['departure'],
+        isNot('now'),
+      );
+    });
+
+    testWidgets('leaving now still asks to start navigation', (tester) async {
+      mockLocation(tester, at(0, 0));
+      final run = await runOnDashboard(
+        tester,
+        [command('rain_route', destination: 'chợ Bến Thành')],
+        say: ['tìm đường đến chợ Bến Thành'],
+        plans: [navPlan()],
+      );
+      expect(run.routeRequests.single.queryParameters['departure'], 'now');
+      expect(
+        run.voice.log.where((l) => l.contains('bắt đầu dẫn đường không')),
+        isNotEmpty,
+      );
+      // Hỏi xong thì mở trợ lý nghe câu trả lời.
+      expect(find.byType(VoiceAssistantSheet), findsOneWidget);
+    });
   });
 
   testWidgets('nav_start without any route says to find one first', (

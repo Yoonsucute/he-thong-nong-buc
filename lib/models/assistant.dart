@@ -27,6 +27,7 @@ class AssistantCommand {
     this.place = '',
     this.tab = '',
     this.awaiting = '',
+    this.departMinutes = 0,
     this.fromAi = false,
   });
 
@@ -49,6 +50,17 @@ class AssistantCommand {
   /// hoặc "confirm_nav" (có bắt đầu dẫn đường không). Rỗng nếu không hỏi.
   final String awaiting;
 
+  /// Số phút từ lúc trợ lý trả lời đến giờ khởi hành người dùng nói ("lúc 3
+  /// giờ chiều", "30 phút nữa"); 0 = đi ngay. Tối đa [maxDepartMinutes].
+  final int departMinutes;
+
+  /// Dự báo mưa, nóng (LSTM) chỉ có cho 5 giờ tới.
+  static const maxDepartMinutes = 300;
+
+  /// Giờ khởi hành tính từ [now], hoặc null nếu đi ngay.
+  DateTime? departureFrom(DateTime now) =>
+      departMinutes > 2 ? now.add(Duration(minutes: departMinutes)) : null;
+
   /// true khi Claude hiểu câu nói, false khi máy chủ dùng bộ luật có sẵn.
   final bool fromAi;
 
@@ -66,13 +78,18 @@ class AssistantCommand {
     'reroute': AssistantAction.reroute,
   };
 
-  static const awaitingValues = {'', 'destination', 'confirm_nav'};
+  /// "departure": trợ lý vừa hỏi lại giờ khởi hành (giờ đã nói quá 5 giờ).
+  static const awaitingValues = {'', 'destination', 'confirm_nav', 'departure'};
 
   static AssistantCommand fromJson(Map<String, dynamic> json) {
     String text(String key) => (json[key] ?? '').toString().trim();
     final action = _actions[text('action')];
     if (action == null) throw const FormatException('unknown action');
     final awaiting = text('awaiting');
+    final rawDepart = json['depart_minutes'];
+    final depart = rawDepart is num && rawDepart.isFinite
+        ? rawDepart.round()
+        : int.tryParse(text('depart_minutes')) ?? 0;
     return AssistantCommand(
       action: action,
       reply: text('reply'),
@@ -81,6 +98,7 @@ class AssistantCommand {
       place: text('place'),
       tab: text('tab'),
       awaiting: awaitingValues.contains(awaiting) ? awaiting : '',
+      departMinutes: depart.clamp(0, maxDepartMinutes),
       fromAi: text('source') == 'claude',
     );
   }
@@ -112,16 +130,22 @@ class AssistantConversation extends ChangeNotifier {
   final DateTime Function() _clock;
   final List<ChatTurn> _turns = [];
   String _awaiting = '';
+  Map<String, String>? _trip;
   DateTime? _lastAt;
 
   List<ChatTurn> get turns => List.unmodifiable(_turns);
   String get awaiting => _awaiting;
+
+  /// Chuyến đi đang chờ người dùng nói lại giờ khởi hành (nơi đi, nơi đến),
+  /// để lượt sau chỉ cần nói giờ là tìm đường luôn.
+  Map<String, String>? get trip => _awaiting == 'departure' ? _trip : null;
 
   void _touch() {
     final now = _clock();
     if (_lastAt != null && now.difference(_lastAt!) > idleLimit) {
       _turns.clear();
       _awaiting = '';
+      _trip = null;
     }
     _lastAt = now;
   }
@@ -131,6 +155,7 @@ class AssistantConversation extends ChangeNotifier {
     if (_lastAt != null && _clock().difference(_lastAt!) > idleLimit) {
       _turns.clear();
       _awaiting = '';
+      _trip = null;
       _lastAt = null;
       notifyListeners();
     }
@@ -144,12 +169,21 @@ class AssistantConversation extends ChangeNotifier {
   }
 
   /// Câu trợ lý nói; [awaiting] là câu nó đang chờ người dùng trả lời.
-  void addAssistant(String text, {String awaiting = ''}) {
+  void addAssistant(
+    String text, {
+    String awaiting = '',
+    Map<String, String>? trip,
+  }) {
     _touch();
     if (text.trim().isNotEmpty) _turns.add(ChatTurn.assistant(text));
     _awaiting = AssistantCommand.awaitingValues.contains(awaiting)
         ? awaiting
         : '';
+    if (trip != null) {
+      _trip = Map.unmodifiable(trip);
+    } else if (_awaiting != 'departure') {
+      _trip = null;
+    }
     _trim();
     notifyListeners();
   }

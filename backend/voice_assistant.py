@@ -14,6 +14,7 @@ import re
 import threading
 import time
 import unicodedata
+from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, current_app, jsonify, request
 
@@ -26,9 +27,13 @@ bp = Blueprint("voice_assistant", __name__)
 
 ACTIONS = ("rain_route", "weather_at", "open_tab", "locate_me", "answer", "nav_start", "nav_stop", "reroute")
 # Trợ lý đang chờ người dùng trả lời gì ở lượt sau.
-AWAITING = ("", "destination", "confirm_nav")
+# "departure": vừa hỏi lại giờ khởi hành (giờ người dùng nói vượt quá 5 giờ dự báo).
+AWAITING = ("", "destination", "confirm_nav", "departure")
 TABS = ("weather", "map", "alerts", "settings", "none")
 MAX_TEXT = 300
+# Mô hình LSTM dự báo 5 giờ tới, nên chỉ tìm đường cho giờ khởi hành trong 5 giờ.
+MAX_DEPART_MINUTES = 300
+VIETNAM_TZ = timezone(timedelta(hours=7))
 # Model mặc định theo khuyến nghị; đặt ASSISTANT_MODEL=claude-haiku-5-5 nếu muốn nhanh, rẻ hơn.
 DEFAULT_MODEL = "claude-opus-5-5"
 # Các model nhận tham số fallbacks="default" (tự chuyển model khi bị từ chối).
@@ -40,7 +45,10 @@ Người dùng nói một câu; bạn chọn đúng MỘT thao tác để app t�
 
 Thao tác (trường "action"):
 - "rain_route": tìm đường tránh mưa/nóng. "destination" = nơi đến, giữ nguyên tên địa điểm người dùng nói \
-(thêm tỉnh/thành nếu họ nói). "origin" = nơi đi; để "" nếu là vị trí hiện tại ("từ đây", "từ chỗ tôi", hoặc không nói).
+(thêm tỉnh/thành nếu họ nói). "origin" = nơi đi; để "" nếu là vị trí hiện tại ("từ đây", "từ chỗ tôi", hoặc không nói). \
+"depart_minutes" = số phút từ bây giờ đến giờ khởi hành người dùng nói ("lúc 3 giờ chiều", "15h30", "30 phút nữa", \
+"1 tiếng rưỡi nữa"), tính theo "gio_hien_tai" trong ngữ cảnh; 0 nếu đi ngay hoặc không nói giờ. App tự chọn giờ \
+khởi hành và tự tìm đường, người dùng không phải bấm gì.
 - "weather_at": xem thời tiết, nhiệt độ, UV, mưa ở một nơi. "place" = tên nơi đó; để "" nếu là chỗ người dùng đang đứng.
 - "open_tab": mở tab "weather", "map", "alerts" (cảnh báo) hoặc "settings" (cài đặt) qua trường "tab".
 - "locate_me": định vị người dùng trên bản đồ.
@@ -57,7 +65,10 @@ chỉ số nóng phía trước, có đang lệch tuyến không). Trả lời c
 bằng đúng các số này.
 - "route": tuyến đã tìm nhưng chưa dẫn đường.
 - "awaiting": câu bạn vừa hỏi người dùng. "destination" = bạn vừa hỏi nơi đến, nên câu trả lời là tên nơi đến \
-(chọn "rain_route"). "confirm_nav" = bạn vừa hỏi có bắt đầu dẫn đường không: đồng ý thì "nav_start", từ chối thì "answer".
+(chọn "rain_route"). "confirm_nav" = bạn vừa hỏi có bắt đầu dẫn đường không: đồng ý thì "nav_start", từ chối thì "answer". \
+"departure" = bạn vừa hỏi lại giờ khởi hành cho chuyến "chuyen_cho" (nơi đi, nơi đến): câu trả lời là giờ đi, \
+chọn "rain_route" với đúng nơi đi, nơi đến đó.
+- "gio_hien_tai": giờ hiện tại ở Việt Nam, dùng để tính "depart_minutes".
 - "history": vài lượt hội thoại gần nhất, để hiểu câu nói tiếp nối.
 
 Quy tắc:
@@ -67,6 +78,9 @@ nói rõ bạn chỉ điều khiển được trong app HeatWatch và gợi ý v
 - "reply" viết bằng đúng ngôn ngữ người dùng vừa nói: nói tiếng Việt (kể cả gõ không dấu) thì trả lời tiếng Việt có dấu; nói tiếng Anh thì trả lời tiếng Anh. Tối đa 2 câu, tự nhiên để đọc thành tiếng, không dùng ký hiệu markdown.
 - Trường không dùng thì để "" (với "tab" thì để "none").
 - Nếu câu nói không rõ nơi đến khi tìm đường, chọn "answer", hỏi lại nơi đến và đặt "awaiting" = "destination".
+- Dự báo mưa và nóng (mô hình LSTM) chỉ có cho 5 giờ tới: "depart_minutes" tối đa 300. Người dùng muốn đi \
+muộn hơn thì chọn "answer", nói rõ chỉ dự báo được trong 5 giờ tới và hỏi lại giờ đi; đặt "awaiting" = "departure" \
+và vẫn điền "origin", "destination" để lượt sau tìm tiếp.
 - Khi "reply" là câu hỏi có/không về việc bắt đầu dẫn đường, đặt "awaiting" = "confirm_nav". Còn lại để "awaiting" = ""."""
 
 OUTPUT_SCHEMA = {
@@ -79,8 +93,9 @@ OUTPUT_SCHEMA = {
         "tab": {"type": "string", "enum": list(TABS)},
         "reply": {"type": "string"},
         "awaiting": {"type": "string", "enum": list(AWAITING)},
+        "depart_minutes": {"type": "integer"},
     },
-    "required": ["action", "origin", "destination", "place", "tab", "reply", "awaiting"],
+    "required": ["action", "origin", "destination", "place", "tab", "reply", "awaiting", "depart_minutes"],
     "additionalProperties": False,
 }
 
@@ -128,7 +143,7 @@ _LEAD = (
     r"lam on|vui long|hay|xin|giup toi voi|cho toi hoi|cho minh hoi|cho em hoi|please|um|uhm)"
     r"(?:\s+oi)?[\s,]+)+"
 )
-_LEAD_ACCENTED = r"^(?:(?:ờ|ừ|ừm|à|ê|ơi|ồ|này|nè|dạ|vâng|ừ thì)[\s,]+)+"
+_LEAD_ACCENTED = r"^(?:(?:ờ|ừ|ừm|à|ê|ơi|ồ|này|nè|dạ|vâng|ừ thì|bây giờ|ngay bây giờ)[\s,]+)+"
 
 # Đuôi câu không thuộc tên địa điểm (dò trên chữ không dấu).
 _TAILS = [
@@ -141,6 +156,16 @@ _TAILS = [
     r"\s+bao\s+(xa|lau)\b.*$",
     r"\s+(co\s+)?(xa|gan)\s+(khong|ko|k)\b.*$",
     r"\s+(luc|vao luc|vao|khoang)\s+\d.*$",
+    r"\s+(luc|vao luc|khoang)\s+((mot|hai|ba|bon|nam|sau|bay|tam|chin)\s+)?(muoi\s+)?"
+    r"(mot|hai|ba|bon|nam|sau|bay|tam|chin|muoi)\s+gio\b.*$",
+    r"\s+((mot|hai|ba|bon|nam|sau|bay|tam|chin)\s+)?(muoi\s+)?(mot|hai|ba|bon|nam|sau|bay|tam|chin|muoi)\s+gio"
+    r"(\s+(ruoi|kem\s+\S+|\d+(\s*phut)?))?\s+(sang|trua|chieu|toi|dem)\b.*$",
+    r"\s+(sau|trong|khoang|tam)?\s*(\d+|mot|hai|ba|bon|nam|sau|nua)\s*(tieng|gio|phut|h)\b(\s+ruoi)?"
+    r"(\s*\d+\s*phut)?\s+(nua|sau)\b.*$",
+    r"\s+sau\s+(\d+|mot|hai|ba|bon|nam|nua)\s*(tieng|gio|phut)\b.*$",
+    r"\s+(in|at)\s+(\d|an?\s|half|one|two|three|four|five)\S*.*$",
+    r"\s+\d{1,2}(:\d{2})?\s*(am|pm)\b.*$",
+    r"\s+\d{1,2}:\d{2}\b.*$",
     r"\s+\d{1,2}\s*(gio|h|g)(\s*\d{1,2})?(\s+(sang|trua|chieu|toi|dem))?\b.*$",
     r"\s+(ngay\s+)?(bay gio|luc nay|hom nay|ngay mai|chieu nay|toi nay|sang nay|sang mai|"
     r"chieu mai|toi mai|trua nay|trua mai|ngay)$",
@@ -174,10 +199,11 @@ def _clean_place(text):
     return text[:_MAX_FIELD]
 
 
-def _action(action, reply, *, origin="", destination="", place="", tab="none", awaiting=""):
+def _action(action, reply, *, origin="", destination="", place="", tab="none", awaiting="", depart_minutes=0):
     return {
         "action": action, "origin": origin[:_MAX_FIELD], "destination": destination[:_MAX_FIELD],
         "place": place[:_MAX_FIELD], "tab": tab, "reply": reply, "awaiting": awaiting,
+        "depart_minutes": depart_minutes,
     }
 
 
@@ -269,7 +295,169 @@ _KEYWORD_STRONG = r"(?<!\S)(đến|tới|den|đén)(?=\s+\S)"
 _KEYWORD_WEAK = r"(?<!\S)(về|sang|ra|qua|đi|ve|di)(?=\s+\S)"
 
 
-def _route(original, plain, english):
+# ----------------------------------------------------------------- giờ khởi hành --
+
+_NUM_WORDS = {"mot": 1, "hai": 2, "ba": 3, "bon": 4, "tu": 4, "nam": 5, "lam": 5, "sau": 6, "bay": 7,
+              "tam": 8, "chin": 9, "muoi": 10, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+              "a": 1, "an": 1}
+_NUM = r"(?:\d{1,3}|(?:(?:mot|hai|ba|bon|nam|sau|bay|tam|chin)\s+)?muoi(?:\s+(?:mot|hai|ba|bon|tu|lam|nam|sau|bay|tam|chin))?" \
+       r"|mot|hai|ba|bon|nam|sau|bay|tam|chin|one|two|three|four|five|an|a)"
+
+
+def _number(text):
+    text = " ".join(str(text or "").split())
+    if not text:
+        return None
+    if text.isdigit():
+        return int(text)
+    if "muoi" in text:
+        head, _, tail = text.partition("muoi")
+        tens = _NUM_WORDS.get(head.strip(), 1) if head.strip() else 1
+        unit = _NUM_WORDS.get(tail.strip(), 0) if tail.strip() else 0
+        return tens * 10 + unit
+    return _NUM_WORDS.get(text)
+
+
+def _relative_minutes(plain, english):
+    """"30 phút nữa", "1 tiếng rưỡi nữa", "sau 2 tiếng", "nửa tiếng nữa", "in 2 hours"."""
+    if english:
+        if re.search(r"\bin\s+(half an hour|30 min)", plain):
+            return 30
+        found = re.search(rf"\bin\s+(?P<n>{_NUM})\s*(?P<u>hours?|hrs?|h|minutes?|mins?)\b"
+                          rf"(?P<half>\s+and\s+a\s+half)?", plain)
+        if found:
+            n = _number(found["n"])
+            if n is None:
+                return None
+            if found["u"].startswith("h"):
+                return n * 60 + (30 if found["half"] else 0)
+            return n
+        return None
+    if re.search(r"\b(nua tieng|nua gio)\s+(nua|sau)\b|\bsau\s+nua\s+(tieng|gio)\b", plain):
+        return 30
+    found = re.search(
+        rf"(?:\bsau\s+)?\b(?P<h>{_NUM})\s*(?:tieng|gio)\b(?:\s*(?P<half>ruoi)|\s*(?P<m>{_NUM})\s*phut)?"
+        rf"(?P<tail>\s+(?:nua|sau)\b)?", plain)
+    if found and (found["tail"] or re.search(rf"\bsau\s+{re.escape(found['h'])}\s*(tieng|gio)", plain)):
+        hours = _number(found["h"])
+        if hours is not None:
+            return hours * 60 + (30 if found["half"] else _number(found["m"]) or 0)
+    found = re.search(rf"\bsau\s+(?P<m>{_NUM})\s*phut\b|\b(?P<m2>{_NUM})\s*phut\s+(?:nua|sau)\b", plain)
+    if found:
+        return _number(found["m"] or found["m2"])
+    return None
+
+
+def _clock_minutes(plain, original, english, now):
+    """"lúc 3 giờ chiều", "15h30", "7 giờ kém 15 tối", "17:30", "at 3 pm": số phút từ [now]."""
+    found = None
+    if english:
+        found = re.search(r"\b(?:at\s+)?(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<p>a\.?m\.?|p\.?m\.?)(?!\w)", plain) or \
+            re.search(r"\bat\s+(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\b", plain) or \
+            re.search(r"\b(?P<h>\d{1,2}):(?P<m>\d{2})\b", plain)
+        if not found:
+            return None
+        hour, minute = int(found["h"]), int(found["m"] or 0)
+        period = (found.groupdict().get("p") or "").replace(".", "")
+        day = "mai" if re.search(r"\btomorrow\b", plain) else ""
+    else:
+        lower = original.lower()
+        for found in re.finditer(
+                rf"(?<![\w.,/])(?P<h>{_NUM})\s*(?:gio|h|g|:)(?![a-z])\s*(?:(?P<half>ruoi)\b|kem\s*(?P<kem>{_NUM})"
+                rf"(?:\s*phut)?|(?P<m>\d{{1,2}}|{_NUM})(?:\s*phut)?)?"
+                rf"(?:\s+(?P<p>sang|trua|chieu|toi|dem))?(?:\s+(?P<d>nay|mai|hom nay|ngay mai))?", plain):
+            if re.match(r"\s*(?:nua|sau)\b", plain[found.end():]):
+                continue  # "3 giờ nữa" là giờ tương đối, đã xét ở trên
+            if found["h"] == "bay" and lower[found.start("h"):found.end("h")] != "bảy" \
+                    and re.match(r"bay\s*gio", plain[found.start("h"):]):
+                continue  # "bây giờ" là đi ngay, không phải 7 giờ
+            break
+        else:
+            return None
+        hour = _number(found["h"])
+        if hour is None:
+            return None
+        minute = 30 if found["half"] else _number(found["m"]) or 0
+        if found["kem"]:
+            hour, minute = hour - 1, 60 - (_number(found["kem"]) or 0)
+        period = found["p"] or ""
+        if period == "toi" and "tới" in original.lower()[found.start("p"):found.end("p")]:
+            period = ""  # "8 giờ tới" không phải buổi tối
+        day = "mai" if (found["d"] or "").endswith("mai") or re.search(r"\b(ngay mai|sang mai|trua mai|chieu mai|toi mai)\b", plain) else ""
+        if not period:
+            part = re.search(r"\b(sang|trua|chieu|toi|dem)\s+(nay|mai)\b", plain)
+            if part and not (part.group(1) == "toi" and "tới" in original.lower()[part.start(1):part.end(1)]):
+                period = part.group(1)
+    if not (0 <= hour <= 24 and 0 <= minute <= 59):
+        return None
+    hour %= 24
+    if period in ("pm", "chieu", "toi") and hour < 12:
+        candidates = [hour + 12]
+    elif period == "trua":
+        candidates = [hour if hour >= 10 else hour + 12]
+    elif period == "dem":
+        candidates = [hour + 12 if 6 <= hour < 12 else 0 if hour == 12 else hour]
+    elif period in ("am", "sang"):
+        candidates = [0 if hour == 12 else hour]
+    elif hour >= 13 or hour == 0:
+        candidates = [hour]
+    else:
+        candidates = [hour, (hour + 12) % 24]
+    best = None
+    for h in candidates:
+        at = now.replace(hour=h, minute=minute, second=0, microsecond=0)
+        if day == "mai":
+            at += timedelta(days=1)
+        elif at < now - timedelta(minutes=1):
+            at += timedelta(days=1)
+        minutes = max(0, round((at - now).total_seconds() / 60))
+        best = minutes if best is None else min(best, minutes)
+    return best
+
+
+def _depart_minutes(original, plain, english, now):
+    """Số phút từ bây giờ đến giờ khởi hành người dùng nói; None nếu không nói giờ."""
+    lower = original.lower()
+    # "bây giờ" là đi ngay; "bảy giờ" là 7 giờ (gõ không dấu "bay gio" coi là bây giờ).
+    right_now = re.search(r"\b(di ngay|luc nay|xuat phat ngay|right now|now|immediately)\b", plain) or \
+        "bây giờ" in lower or (original.isascii() and re.search(r"\bbay gio\b", plain))
+    if right_now and not re.search(r"\d|\b(nua|sau)\b", plain):
+        return 0
+    minutes = _relative_minutes(plain, english)
+    if minutes is None:
+        minutes = _clock_minutes(plain, original, english, now)
+    return minutes
+
+
+def _vn_now(now=None):
+    return (now or datetime.now(timezone.utc)).astimezone(VIETNAM_TZ)
+
+
+def _trip(origin, destination, english, depart, now):
+    """Tìm đường ngay với giờ khởi hành đã hiểu; quá 5 giờ thì hỏi lại giờ (vẫn nhớ chuyến đi)."""
+    start = origin or _say("your location", "vị trí của bạn", english)
+    depart = depart or 0
+    if depart > MAX_DEPART_MINUTES:
+        limit = (now + timedelta(minutes=MAX_DEPART_MINUTES)).strftime("%H:%M")
+        return _action("answer", _say(
+            f"I can only forecast rain and heat for the next 5 hours, until about {limit}. "
+            "What time within that do you want to leave, or leave now?",
+            f"Mình chỉ dự báo được mưa và nắng nóng trong 5 giờ tới, tức là đến khoảng {limit}. "
+            "Bạn muốn đi lúc mấy giờ trong khoảng đó, hay đi ngay?", english),
+            origin=origin, destination=destination, awaiting="departure")
+    if depart <= 2:
+        return _action("rain_route", _say(
+            f"Finding a rain-free route from {start} to {destination}.",
+            f"Đang tìm đường tránh mưa từ {start} đến {destination}.", english),
+            origin=origin, destination=destination)
+    at = (now + timedelta(minutes=depart)).strftime("%H:%M")
+    return _action("rain_route", _say(
+        f"Finding a rain-free route from {start} to {destination}, leaving at {at}.",
+        f"Đang tìm đường tránh mưa từ {start} đến {destination}, khởi hành lúc {at}.", english),
+        origin=origin, destination=destination, depart_minutes=depart)
+
+
+def _route(original, plain, english, now):
     lower = original.lower()
     starts = re.match(r"^(đi|đến|tới|về|di|den|go to)\s+\S", lower) \
         and not re.match(r"^(ve|di)\s+(trang chu|man hinh|trang dau|home|ngu|an|choi)\b", plain)
@@ -332,11 +520,7 @@ def _route(original, plain, english):
             "Where do you want to go? For example: find a route to Ben Thanh Market.",
             "Bạn muốn đi đến đâu? Ví dụ: tìm đường tránh mưa đến chợ Bến Thành.", english),
             awaiting="destination")
-    start = origin or _say("your location", "vị trí của bạn", english)
-    return _action("rain_route", _say(
-        f"Finding a rain-free route from {start} to {destination}.",
-        f"Đang tìm đường tránh mưa từ {start} đến {destination}.", english),
-        origin=origin, destination=destination)
+    return _trip(origin, destination, english, _depart_minutes(original, plain, english, now), now)
 
 
 _WEATHER_INTENT = [
@@ -431,7 +615,11 @@ def _dialog_context(context):
     nav = nav if isinstance(nav, dict) and nav.get("active") is True else None
     route = ctx.get("route")
     route = route if isinstance(route, dict) and _finite(route, "distance_km") is not None else None
-    return {"awaiting": awaiting, "nav": nav, "route": route}
+    trip = ctx.get("trip") if awaiting == "departure" else None
+    trip = {"origin": _ctx_text(trip, "origin"), "destination": _ctx_text(trip, "destination")} \
+        if isinstance(trip, dict) and _ctx_text(trip, "destination") else None
+    return {"awaiting": awaiting if awaiting != "departure" or trip else "", "nav": nav, "route": route,
+            "trip": trip}
 
 
 def _distance_words(km, english):
@@ -641,7 +829,7 @@ def _dialog(original, plain, english, ctx):
     return None
 
 
-def _as_destination(original, english):
+def _as_destination(original, english, now):
     """Người dùng trả lời câu "Bạn muốn đi đến đâu?" bằng tên nơi."""
     place = _clean_place(_sub_plain(original, r"^((toi|minh|em)\s+)?((muon|can|se)\s+)?(di\s+)?"
                                               r"(den|toi|ve|ra|o|tai|la|sang|qua)?\s*"))
@@ -653,9 +841,7 @@ def _as_destination(original, english):
         return _action("answer", _say(
             f"Which address is {place}?", f"Bạn cho mình địa chỉ cụ thể của {place} nhé.", english),
             awaiting="destination")
-    return _action("rain_route", _say(
-        f"Finding a rain-free route from your location to {place}.",
-        f"Đang tìm đường tránh mưa từ vị trí của bạn đến {place}.", english), destination=place)
+    return _trip("", place, english, _depart_minutes(original, _plain(original), english, now), now)
 
 
 # Việc ngoài app: trợ lý chỉ điều khiển HeatWatch, không mở app khác hay chỉnh điện thoại.
@@ -687,8 +873,9 @@ def _outside_app(plain, english):
         "Mình có thể tìm đường tránh mưa, xem thời tiết, mở cảnh báo hoặc định vị bạn.", english))
 
 
-def parse_rules(text, context=None):
+def parse_rules(text, context=None, now=None):
     """Hiểu các câu lệnh thường gặp mà không cần mạng."""
+    now = _vn_now(now)
     # NFKC: gộp dấu tổ hợp (bàn phím iPhone/Mac) và đổi chữ toàn khổ về chữ thường.
     original = _strip(unicodedata.normalize("NFKC", str(text or "")))
     for _ in range(4):
@@ -705,6 +892,13 @@ def parse_rules(text, context=None):
         return _action("answer", _say(
             "I didn't catch that. Please say it again.",
             "Mình chưa nghe rõ, bạn nói lại nhé.", english), awaiting=ctx["awaiting"])
+    if ctx["awaiting"] == "departure" and not re.search(_KEYWORD_STRONG, original.lower()):
+        depart = _depart_minutes(original, plain, english, now)
+        if depart is None and re.fullmatch(r"(di|di luon|di thoi|luon|ngay|ok|oke|okay|duoc|co)( nhe| nha| a)?", plain):
+            depart = 0
+        if depart is not None:
+            trip = ctx["trip"]
+            return _trip(trip["origin"], trip["destination"], english, depart, now)
     dialog = _dialog(original, plain, english, ctx)
     if dialog:
         return dialog
@@ -733,7 +927,7 @@ def parse_rules(text, context=None):
     station = _station_answer(plain, context, english)
     if station:
         return station
-    route = _route(original, plain, english)
+    route = _route(original, plain, english, now)
     if route:
         return route
 
@@ -758,13 +952,13 @@ def parse_rules(text, context=None):
                                           "Đang xem thời tiết ở chỗ bạn.", english))
     if ctx["awaiting"] == "destination" and not re.search(
             r"\b(ban do|map|mo|xem|bat|open|show|thoi tiet|weather)\b", plain):
-        return _as_destination(original, english)
+        return _as_destination(original, english, now)
     if re.search(r"\b(ban do|tram|tram do|diem do|thiet bi|map|stations?|devices?)\b", plain):
         return _action("open_tab", _say("Opening the station map.", "Mở bản đồ trạm đo.", english), tab="map")
     if re.search(r"\b(trang chu|man hinh chinh|home|trang dau)\b", plain):
         return _action("open_tab", _say("Back to the home screen.", "Về màn hình chính.", english), tab="weather")
     if ctx["awaiting"] == "destination":
-        return _as_destination(original, english)
+        return _as_destination(original, english, now)
     return _action("answer", _say("Sorry, I didn't understand. ", "Mình chưa hiểu. ", english) + help_text)
 
 def _get_client():
@@ -792,10 +986,10 @@ def claude_enabled():
     )
 
 
-def _context_text(context):
+def _context_text(context, now=None):
+    safe = {"gio_hien_tai": _vn_now(now).strftime("%Y-%m-%d %H:%M")}
     if not isinstance(context, dict):
-        return ""
-    safe = {}
+        return json.dumps(safe, ensure_ascii=False)
     if isinstance(context.get("tab"), str):
         safe["tab_dang_mo"] = context["tab"][:20]
     if isinstance(context.get("location"), str):
@@ -810,6 +1004,8 @@ def _context_text(context):
     dialog = _dialog_context(context)
     if dialog["awaiting"]:
         safe["awaiting"] = dialog["awaiting"]
+    if dialog["trip"]:
+        safe["chuyen_cho"] = dialog["trip"]
     for key, fields in (("nav", ("destination", "remaining_km", "remaining_min", "next", "next_m", "rain_ahead",
                                  "heat_ahead", "off_route")),
                         ("route", ("destination", "distance_km", "duration_min", "peak_rain", "peak_heat"))):
@@ -829,7 +1025,7 @@ def _context_text(context):
         ]
         if turns:
             safe["history"] = turns
-    return json.dumps(safe, ensure_ascii=False) if safe else ""
+    return json.dumps(safe, ensure_ascii=False)
 
 
 def parse_claude(text, context=None):
@@ -890,8 +1086,16 @@ def _validated(data):
         tab=data.get("tab") if data.get("tab") in TABS else "none",
         awaiting=data.get("awaiting") if data.get("awaiting") in AWAITING else "",
     )
+    depart = data.get("depart_minutes")
+    depart = int(depart) if _is_number(depart) else 0
     if result["action"] == "rain_route" and not result["destination"]:
         return None
+    if result["action"] == "rain_route":
+        if depart > MAX_DEPART_MINUTES:
+            # Claude lỡ chọn giờ quá 5 giờ dự báo: hỏi lại giờ như bộ luật.
+            return _trip(result["origin"], result["destination"], _is_english(_plain(result["reply"]), result["reply"]),
+                         depart, _vn_now())
+        result["depart_minutes"] = max(0, depart)
     if result["action"] == "open_tab" and result["tab"] == "none":
         return None
     return result

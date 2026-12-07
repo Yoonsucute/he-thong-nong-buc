@@ -4,10 +4,47 @@ Chạy: python -m unittest backend.test_voice_corpus
 Mỗi câu kiểm tra thao tác và các trường quan trọng; câu trả lời luôn phải có chữ.
 """
 import unittest
+from datetime import datetime
 
 from . import voice_assistant as va
 
 R, W, T, L, A = "rain_route", "weather_at", "open_tab", "locate_me", "answer"
+# Giờ cố định cho các câu có giờ khởi hành ("lúc 5 giờ chiều" nằm trong 5 giờ dự báo).
+NOON = datetime(2026, 12, 7, 13, 10, tzinfo=va.VIETNAM_TZ)
+
+# (câu nói, nơi đến, số phút đến giờ khởi hành lúc 13:10); 0 = đi ngay.
+DEPARTURES = [
+    ("tìm đường đến chợ Bến Thành", "chợ Bến Thành", 0),
+    ("tìm đường đến chợ Bến Thành lúc 5 giờ chiều", "chợ Bến Thành", 230),
+    ("tìm đường đến chợ Bến Thành lúc 15h30", "chợ Bến Thành", 140),
+    ("đến Thủ Dầu Một lúc 15:45", "Thủ Dầu Một", 155),
+    ("đi Vũng Tàu 1 tiếng rưỡi nữa", "Vũng Tàu", 90),
+    ("tim duong den cho ben thanh 30 phut nua", "cho ben thanh", 30),
+    ("tìm đường đến Đầm Sen nửa tiếng nữa", "Đầm Sen", 30),
+    ("đến Đầm Sen sau 2 tiếng", "Đầm Sen", 120),
+    ("đi đến Suối Tiên 2 tiếng 15 phút nữa", "Suối Tiên", 135),
+    ("đến chợ Lớn 3 giờ nữa", "chợ Lớn", 180),
+    ("tìm đường đến Hai Bà Trưng lúc hai giờ chiều", "Hai Bà Trưng", 50),
+    ("tìm đường đến chợ Bến Thành ba giờ chiều", "chợ Bến Thành", 110),
+    ("tìm đường đến 123 Nguyễn Huệ quận 1 lúc 4 giờ", "123 Nguyễn Huệ quận 1", 170),
+    ("tìm đường đến đường 3 tháng 2 lúc 16:45", "đường 3 tháng 2", 215),
+    ("tìm đường đến Bảy Hiền bây giờ", "Bảy Hiền", 0),
+    ("bây giờ đi đến Bảy Hiền", "Bảy Hiền", 0),
+    ("đi đến Bảy Hiền ngay bây giờ", "Bảy Hiền", 0),
+    ("tìm đường đến Bến Thành lúc 6 giờ kém 15 chiều", "Bến Thành", 275),
+    ("find a route to Ben Thanh Market at 4 pm", "Ben Thanh Market", 170),
+    ("route to Ben Thanh in 2 hours", "Ben Thanh", 120),
+    ("route to Ben Thanh in 45 minutes", "Ben Thanh", 45),
+]
+# Giờ khởi hành quá 5 giờ dự báo LSTM (tính từ 13:10).
+TOO_LATE = [
+    ("tìm đường đến Bình Dương lúc 9 giờ tối", "Bình Dương"),
+    ("tìm đường đến Bảy Hiền lúc bảy giờ tối", "Bảy Hiền"),
+    ("đi chợ Bến Thành sáng mai 7 giờ", "chợ Bến Thành"),
+    ("đi Vũng Tàu 6 tiếng nữa", "Vũng Tàu"),
+    ("tìm đường đến chợ Bến Thành lúc 1 giờ trưa", "chợ Bến Thành"),  # đã qua: ngày mai
+    ("route to Ben Thanh at 9 pm", "Ben Thanh"),
+]
 
 STATIONS = {
     "tab": "map",
@@ -241,7 +278,7 @@ class VoiceCorpusTests(unittest.TestCase):
     def test_refuses_to_control_outside_the_app(self):
         failures = []
         for text in OUTSIDE_APP:
-            result = va.parse_rules(text)
+            result = va.parse_rules(text, now=NOON)
             needle = OUTSIDE_REPLY_EN if va._is_english(va._plain(text), text) else OUTSIDE_REPLY_VI
             if result["action"] != A or needle not in result["reply"]:
                 failures.append(f"{text!r}: {result['action']} / {result['reply']!r}")
@@ -252,7 +289,7 @@ class VoiceCorpusTests(unittest.TestCase):
     def test_in_app_commands_are_not_refused(self):
         failures = []
         for text, action, fields in STILL_IN_APP:
-            result = va.parse_rules(text)
+            result = va.parse_rules(text, now=NOON)
             if result["action"] != action or OUTSIDE_REPLY_VI in result["reply"] or any(
                     result.get(k) != v for k, v in fields.items()):
                 failures.append(f"{text!r}: {result}")
@@ -267,7 +304,7 @@ class VoiceCorpusTests(unittest.TestCase):
     def test_every_sample_sentence(self):
         failures = []
         for text, action, fields in CASES:
-            result = va.parse_rules(text)
+            result = va.parse_rules(text, now=NOON)
             wrong = [
                 f"{key}={result.get(key)!r} (mong đợi {value!r})"
                 for key, value in fields.items()
@@ -300,11 +337,64 @@ class VoiceCorpusTests(unittest.TestCase):
                "tìm đường đến " + "x" * 290, "🙂 tìm đường đến 🙂", "<script>alert(1)</script>",
                "tìm đường từ từ đến đến", "đến đến đến", "từ đến", "ở ở ở", "null", "None"]
         for text in odd:
-            result = va.parse_rules(text)
+            result = va.parse_rules(text, now=NOON)
             self.assertIn(result["action"], va.ACTIONS, text)
             self.assertTrue(result["reply"], text)
             for key in ("origin", "destination", "place"):
                 self.assertLessEqual(len(result[key]), 120, text)
+
+    def test_departure_time_is_understood_and_route_found_at_once(self):
+        failures = []
+        for text, destination, minutes in DEPARTURES:
+            r = va.parse_rules(text, now=NOON)
+            if (r["action"], r["destination"], r["depart_minutes"]) != (R, destination, minutes):
+                failures.append(f"{text!r}: {r['action']} / {r['destination']!r} / {r['depart_minutes']}")
+        self.assertFalse(failures, "\n" + "\n".join(failures))
+        reply = va.parse_rules("tìm đường đến chợ Bến Thành lúc 5 giờ chiều", now=NOON)["reply"]
+        self.assertIn("khởi hành lúc 17:00", reply)
+        self.assertIn("leaving at 16:00", va.parse_rules("route to Ben Thanh at 4 pm", now=NOON)["reply"])
+
+    def test_departure_beyond_the_5_hour_forecast_asks_again(self):
+        for text, destination in TOO_LATE:
+            r = va.parse_rules(text, now=NOON)
+            self.assertEqual((r["action"], r["awaiting"], r["destination"]), (A, "departure", destination), text)
+            self.assertRegex(r["reply"], r"5 (giờ|hours)", text)
+            self.assertIn("18:10", r["reply"], text)
+
+    def test_answering_the_departure_question_finishes_the_search(self):
+        ctx = {"awaiting": "departure", "trip": {"origin": "Thủ Dầu Một", "destination": "Bình Dương"}}
+        for text, minutes in (("4 giờ chiều", 170), ("lúc 16h", 170), ("30 phút nữa", 30), ("đi ngay", 0),
+                              ("bây giờ", 0), ("ok", 0), ("in 1 hour", 60)):
+            r = va.parse_rules(text, ctx, now=NOON)
+            self.assertEqual((r["action"], r["origin"], r["destination"], r["depart_minutes"]),
+                             (R, "Thủ Dầu Một", "Bình Dương", minutes), text)
+        still_late = va.parse_rules("9 giờ tối", ctx, now=NOON)
+        self.assertEqual((still_late["action"], still_late["awaiting"]), (A, "departure"))
+        self.assertEqual(va.parse_rules("thôi", ctx, now=NOON)["action"], A)
+        self.assertEqual(va.parse_rules("thôi", ctx, now=NOON)["awaiting"], "")
+        # Nói nơi đến mới thì tìm đường đến nơi mới.
+        new = va.parse_rules("đến chợ Bến Thành lúc 3 giờ chiều", ctx, now=NOON)
+        self.assertEqual((new["destination"], new["depart_minutes"]), ("chợ Bến Thành", 110))
+        # Không có chuyến đi kèm theo thì không coi là đang chờ giờ.
+        self.assertEqual(va.parse_rules("4 giờ chiều", {"awaiting": "departure"}, now=NOON)["action"], A)
+
+    def test_claude_departure_is_checked(self):
+        ok = va._validated({"action": "rain_route", "destination": "Huế", "reply": "Đang tìm đường.",
+                            "depart_minutes": 90, "tab": "none"})
+        self.assertEqual(ok["depart_minutes"], 90)
+        late = va._validated({"action": "rain_route", "destination": "Huế", "reply": "Đang tìm đường.",
+                              "depart_minutes": 600, "tab": "none"})
+        self.assertEqual((late["action"], late["awaiting"], late["destination"]), (A, "departure", "Huế"))
+        self.assertEqual(va._validated({"action": "rain_route", "destination": "Huế", "reply": "x",
+                                        "depart_minutes": -5})["depart_minutes"], 0)
+        self.assertEqual(va._validated({"action": "rain_route", "destination": "Huế", "reply": "x",
+                                        "depart_minutes": "abc"})["depart_minutes"], 0)
+        self.assertIn("depart_minutes", va.OUTPUT_SCHEMA["required"])
+        self.assertIn("departure", va.OUTPUT_SCHEMA["properties"]["awaiting"]["enum"])
+        self.assertIn("5 giờ tới", va.SYSTEM_PROMPT)
+        context = va._context_text({"awaiting": "departure", "trip": {"destination": "Huế"}}, now=NOON)
+        self.assertIn('"gio_hien_tai": "2026-12-07 13:10"', context)
+        self.assertIn('"chuyen_cho": {"origin": "", "destination": "Huế"}', context)
 
     def test_replies_in_the_language_the_user_spoke(self):
         """Người dùng nói tiếng nào thì trợ lý đáp tiếng đó (kể cả gõ không dấu)."""

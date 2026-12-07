@@ -160,11 +160,24 @@ class RainRoutesTests(TestCase):
             finder.assert_called_once()
         invalid = [{"start": "nan,106"}, {"end": "91,106"}, {"end": "10,106"}, {"end": "0,0"},
                    {"vehicle": "car"}, {"vehicle": "truck"}, {"departure": "not-a-date"}, {"departure": "2000-01-01T10:00+07:00"},
-                   {"departure": (rr.utc_now() + timedelta(days=7)).isoformat()}]
+                   {"departure": (rr.utc_now() + timedelta(days=7)).isoformat()},
+                   {"departure": (rr.utc_now() + timedelta(hours=5, minutes=5)).isoformat()}]
         with patch.object(rr, "http_json") as upstream:
             for changes in invalid:
                 self.assertEqual(self.client.get("/api/rain-route", query_string=params | changes).status_code, 400, changes)
             upstream.assert_not_called()
+
+    def test_departure_is_limited_to_the_5_hour_lstm_forecast(self):
+        now = datetime(2026, 12, 7, 6, 0, tzinfo=timezone.utc)
+        self.assertEqual(rr.departure_time("now", now), now)
+        for hours in (0.5, 2, 4.99, 5):
+            at = now + timedelta(hours=hours)
+            self.assertEqual(rr.departure_time(at.isoformat(), now), at)
+        for late in (timedelta(hours=5, minutes=2), timedelta(hours=8), timedelta(days=1)):
+            with self.assertRaisesRegex(rr.RouteError, "5 giờ"):
+                rr.departure_time((now + late).isoformat(), now)
+        with self.assertRaises(rr.RouteError):
+            rr.departure_time((now - timedelta(minutes=5)).isoformat(), now)
 
     def test_geocoding_returns_choices_and_coordinates_without_login(self):
         with patch.object(rr, "http_json", return_value=[{"display_name": "Test address", "lat": "10", "lon": "106"}]) as upstream:

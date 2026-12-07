@@ -272,7 +272,14 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
     }
     // Người dùng đã tắt trợ lý trong lúc chờ: bỏ câu trả lời, không làm lệnh.
     if (!mounted || !_open) return;
-    _chat.addAssistant(command.reply, awaiting: command.awaiting);
+    _chat.addAssistant(
+      command.reply,
+      awaiting: command.awaiting,
+      // Giờ đi quá 5 giờ dự báo: nhớ chuyến đi, lượt sau chỉ cần nói giờ.
+      trip: command.awaiting == 'departure'
+          ? {'origin': command.origin, 'destination': command.destination}
+          : null,
+    );
     if (!command.isConversation) {
       Navigator.of(context).pop(command);
       return;

@@ -386,6 +386,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   Map<String, dynamic> _assistantContext() => {
     'tab': const ['weather', 'map', 'alerts', 'settings'][_tab],
     if (_conversation.awaiting.isNotEmpty) 'awaiting': _conversation.awaiting,
+    'trip': ?_conversation.trip,
     'history': _conversation.history(),
     if (_nav != null)
       'nav': _navContext()
@@ -836,20 +837,29 @@ class _DashboardScreenState extends State<DashboardScreen>
             ),
           );
         }
+        // Trợ lý tự chọn giờ khởi hành người dùng nói rồi tự tìm đường:
+        // người dùng không phải bấm gì thêm.
+        final departure = command.departureFrom(DateTime.now());
         final problem = await panel.planByVoice(
           origin: command.origin,
           destination: command.destination,
+          departure: departure,
         );
         if (!mounted) return;
         if (problem != null) {
           _reportProblem(problem);
         } else if (panel.selectedRoute case final route?) {
           if (_nav != null) _stopNavigation(speak: false);
-          // Tìm được tuyến: tóm tắt rồi hỏi có dẫn đường không.
-          await _askFollowUp(
-            AppStrings.of(context).navAskStart(route),
-            'confirm_nav',
-          );
+          final s = AppStrings.of(context);
+          if (departure == null) {
+            // Tìm được tuyến: tóm tắt rồi hỏi có dẫn đường không.
+            await _askFollowUp(s.navAskStart(route), 'confirm_nav');
+          } else {
+            // Đi sau: tóm tắt tuyến theo dự báo lúc khởi hành, đến giờ mới dẫn đường.
+            final summary = s.navScheduled(route, departure);
+            _conversation.addAssistant(summary);
+            await _voice.speak(summary);
+          }
         }
       case AssistantAction.weatherAt:
         final panel = await _onTab(0, _weatherPanelKey);

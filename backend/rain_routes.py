@@ -30,6 +30,7 @@ except ImportError:
 
 bp = Blueprint("rain_routes", __name__)
 VIETNAM_TZ = timezone(timedelta(hours=7))
+MAX_DEPARTURE_HOURS = 5
 _cache = OrderedDict()
 _cache_lock = threading.Lock()
 _provider_locks = {
@@ -92,8 +93,9 @@ def departure_time(value, now=None):
         result = result.astimezone(timezone.utc)
     except (ValueError, TypeError, AttributeError, OverflowError):
         raise RouteError("Giờ khởi hành không hợp lệ.") from None
-    if result < now - timedelta(minutes=1) or result > now + timedelta(days=6):
-        raise RouteError("Chọn giờ khởi hành từ hiện tại đến tối đa 6 ngày tới.")
+    # Mô hình LSTM chỉ dự báo 5 giờ tới: ngoài khoảng đó không đánh giá được mưa, nóng trên tuyến.
+    if result < now - timedelta(minutes=1) or result > now + timedelta(hours=MAX_DEPARTURE_HOURS, minutes=1):
+        raise RouteError(f"Chọn giờ khởi hành trong vòng {MAX_DEPARTURE_HOURS} giờ tới (dự báo LSTM chỉ có {MAX_DEPARTURE_HOURS} giờ).")
     return result
 
 

@@ -195,12 +195,11 @@ class RainRoutePanelState extends State<RainRoutePanel> {
       if (!mounted || revision != _revision || start == null) return;
       final end = await _point(_end.text, false, s, autoPick: autoPick);
       if (!mounted || revision != _revision || end == null) return;
-      final plan = await widget.api.rainRoute(
-        start,
-        end,
-        _vehicle,
-        _scheduled ? _departure : null,
-      );
+      // Giờ đã chọn lỡ trôi qua trong lúc chờ: đi ngay.
+      final departure = _scheduled && _departure!.isAfter(DateTime.now())
+          ? _departure
+          : null;
+      final plan = await widget.api.rainRoute(start, end, _vehicle, departure);
       if (!mounted || revision != _revision) return;
       setState(() {
         _plan = plan;
@@ -263,17 +262,19 @@ class RainRoutePanelState extends State<RainRoutePanel> {
   /// Trợ lý giọng nói: điền điểm đi, điểm đến rồi tìm đường ngay.
   /// [origin] rỗng nghĩa là xuất phát từ vị trí hiện tại của người dùng.
   /// Trả về câu báo lỗi để đọc cho người dùng, hoặc null khi đã có tuyến.
+  /// [departure]: giờ khởi hành người dùng nói (trong 5 giờ tới); null = đi ngay.
   Future<String?> planByVoice({
     required String destination,
     String origin = '',
+    DateTime? departure,
   }) async {
     final s = AppStrings.of(context);
     // Mở khung để người dùng thấy điểm đi, điểm đến và kết quả.
     if (!_expansion.isExpanded) _expansion.expand();
     setState(() {
       _invalidate();
-      _scheduled = false;
-      _departure = null;
+      _scheduled = departure != null;
+      _departure = departure;
       _end.text = destination.trim();
       _endPoint = null;
       if (origin.trim().isNotEmpty) {
@@ -300,29 +301,26 @@ class RainRoutePanelState extends State<RainRoutePanel> {
     return _message?.isNotEmpty == true ? _message : null;
   }
 
+  /// Chọn giờ khởi hành: chỉ trong 5 giờ tới (dự báo LSTM có 5 giờ).
   Future<void> _pickTime() async {
+    final s = AppStrings.of(context);
     final now = DateTime.now();
-    final date = await showDatePicker(
-      context: context,
-      firstDate: now,
-      lastDate: now.add(const Duration(days: 6)),
-      initialDate: _departure ?? now,
-    );
-    if (date == null || !mounted) return;
     final time = await showTimePicker(
       context: context,
-      initialTime: TimeOfDay.fromDateTime(_departure ?? now),
+      helpText: s.departureWithin5h,
+      initialTime: TimeOfDay.fromDateTime(
+        _departure ?? now.add(const Duration(minutes: 30)),
+      ),
     );
     if (time == null || !mounted) return;
+    final picked = departureFromClock(time, DateTime.now());
     setState(() {
+      if (picked == null) {
+        _message = s.departureTooLate(departureLimitLabel(DateTime.now()));
+        return;
+      }
       _invalidate();
-      _departure = DateTime(
-        date.year,
-        date.month,
-        date.day,
-        time.hour,
-        time.minute,
-      );
+      _departure = picked;
     });
   }
 
@@ -486,6 +484,15 @@ class RainRoutePanelState extends State<RainRoutePanel> {
                           : '${_departure!.day}/${_departure!.month} ${_departure!.hour.toString().padLeft(2, '0')}:${_departure!.minute.toString().padLeft(2, '0')}',
                     ),
                   ),
+                ),
+              ),
+            if (_scheduled)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  s.departureWithin5h,
+                  key: const ValueKey('departure-limit'),
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
             const SizedBox(height: 12),
@@ -1017,4 +1024,27 @@ class RainRoutePanelState extends State<RainRoutePanel> {
         ),
     ],
   );
+}
+
+/// Mô hình LSTM dự báo 5 giờ tới: giờ khởi hành chỉ chọn trong khoảng này.
+const maxDepartureAhead = Duration(hours: 5);
+
+/// Giờ [time] gần nhất kể từ [now] (đã qua hôm nay thì là ngày mai), hoặc
+/// null nếu quá 5 giờ tới.
+DateTime? departureFromClock(TimeOfDay time, DateTime now) {
+  var at = DateTime(now.year, now.month, now.day, time.hour, time.minute);
+  if (at.isBefore(now.subtract(const Duration(minutes: 1)))) {
+    at = DateTime(now.year, now.month, now.day + 1, time.hour, time.minute);
+  }
+  if (at.isAfter(now.add(maxDepartureAhead + const Duration(minutes: 1)))) {
+    return null;
+  }
+  return at.isBefore(now) ? now : at;
+}
+
+/// Giờ muộn nhất chọn được, dạng HH:MM.
+String departureLimitLabel(DateTime now) {
+  final limit = now.add(maxDepartureAhead);
+  return '${limit.hour.toString().padLeft(2, '0')}:'
+      '${limit.minute.toString().padLeft(2, '0')}';
 }
