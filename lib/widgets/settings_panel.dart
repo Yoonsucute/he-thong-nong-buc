@@ -15,6 +15,8 @@ class SettingsPanel extends StatefulWidget {
     required this.serverUrl,
     required this.onOpenServerSettings,
     this.api,
+    this.wakeWord,
+    this.onWakeWordChanged,
   });
 
   static const String appVersion = '1.0.0';
@@ -25,6 +27,11 @@ class SettingsPanel extends StatefulWidget {
 
   /// Có thì hiện thẻ nhận cảnh báo qua Telegram/Zalo.
   final ApiService? api;
+
+  /// Câu gọi "Xin chào HeatWatch" đang bật hay tắt; null thì không hiện công
+  /// tắc.
+  final bool? wakeWord;
+  final ValueChanged<bool>? onWakeWordChanged;
 
   @override
   State<SettingsPanel> createState() => _SettingsPanelState();
@@ -204,6 +211,37 @@ class _SettingsPanelState extends State<SettingsPanel> {
                   ),
                   subtitle: Text(
                     s.backgroundAlertsSubtitle,
+                    style: TextStyle(fontSize: 12, color: hw.muted),
+                  ),
+                ),
+              if (widget.wakeWord case final wakeWord?)
+                SwitchListTile(
+                  key: const ValueKey('wake-word-switch'),
+                  contentPadding: EdgeInsets.zero,
+                  value: wakeWord,
+                  onChanged: widget.onWakeWordChanged,
+                  secondary: Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: hw.turquoise.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    child: Icon(
+                      Icons.record_voice_over_outlined,
+                      color: hw.turquoise,
+                    ),
+                  ),
+                  title: Text(
+                    s.wakeWordTitle,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                      color: hw.ink,
+                    ),
+                  ),
+                  subtitle: Text(
+                    s.wakeWordSubtitle,
                     style: TextStyle(fontSize: 12, color: hw.muted),
                   ),
                 ),

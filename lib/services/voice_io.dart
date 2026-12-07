@@ -25,6 +25,13 @@ class DeviceVoiceIO implements VoiceIO {
   bool? _ready;
   String _lastWords = '';
   bool _finished = false;
+
+  /// Lượt nghe hiện tại. Sự kiện trạng thái/lỗi là chung cho mọi lượt, nên
+  /// chỉ nhận khi máy đã báo "đang nghe" cho lượt này ([_live]): sự kiện
+  /// "xong" đến muộn của lượt trước (nghe câu gọi trợ lý) không làm hỏng lượt
+  /// mới.
+  int _session = 0;
+  bool _live = false;
   void Function(String words, bool done)? _onWords;
   void Function(String error)? _onError;
 
@@ -32,7 +39,7 @@ class DeviceVoiceIO implements VoiceIO {
   static String get _locale => kIsWeb ? 'vi-VN' : 'vi_VN';
 
   void _finish() {
-    if (_finished) return;
+    if (_finished || !_live) return;
     _finished = true;
     _onWords?.call(_lastWords, true);
   }
@@ -42,38 +49,54 @@ class DeviceVoiceIO implements VoiceIO {
     required void Function(String words, bool done) onWords,
     required void Function(String error) onError,
   }) async {
+    final session = ++_session;
+    _live = false;
+    // Lượt trước còn nghe (ví dụ đang nghe câu gọi): hủy, không lấy kết quả.
+    if (_speech.isListening) {
+      _finished = true;
+      await _speech.cancel();
+    }
     _onWords = onWords;
     _onError = onError;
     _lastWords = '';
     _finished = false;
     try {
-      _ready ??= await _speech.initialize(
-        onError: (error) {
-          // Hết giờ mà chưa nghe thấy gì: kết thúc bằng chữ đang có.
-          if (error.errorMsg.contains('no_match') ||
-              error.errorMsg.contains('speech_timeout') ||
-              error.errorMsg.contains('no-speech')) {
-            _finish();
-          } else {
-            _finished = true;
-            _onError?.call(error.errorMsg);
-          }
-        },
-        onStatus: (status) {
-          if (status == SpeechToText.doneStatus ||
-              status == SpeechToText.notListeningStatus) {
-            _finish();
-          }
-        },
-      );
+      // Lần trước hỏng (micro bị chặn, chưa cấp quyền) thì thử lại: người
+      // dùng có thể vừa cho phép micro.
+      if (_ready != true) {
+        _ready = await _speech.initialize(
+          onError: (error) {
+            // Hết giờ mà chưa nghe thấy gì: kết thúc bằng chữ đang có.
+            if (error.errorMsg.contains('no_match') ||
+                error.errorMsg.contains('speech_timeout') ||
+                error.errorMsg.contains('no-speech')) {
+              _finish();
+            } else {
+              if (_finished || !_live) return;
+              _finished = true;
+              _onError?.call(error.errorMsg);
+            }
+          },
+          onStatus: (status) {
+            if (status == SpeechToText.listeningStatus) {
+              _live = true;
+            } else if (status == SpeechToText.doneStatus ||
+                status == SpeechToText.notListeningStatus) {
+              _finish();
+            }
+          },
+        );
+      }
     } catch (_) {
       _ready = false;
     }
     if (_ready != true) return false;
     await _speech.listen(
       onResult: (SpeechRecognitionResult result) {
+        if (session != _session) return;
         _lastWords = result.recognizedWords;
         if (result.finalResult) {
+          _live = true;
           _finish();
         } else {
           _onWords?.call(_lastWords, false);

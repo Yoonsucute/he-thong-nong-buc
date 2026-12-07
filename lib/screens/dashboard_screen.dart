@@ -20,6 +20,7 @@ import '../widgets/dashboard_widgets.dart';
 import '../widgets/navigation_banner.dart';
 import '../widgets/notify_consent.dart';
 import '../widgets/rain_route_panel.dart';
+import '../services/wake_word.dart';
 import '../widgets/settings_panel.dart';
 import '../widgets/station_map.dart';
 import '../widgets/voice_assistant.dart';
@@ -38,6 +39,7 @@ class DashboardScreen extends StatefulWidget {
     this.voice,
     this.navigationPositions,
     this.askNotifyOnStart = true,
+    this.wakeWord = false,
   });
   final ApiService? api;
   final bool autoRefresh, loadMapTiles;
@@ -51,6 +53,10 @@ class DashboardScreen extends StatefulWidget {
 
   /// Hỏi nhận cảnh báo qua Telegram/Zalo khi mở app (tắt trong một số test).
   final bool askNotifyOnStart;
+
+  /// Nghe câu gọi "Xin chào HeatWatch" khi app đang mở (app thật bật, test
+  /// mặc định tắt).
+  final bool wakeWord;
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
@@ -89,6 +95,11 @@ class _DashboardScreenState extends State<DashboardScreen>
   // Trò chuyện với trợ lý và dẫn đường từng bước.
   final _conversation = AssistantConversation();
   bool _assistantOpen = false;
+
+  /// Câu gọi "Xin chào HeatWatch": người dùng bật/tắt trong Cài đặt.
+  WakeWordListener? _wake;
+  bool _wakeEnabled = false;
+  bool get _wakeAllowed => widget.wakeWord;
   NavigationSession? _nav;
   NavUpdate? _navUpdate;
   StreamSubscription<UserPosition>? _navSub;
@@ -115,11 +126,17 @@ class _DashboardScreenState extends State<DashboardScreen>
       if (!mounted) return;
       // Như lúc cài app: xin quyền vị trí trước, xong rồi mới hỏi nhận
       // cảnh báo qua Zalo/Telegram để hai hộp không chồng lên nhau.
-      unawaited(
-        _locate(automatic: true).then((_) {
-          if (mounted) return _askNotifyChannels();
-        }),
-      );
+      // Xong hai hộp đó mới bật nghe câu gọi trợ lý (trình duyệt hỏi quyền
+      // micro), để các hộp xin quyền không chồng lên nhau.
+      unawaited(() async {
+        try {
+          await _locate(automatic: true);
+        } catch (_) {
+          // Máy không lấy được vị trí: vẫn hỏi tiếp các bước sau.
+        }
+        if (mounted) await _askNotifyChannels();
+        if (mounted) await _loadWakeWord();
+      }());
     });
     if (widget.autoRefresh) {
       _timer = Timer.periodic(const Duration(seconds: 15), (_) {
@@ -170,6 +187,10 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (_active) {
       _load();
       if (widget.autoRefresh) _connectAlertStream();
+      _resumeWake();
+    } else {
+      // Chỉ nghe câu gọi khi app đang mở trên màn hình.
+      unawaited(_pauseWake());
     }
   }
 
@@ -181,6 +202,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     _sseRetryTimer?.cancel();
     _alertSub?.cancel();
     _navSub?.cancel();
+    _wake?.dispose();
     if (_tracking) unawaited(_locations.stopTracking());
     _conversation.dispose();
     _stationsSignal.dispose();
@@ -405,19 +427,65 @@ class _DashboardScreenState extends State<DashboardScreen>
     };
   }
 
-  /// Mở khung trò chuyện. [followUp]: trợ lý vừa hỏi (đã đọc xong câu hỏi),
-  /// mở để nghe câu trả lời.
-  Future<void> _openVoiceAssistant({bool followUp = false}) async {
+  Future<void> _loadWakeWord() async {
+    if (!_wakeAllowed) return;
+    final enabled = await WakeWordPrefs.enabled();
+    if (!mounted) return;
+    setState(() => _wakeEnabled = enabled);
+    _resumeWake();
+  }
+
+  /// Bật lại nghe câu gọi nếu được phép và trợ lý đang tắt.
+  void _resumeWake() {
+    if (!mounted || !_wakeAllowed || !_wakeEnabled || !_active) return;
     if (_assistantOpen) return;
+    (_wake ??= WakeWordListener(voice: _voice, onWake: _onWakeWord)).start();
+  }
+
+  Future<void> _pauseWake() async => _wake?.stop();
+
+  Future<void> _setWakeWord(bool enabled) async {
+    setState(() => _wakeEnabled = enabled);
+    await WakeWordPrefs.setEnabled(enabled);
+    if (enabled) {
+      _resumeWake();
+    } else {
+      await _pauseWake();
+    }
+  }
+
+  /// Nghe được "Xin chào HeatWatch": trợ lý tự bật lên. Nói kèm câu hỏi thì
+  /// trả lời luôn, chỉ gọi thì chào ngắn rồi nghe.
+  void _onWakeWord(String rest) {
+    if (!mounted || _assistantOpen) return;
+    unawaited(_openVoiceAssistant(wakeQuestion: rest));
+  }
+
+  /// Mở trợ lý. [followUp]: trợ lý vừa hỏi (đã đọc xong câu hỏi), mở để nghe
+  /// câu trả lời. [wakeQuestion]: mở bằng câu gọi "Xin chào HeatWatch"; là
+  /// phần nói sau câu gọi (rỗng nếu chỉ gọi).
+  Future<void> _openVoiceAssistant({
+    bool followUp = false,
+    String? wakeQuestion,
+  }) async {
+    if (_assistantOpen) return;
+    _assistantOpen = true;
+    // Micro dành cho trợ lý: thôi nghe câu gọi.
+    await _pauseWake();
     if (!followUp) await _voice.stopSpeaking();
     if (!mounted) return;
     _conversation.refresh();
-    _assistantOpen = true;
     // Bấm nút thì trợ lý chủ động nói trước: chào, hoặc nhắc lại câu hỏi đang
     // chờ. Mở để hỏi tiếp ([followUp]) thì câu hỏi vừa được đọc, chỉ cần nghe.
     final s = AppStrings.of(context);
-    String? greeting, reminder;
-    if (!followUp) {
+    String? greeting, reminder, question;
+    if (wakeQuestion != null) {
+      if (wakeQuestion.isEmpty) {
+        greeting = s.assistantWakeReply;
+      } else {
+        question = wakeQuestion;
+      }
+    } else if (!followUp) {
       final pending = _conversation.awaiting.isNotEmpty
           ? _conversation.turns.lastWhere(
               (t) => !t.fromUser,
@@ -440,10 +508,15 @@ class _DashboardScreenState extends State<DashboardScreen>
       conversation: _conversation,
       greeting: greeting,
       reminder: reminder,
+      question: question,
       ask: (text) => _api.assistant(text, context: _assistantContext()),
     );
     _assistantOpen = false;
-    if (command == null || !mounted) return;
+    if (command == null || !mounted) {
+      _resumeWake();
+      return;
+    }
+    Future<void> spoken = Future.value();
     if (command.reply.isNotEmpty) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -453,9 +526,12 @@ class _DashboardScreenState extends State<DashboardScreen>
             duration: const Duration(seconds: 4),
           ),
         );
-      unawaited(_voice.speak(command.reply));
+      spoken = _voice.speak(command.reply);
     }
     await _runAssistantCommand(command);
+    // Đọc xong câu trả lời rồi mới nghe câu gọi lại, để micro không nghe
+    // lẫn giọng của app.
+    unawaited(spoken.whenComplete(_resumeWake));
   }
 
   /// Trợ lý hỏi một câu (đọc lên rồi mở khung để nghe câu trả lời).
@@ -999,6 +1075,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                                   serverUrl: _api.baseUrl,
                                   onOpenServerSettings: _settings,
                                   api: _api,
+                                  wakeWord: _wakeAllowed ? _wakeEnabled : null,
+                                  onWakeWordChanged: _setWakeWord,
                                 )
                               else if (_tab == 1)
                                 _mapSummary(hw, s, online, hot)

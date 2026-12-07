@@ -14,7 +14,8 @@ import 'theme/app_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const MyApp());
+  // App thật: nghe câu gọi "Xin chào HeatWatch" khi đang mở.
+  runApp(const MyApp(wakeWord: true));
   // Thông báo cảnh báo khi app đóng (Android): kiểm tra máy chủ 15 phút/lần.
   unawaited(BackgroundAlerts.setup());
 }
@@ -31,6 +32,7 @@ class MyApp extends StatefulWidget {
     this.initialLanguage = AppLanguage.vi,
     this.voice,
     this.navigationPositions,
+    this.wakeWord = false,
   });
 
   final ApiService? api;
@@ -45,6 +47,9 @@ class MyApp extends StatefulWidget {
 
   /// Nguồn tọa độ khi dẫn đường (test truyền bản giả).
   final Stream<UserPosition> Function()? navigationPositions;
+
+  /// Nghe câu gọi "Xin chào HeatWatch" (tắt trong test).
+  final bool wakeWord;
 
   @override
   State<MyApp> createState() => _MyAppState();
@@ -122,6 +127,7 @@ class _MyAppState extends State<MyApp> {
           mapTileProvider: widget.mapTileProvider,
           voice: widget.voice,
           navigationPositions: widget.navigationPositions,
+          wakeWord: widget.wakeWord,
         ),
       ),
     ),

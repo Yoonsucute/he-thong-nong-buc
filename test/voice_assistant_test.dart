@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:he_thong_nong_buc/l10n/app_strings.dart';
 import 'package:he_thong_nong_buc/main.dart';
 import 'package:he_thong_nong_buc/models/assistant.dart';
@@ -34,9 +35,18 @@ class FakeVoice implements VoiceIO {
     this.available = true,
     this.error,
     this.holdSpeech = false,
+    this.holdListening = false,
   }) : script = script ?? [words];
   final List<String> script;
-  final bool available;
+
+  /// false: micro bị chặn hoặc máy không nhận giọng nói. Đổi được giữa chừng
+  /// (người dùng vừa cho phép micro).
+  bool available;
+
+  /// true: nghe mãi tới khi bị dừng (như người dùng chưa nói xong); dừng thì
+  /// báo câu đã nghe được là xong, giống máy thật.
+  final bool holdListening;
+  void Function(String words, bool done)? _heard;
 
   /// true: câu đọc chưa xong cho tới khi [finishSpeaking] hoặc bị ngắt lời.
   final bool holdSpeech;
@@ -61,6 +71,11 @@ class FakeVoice implements VoiceIO {
     log.add('nghe');
     if (!available) return false;
     final words = listens <= script.length ? script[listens - 1] : '';
+    if (holdListening) {
+      _heard = (_, _) => onWords(words, true);
+      scheduleMicrotask(() => onWords(words.split(' ').first, false));
+      return true;
+    }
     scheduleMicrotask(() {
       if (error != null) return onError(error!);
       onWords(words.split(' ').first, false);
@@ -70,7 +85,14 @@ class FakeVoice implements VoiceIO {
   }
 
   @override
-  Future<void> stopListening() async {}
+  Future<void> stopListening() async {
+    final heard = _heard;
+    if (heard == null) return;
+    _heard = null;
+    log.add('tắt mic');
+    heard('', true);
+  }
+
   @override
   Future<void> speak(String text) async {
     spoken.add(text);
@@ -272,6 +294,7 @@ Future<DashboardRun> runOnDashboard(
   bool liveGps = false,
   bool holdSpeech = false,
   bool micWorks = true,
+  bool wakeWord = false,
 }) async {
   fixtures.phoneSize(tester, Size(width, 844));
   final requests = <Uri>[];
@@ -329,6 +352,12 @@ Future<DashboardRun> runOnDashboard(
     holdSpeech: holdSpeech,
     available: micWorks,
   );
+  // Câu gọi: bật sau hộp xin quyền vị trí, đọc lựa chọn bật/tắt trong bộ
+  // nhớ máy (giả).
+  if (wakeWord) {
+    SharedPreferences.setMockInitialValues({});
+    mockLocation(tester, const LatLng(10.98, 106.65));
+  }
   await tester.pumpWidget(
     MyApp(
       api: api,
@@ -337,6 +366,7 @@ Future<DashboardRun> runOnDashboard(
       voice: voice,
       // liveGps: dùng GPS thật của app (dẫn đường nền hoặc hỏi 3 giây/lần).
       navigationPositions: liveGps ? null : () => gps.stream,
+      wakeWord: wakeWord,
     ),
   );
   await tester.pumpAndSettle();
@@ -1539,7 +1569,8 @@ void main() {
       final mic = tester.widget<FilledButton>(
         find.byKey(const ValueKey('voice-mic')),
       );
-      expect(mic.onPressed, isNull);
+      // Mic vẫn bấm được để thử lại khi người dùng vừa cho phép micro.
+      expect(mic.onPressed, isNotNull);
       await tester.enterText(
         find.byKey(const ValueKey('voice-typed')),
         'trạm nào nóng nhất',
@@ -1578,7 +1609,7 @@ void main() {
       expect(run.voice.listens, 1);
     });
 
-    testWidgets('tapping the text box during the greeting stops it to type', (
+    testWidgets('the keyboard button during the greeting stops it to type', (
       tester,
     ) async {
       final run = await runOnDashboard(
@@ -1587,7 +1618,7 @@ void main() {
         say: ['không được dùng'],
         holdSpeech: true,
       );
-      await tester.tap(find.byKey(const ValueKey('voice-typed')));
+      await tester.tap(find.byKey(const ValueKey('voice-keyboard')));
       await tester.pumpAndSettle();
       expect(run.voice.log, [startsWith('nói: Chào buổi'), 'ngắt lời']);
       expect(status(tester), 'Bấm mic để nói');
@@ -1706,22 +1737,12 @@ void main() {
       matching: find.text(text),
     );
 
-    testWidgets('the header has a close button', (tester) async {
+    testWidgets('there is a close button', (tester) async {
       await runOnDashboard(tester, [
         command('answer', reply: 'Nóng nhất là trạm ESP32_01.'),
       ]);
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('assistant-header')),
-          matching: closeButton(),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        tester.widget<IconButton>(closeButton()).tooltip,
-        'Đóng trò chuyện',
-      );
-      expect(find.byTooltip('Đóng trò chuyện'), findsOneWidget);
+      expect(closeButton(), findsOneWidget);
+      expect(find.byTooltip('Tắt trợ lý'), findsOneWidget);
     });
 
     testWidgets('closing during the greeting stops talking and never listens', (
@@ -1841,6 +1862,376 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.tap(closeButton());
       await tester.pumpAndSettle();
+      expect(find.byType(VoiceAssistantSheet), findsNothing);
+    });
+  });
+
+  group('Xiao Ai style', () {
+    Finder pill() => find.byKey(const ValueKey('voice-mic'));
+    Finder closeButton() => find.byKey(const ValueKey('assistant-close'));
+    String status(WidgetTester tester) =>
+        tester.widget<Text>(find.byKey(const ValueKey('voice-status'))).data!;
+    String pillLabel(WidgetTester tester) => tester
+        .widgetList<Text>(
+          find.descendant(of: pill(), matching: find.byType(Text)),
+        )
+        .single
+        .data!;
+
+    /// Đang nghe thì vòng sáng chạy mãi: bước từng khung, không chờ yên.
+    Future<void> settle(WidgetTester tester) async {
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    Future<List<String>> openListening(
+      WidgetTester tester,
+      FakeVoice voice, {
+      double width = 390,
+    }) async {
+      fixtures.phoneSize(tester, Size(width, 844));
+      final asked = <String>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => showVoiceAssistant(
+                  context,
+                  voice: voice,
+                  ask: (text) async {
+                    asked.add(text);
+                    return const AssistantCommand(
+                      action: AssistantAction.answer,
+                      reply: 'Huế đang 31 độ.',
+                    );
+                  },
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await settle(tester);
+      return asked;
+    }
+
+    testWidgets('the avatar jumps up first, then the greeting is spoken', (
+      tester,
+    ) async {
+      final run = await runOnDashboard(
+        tester,
+        [command('answer', reply: 'không được gọi')],
+        tapMic: false,
+        holdSpeech: true,
+      );
+      await tester.tap(find.byKey(const ValueKey('voice-assistant')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      final orb = find.byKey(const ValueKey('assistant-orb'));
+      final low = tester.getCenter(orb).dy;
+      // Đang nhảy lên: chưa nói.
+      expect(run.voice.spoken, isEmpty);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('voice-chat')),
+          matching: find.textContaining('Mình là trợ lý AI HeatWatch'),
+        ),
+        findsOneWidget,
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(orb).dy, lessThan(low));
+      expect(run.voice.spoken, [greets]);
+      expect(status(tester), 'Đang nói… bấm mic để ngắt lời');
+      run.voice.finishSpeaking();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('X bottom left, "Hỏi HeatWatch" bottom right, no text box', (
+      tester,
+    ) async {
+      await runOnDashboard(tester, [
+        command('answer', reply: 'Nóng nhất là trạm ESP32_01.'),
+      ]);
+      final x = tester.getCenter(closeButton());
+      final ask = tester.getCenter(pill());
+      expect(x.dx, lessThan(ask.dx));
+      expect((x.dy - ask.dy).abs(), lessThan(2));
+      // Như trợ lý của điện thoại: X sát mép trái, nút hỏi sát mép phải.
+      expect(tester.getRect(closeButton()).left, lessThan(40));
+      expect(tester.getRect(pill()).right, greaterThan(390 - 40));
+      // Dưới cùng màn hình, dưới ảnh đại diện.
+      expect(
+        x.dy,
+        greaterThan(
+          tester.getCenter(find.byKey(const ValueKey('assistant-orb'))).dy,
+        ),
+      );
+      expect(pillLabel(tester), 'Hỏi HeatWatch');
+      expect(find.byTooltip('Tắt trợ lý'), findsOneWidget);
+      // Chỉ cần nói: ô gõ chữ ẩn, có nút bàn phím khi cần.
+      expect(find.byKey(const ValueKey('voice-typed')), findsNothing);
+      expect(find.byKey(const ValueKey('voice-keyboard')), findsOneWidget);
+    });
+
+    testWidgets('while listening the button says "Xong" and sends at once', (
+      tester,
+    ) async {
+      final voice = FakeVoice(words: 'Huế bao nhiêu độ', holdListening: true);
+      final asked = await openListening(tester, voice);
+      expect(status(tester), 'Đang nghe…');
+      expect(pillLabel(tester), 'Xong');
+      expect(find.text('“Huế”'), findsOneWidget);
+      await tester.tap(pill());
+      await tester.pumpAndSettle();
+      expect(asked, ['Huế bao nhiêu độ']);
+      expect(voice.log, ['nghe', 'tắt mic', 'nói: Huế đang 31 độ.']);
+      expect(find.text('Huế đang 31 độ.'), findsOneWidget);
+      expect(pillLabel(tester), 'Hỏi HeatWatch');
+    });
+
+    testWidgets('X while listening turns everything off and sends nothing', (
+      tester,
+    ) async {
+      final voice = FakeVoice(words: 'Huế bao nhiêu độ', holdListening: true);
+      final asked = await openListening(tester, voice);
+      await tester.tap(closeButton());
+      await tester.pumpAndSettle();
+      expect(find.byType(VoiceAssistantSheet), findsNothing);
+      expect(asked, isEmpty);
+      expect(voice.spoken, isEmpty);
+      expect(voice.log, ['nghe', 'tắt mic']);
+    });
+
+    testWidgets('before any word a hint explains "Xong" and X', (tester) async {
+      final voice = FakeVoice(words: '', holdListening: true);
+      await openListening(tester, voice);
+      expect(
+        find.text('Nói xong bấm "Xong" để gửi ngay, bấm X để tắt trợ lý.'),
+        findsOneWidget,
+      );
+      await tester.tap(closeButton());
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('tapping the empty space closes the assistant', (tester) async {
+      final run = await runOnDashboard(tester, [
+        command('answer', reply: 'không được gọi'),
+      ], holdSpeech: true);
+      await tester.tapAt(const Offset(195, 120));
+      await tester.pumpAndSettle();
+      expect(find.byType(VoiceAssistantSheet), findsNothing);
+      expect(run.voice.log, [startsWith('nói: Chào buổi'), 'ngắt lời']);
+      expect(run.voice.listens, 0);
+    });
+
+    testWidgets('a blocked microphone says so and opens the text box', (
+      tester,
+    ) async {
+      final voice = FakeVoice(error: 'not-allowed');
+      await openListening(tester, voice);
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Micro đang bị chặn. Cho phép app hoặc trang web dùng micro rồi bấm mic lại, hoặc gõ lệnh.',
+        ),
+        findsOneWidget,
+      );
+      expect(status(tester), 'Bấm mic để nói');
+    });
+
+    testWidgets('no microphone: the text box opens by itself', (tester) async {
+      final voice = FakeVoice(available: false);
+      final asked = await openListening(tester, voice);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('chưa nhận được giọng nói'), findsOneWidget);
+      expect(find.byKey(const ValueKey('voice-typed')), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('voice-typed')),
+        'Huế bao nhiêu độ',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      expect(asked, ['Huế bao nhiêu độ']);
+    });
+
+    testWidgets(
+      'tapping "Hỏi HeatWatch" again retries after allowing the mic',
+      (tester) async {
+        final voice = FakeVoice(
+          script: ['', 'Huế bao nhiêu độ'],
+          available: false,
+        );
+        final asked = await openListening(tester, voice);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('chưa nhận được giọng nói'), findsOneWidget);
+        voice.available = true;
+        await tester.tap(pill());
+        await tester.pumpAndSettle();
+        expect(voice.listens, 2);
+        expect(asked, ['Huế bao nhiêu độ']);
+        expect(find.text('Huế đang 31 độ.'), findsOneWidget);
+      },
+    );
+
+    testWidgets('the bottom row fits on a 320 px screen', (tester) async {
+      final voice = FakeVoice(words: 'Huế', holdListening: true);
+      await openListening(tester, voice, width: 320);
+      expect(tester.takeException(), isNull);
+      expect(closeButton(), findsOneWidget);
+      expect(pill(), findsOneWidget);
+      await tester.tap(closeButton());
+      await tester.pumpAndSettle();
+    });
+  });
+
+  group('wake word "Xin chào HeatWatch"', () {
+    Finder inChat(String text) => find.descendant(
+      of: find.byKey(const ValueKey('voice-chat')),
+      matching: find.text(text),
+    );
+
+    /// Mở app có bật câu gọi; micro giả lần lượt "nghe" các câu [say].
+    Future<DashboardRun> openApp(
+      WidgetTester tester,
+      List<String> say, [
+      List<Map<String, Object?>> replies = const [],
+    ]) async {
+      final run = await runOnDashboard(
+        tester,
+        replies,
+        say: say,
+        tapMic: false,
+        wakeWord: true,
+      );
+      await tester.pumpAndSettle();
+      return run;
+    }
+
+    testWidgets('saying it opens the assistant, which talks and listens', (
+      tester,
+    ) async {
+      final run = await openApp(
+        tester,
+        ['xin chào HeatWatch', 'trạm nào nóng nhất'],
+        [command('answer', reply: 'Nóng nhất là trạm ESP32_01.')],
+      );
+      expect(find.byType(VoiceAssistantSheet), findsOneWidget);
+      expect(run.voice.spoken.first, 'Mình đây! Bạn cần gì nào?');
+      expect(inChat('Mình đây! Bạn cần gì nào?'), findsOneWidget);
+      // Không cần bấm hay gõ: trợ lý tự nghe câu tiếp theo và trả lời.
+      expect(run.asked.single['text'], 'trạm nào nóng nhất');
+      expect(inChat('Nóng nhất là trạm ESP32_01.'), findsOneWidget);
+      expect(run.voice.spoken.last, 'Nóng nhất là trạm ESP32_01.');
+    });
+
+    testWidgets('a question in the same breath is answered right away', (
+      tester,
+    ) async {
+      final run = await openApp(
+        tester,
+        ['Xin chào HeatWatch mở bản đồ'],
+        [command('open_tab', tab: 'map', reply: 'Mở bản đồ trạm đo.')],
+      );
+      expect(run.asked.single['text'], 'mở bản đồ');
+      expect(selectedTab(tester), 1);
+      expect(run.voice.spoken, ['Mở bản đồ trạm đo.']);
+      expect(find.byType(VoiceAssistantSheet), findsNothing);
+    });
+
+    testWidgets('other talk around the phone is ignored', (tester) async {
+      final run = await openApp(tester, [
+        'hôm nay trời nóng quá',
+        'mở bản đồ',
+        'chào bạn',
+      ]);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(find.byType(VoiceAssistantSheet), findsNothing);
+      expect(run.asked, isEmpty);
+      expect(run.voice.spoken, isEmpty);
+      expect(run.voice.listens, greaterThanOrEqualTo(3));
+    });
+
+    testWidgets('after closing, saying it again opens it again', (
+      tester,
+    ) async {
+      final run = await openApp(tester, ['chào HeatWatch', '']);
+      expect(find.byType(VoiceAssistantSheet), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('assistant-close')));
+      await tester.pumpAndSettle();
+      expect(find.byType(VoiceAssistantSheet), findsNothing);
+      // Lượt nghe tiếp theo (micro giả hết câu thì im lặng): không mở.
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.byType(VoiceAssistantSheet), findsNothing);
+      expect(run.voice.listens, greaterThan(2));
+    });
+
+    testWidgets('it is not heard while the app is in the background', (
+      tester,
+    ) async {
+      final run = await openApp(tester, ['', '', '', '']);
+      final before = run.voice.listens;
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pump(const Duration(seconds: 5));
+      expect(run.voice.listens, lessThanOrEqualTo(before + 1));
+      for (final state in [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pump(const Duration(seconds: 1));
+      expect(run.voice.listens, greaterThan(before + 1));
+    });
+
+    testWidgets('the settings switch turns it off and on', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final run = await openApp(tester, ['', '', '', '', '', '']);
+      await tester.tap(find.text('Cài đặt'));
+      await tester.pumpAndSettle();
+      final toggle = find.byKey(const ValueKey('wake-word-switch'));
+      await tester.scrollUntilVisible(toggle, 200);
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+      expect(
+        find.text('Gọi trợ lý bằng câu "Xin chào HeatWatch"'),
+        findsOneWidget,
+      );
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool('heatwatch_wake_word_v1'), isFalse);
+      final before = run.voice.listens;
+      await tester.pump(const Duration(seconds: 3));
+      expect(run.voice.listens, before);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 1));
+      expect(run.voice.listens, greaterThan(before));
+    });
+
+    testWidgets('no microphone: it stops trying quietly', (tester) async {
+      final run = await runOnDashboard(
+        tester,
+        const [],
+        tapMic: false,
+        wakeWord: true,
+        micWorks: false,
+      );
+      await tester.pump(const Duration(seconds: 10));
+      expect(run.voice.listens, 1);
       expect(find.byType(VoiceAssistantSheet), findsNothing);
     });
   });

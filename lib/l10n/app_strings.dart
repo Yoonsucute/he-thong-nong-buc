@@ -289,7 +289,16 @@ class AppStrings {
       isVi ? 'Trợ lý AI HeatWatch' : 'HeatWatch AI assistant';
   String get assistantName =>
       isVi ? 'Trợ lý AI HeatWatch' : 'HeatWatch AI assistant';
-  String get assistantClose => isVi ? 'Đóng trò chuyện' : 'Close the chat';
+  String get assistantClose => isVi ? 'Tắt trợ lý' : 'Close the assistant';
+  String get assistantAsk => isVi ? 'Hỏi HeatWatch' : 'Ask HeatWatch';
+  String get assistantWakeReply =>
+      isVi ? 'Mình đây! Bạn cần gì nào?' : 'I am here! What do you need?';
+  String get wakeWordTitle => isVi
+      ? 'Gọi trợ lý bằng câu "Xin chào HeatWatch"'
+      : 'Wake the assistant with "Hey HeatWatch"';
+  String get wakeWordSubtitle => isVi
+      ? 'Đang mở app thì nói "Xin chào HeatWatch" là trợ lý tự bật lên và nói chuyện, không cần bấm. Chỉ nghe khi app đang mở trên màn hình.'
+      : 'While the app is open, say "Hey HeatWatch" and the assistant pops up and talks. Listens only while the app is on screen.';
   String get assistantRole => isVi
       ? 'Tìm đường tránh mưa, dẫn đường, xem thời tiết'
       : 'Rain-safe routes, navigation and weather';
@@ -337,8 +346,17 @@ class AppStrings {
   String get voiceNotHeard =>
       isVi ? 'Chưa nghe rõ, bạn nói lại nhé.' : "Didn't catch that, try again.";
   String get voiceUnavailable => isVi
-      ? 'Thiết bị hoặc trình duyệt này chưa nhận được giọng nói (cần quyền micro; trên máy tính dùng Chrome hoặc Edge). Bạn có thể gõ lệnh.'
-      : 'Speech recognition is unavailable here (needs microphone access; use Chrome or Edge on desktop). You can type a command.';
+      ? 'Thiết bị hoặc trình duyệt này chưa nhận được giọng nói (cần quyền micro; trên máy tính dùng Chrome hoặc Edge). Cho phép micro rồi bấm mic thử lại, hoặc gõ lệnh.'
+      : 'Speech recognition is unavailable here (needs microphone access; use Chrome or Edge on desktop). Allow the microphone and tap the mic again, or type a command.';
+  String get voiceMicBlocked => isVi
+      ? 'Micro đang bị chặn. Cho phép app hoặc trang web dùng micro rồi bấm mic lại, hoặc gõ lệnh.'
+      : 'The microphone is blocked. Allow microphone access and tap the mic again, or type a command.';
+  String get voiceListeningHint => isVi
+      ? 'Nói xong bấm "Xong" để gửi ngay, bấm X để tắt trợ lý.'
+      : 'Tap "Done" to send now, or X to close the assistant.';
+  String get voiceDone => isVi ? 'Xong' : 'Done';
+  String get voiceThinkingShort => isVi ? 'Đang hiểu…' : 'Thinking…';
+  String get voiceKeyboard => isVi ? 'Gõ chữ' : 'Type instead';
   // Dẫn đường từng bước.
   String get navStart => isVi ? 'Bắt đầu dẫn đường' : 'Start navigation';
   String get navStop => isVi ? 'Dừng' : 'Stop';
