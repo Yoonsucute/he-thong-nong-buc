@@ -1699,6 +1699,152 @@ void main() {
     });
   });
 
+  group('close button', () {
+    Finder closeButton() => find.byKey(const ValueKey('assistant-close'));
+    Finder inChat(String text) => find.descendant(
+      of: find.byKey(const ValueKey('voice-chat')),
+      matching: find.text(text),
+    );
+
+    testWidgets('the header has a close button', (tester) async {
+      await runOnDashboard(tester, [
+        command('answer', reply: 'Nóng nhất là trạm ESP32_01.'),
+      ]);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('assistant-header')),
+          matching: closeButton(),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<IconButton>(closeButton()).tooltip,
+        'Đóng trò chuyện',
+      );
+      expect(find.byTooltip('Đóng trò chuyện'), findsOneWidget);
+    });
+
+    testWidgets('closing during the greeting stops talking and never listens', (
+      tester,
+    ) async {
+      final run = await runOnDashboard(
+        tester,
+        [command('answer', reply: 'không được gọi')],
+        say: ['không được nghe'],
+        holdSpeech: true,
+      );
+      expect(run.voice.log, [startsWith('nói: Chào buổi')]);
+      await tester.tap(closeButton());
+      await tester.pumpAndSettle();
+      expect(find.byType(VoiceAssistantSheet), findsNothing);
+      expect(run.voice.log, [startsWith('nói: Chào buổi'), 'ngắt lời']);
+      expect(run.voice.listens, 0);
+      expect(run.asked, isEmpty);
+      // Đóng xong vẫn ở màn hình chính, không thông báo gì thêm.
+      expect(find.byType(SnackBar), findsNothing);
+      expect(selectedTab(tester), 0);
+    });
+
+    testWidgets('closing after a chat keeps the history for next time', (
+      tester,
+    ) async {
+      final run = await runOnDashboard(
+        tester,
+        [command('answer', reply: 'Nóng nhất là trạm ESP32_01.')],
+        say: ['trạm nào nóng nhất'],
+      );
+      expect(inChat('Nóng nhất là trạm ESP32_01.'), findsOneWidget);
+      final listens = run.voice.listens;
+      await tester.tap(closeButton());
+      await tester.pumpAndSettle();
+      expect(find.byType(VoiceAssistantSheet), findsNothing);
+      expect(run.voice.listens, listens);
+      // Mở lại: trợ lý chào ngắn, câu cũ vẫn còn.
+      await tapMicButton(tester);
+      expect(inChat('trạm nào nóng nhất'), findsOneWidget);
+      expect(inChat('Nóng nhất là trạm ESP32_01.'), findsOneWidget);
+      expect(
+        run.voice.spoken.last,
+        'Mình đây. Bạn cần mình giúp gì thêm không?',
+      );
+    });
+
+    testWidgets('swiping the sheet away also stops talking', (tester) async {
+      final run = await runOnDashboard(
+        tester,
+        [command('answer', reply: 'không được gọi')],
+        say: ['không được nghe'],
+        holdSpeech: true,
+      );
+      await closeSheet(tester);
+      expect(find.byType(VoiceAssistantSheet), findsNothing);
+      expect(run.voice.log, [startsWith('nói: Chào buổi'), 'ngắt lời']);
+      expect(run.voice.listens, 0);
+      expect(run.asked, isEmpty);
+    });
+
+    testWidgets('closing while the assistant thinks drops the late answer', (
+      tester,
+    ) async {
+      final voice = FakeVoice(words: 'mở bản đồ');
+      final answer = Completer<AssistantCommand>();
+      AssistantCommand? result;
+      var closed = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () async {
+                  result = await showVoiceAssistant(
+                    context,
+                    ask: (_) => answer.future,
+                    voice: voice,
+                  );
+                  closed = true;
+                },
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      // Vòng xoay "đang hiểu" chạy mãi: bước từng khung, không chờ yên.
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('Đang hiểu câu nói…'), findsOneWidget);
+      await tester.tap(closeButton());
+      await tester.pump();
+      // Câu trả lời đến ngay lúc khung đang đóng: không làm lệnh, không đọc,
+      // không nghe tiếp, không đóng nhầm màn hình phía dưới.
+      answer.complete(
+        AssistantCommand.fromJson(
+          command('open_tab', tab: 'map', reply: 'Mở bản đồ.'),
+        ),
+      );
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(closed, isTrue);
+      expect(result, isNull);
+      expect(find.byType(VoiceAssistantSheet), findsNothing);
+      expect(find.text('open'), findsOneWidget);
+      expect(voice.spoken, isEmpty);
+      expect(voice.listens, 1);
+    });
+
+    testWidgets('the close button fits on a 320 px screen', (tester) async {
+      await runOnDashboard(tester, [
+        command('answer', reply: 'Nóng nhất là trạm ESP32_01.'),
+      ], width: 320);
+      expect(tester.takeException(), isNull);
+      await tester.tap(closeButton());
+      await tester.pumpAndSettle();
+      expect(find.byType(VoiceAssistantSheet), findsNothing);
+    });
+  });
+
   testWidgets('the assistant button is an AI avatar with a mic badge', (
     tester,
   ) async {

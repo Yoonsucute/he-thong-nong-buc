@@ -16,6 +16,9 @@ import 'assistant_avatar.dart';
 /// Câu trả lời chỉ để trò chuyện thì giữ khung mở, đọc lên, và nếu trợ lý vừa
 /// hỏi lại ("Bạn muốn đi đến đâu?") thì tự nghe tiếp. Lệnh cần app làm (tìm
 /// đường, mở tab, dẫn đường…) thì đóng khung và trả về để màn hình chính làm.
+///
+/// Người dùng không muốn trò chuyện nữa thì bấm nút đóng (X), vuốt xuống hoặc
+/// chạm ra ngoài: trợ lý ngừng nói, ngừng nghe, trả về null.
 Future<AssistantCommand?> showVoiceAssistant(
   BuildContext context, {
   required Future<AssistantCommand> Function(String text) ask,
@@ -23,19 +26,24 @@ Future<AssistantCommand?> showVoiceAssistant(
   AssistantConversation? conversation,
   String? greeting,
   String? reminder,
-}) => showModalBottomSheet<AssistantCommand>(
-  context: context,
-  isScrollControlled: true,
-  useSafeArea: true,
-  showDragHandle: true,
-  builder: (_) => VoiceAssistantSheet(
-    ask: ask,
-    voice: voice,
-    conversation: conversation,
-    greeting: greeting,
-    reminder: reminder,
-  ),
-);
+}) async {
+  final command = await showModalBottomSheet<AssistantCommand>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (_) => VoiceAssistantSheet(
+      ask: ask,
+      voice: voice,
+      conversation: conversation,
+      greeting: greeting,
+      reminder: reminder,
+    ),
+  );
+  // Đóng mà không có lệnh: im lặng luôn, không đọc nốt câu đang dở.
+  if (command == null) await voice.stopSpeaking();
+  return command;
+}
 
 enum _Phase { listening, thinking, speaking, idle }
 
@@ -105,7 +113,7 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
   Future<void> _speakThenListen(String text) async {
     setState(() => _phase = _Phase.speaking);
     await widget.voice.speak(text);
-    if (!mounted || _phase != _Phase.speaking) return;
+    if (!_open || _phase != _Phase.speaking) return;
     if (_micUnavailable) {
       setState(() => _phase = _Phase.idle);
     } else {
@@ -132,8 +140,12 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
     });
   }
 
+  /// Khung còn mở. Người dùng đóng (nút X, vuốt xuống, chạm ra ngoài) thì
+  /// không nghe, không nói thêm nữa dù câu đang đọc vừa kết thúc.
+  bool get _open => mounted && (ModalRoute.of(context)?.isActive ?? true);
+
   Future<void> _listen() async {
-    if (_micUnavailable) return;
+    if (_micUnavailable || !_open) return;
     final s = AppStrings.of(context);
     setState(() {
       _phase = _Phase.listening;
@@ -199,7 +211,8 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
       });
       return;
     }
-    if (!mounted) return;
+    // Người dùng đã đóng khung trong lúc chờ: bỏ câu trả lời, không làm lệnh.
+    if (!mounted || !_open) return;
     _chat.addAssistant(command.reply, awaiting: command.awaiting);
     if (!command.isConversation) {
       Navigator.of(context).pop(command);
@@ -208,7 +221,7 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
     // Trò chuyện: đọc câu trả lời; nếu trợ lý vừa hỏi lại thì nghe tiếp.
     setState(() => _phase = _Phase.speaking);
     await widget.voice.speak(command.reply);
-    if (!mounted || _phase != _Phase.speaking) return;
+    if (!_open || _phase != _Phase.speaking) return;
     if (command.awaiting.isNotEmpty && !_micUnavailable) {
       await _listen();
     } else {
@@ -228,6 +241,15 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
       if (!mounted) return;
     }
     if (_phase == _Phase.idle || _phase == _Phase.speaking) await _listen();
+  }
+
+  /// Nút đóng: không trò chuyện nữa. Ngừng nghe, ngừng nói rồi đóng khung.
+  void _close() {
+    _pulse.stop();
+    _phase = _Phase.idle;
+    unawaited(widget.voice.stopListening());
+    unawaited(widget.voice.stopSpeaking());
+    Navigator.of(context).pop();
   }
 
   Widget _bubble(ChatTurn turn, HeatWatchColors hw, ColorScheme scheme) {
@@ -311,6 +333,12 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
                     ),
                   ],
                 ),
+              ),
+              IconButton(
+                key: const ValueKey('assistant-close'),
+                tooltip: s.assistantClose,
+                icon: const Icon(Icons.close),
+                onPressed: _close,
               ),
             ],
           ),

@@ -289,6 +289,7 @@ class AppStrings {
       isVi ? 'Trợ lý AI HeatWatch' : 'HeatWatch AI assistant';
   String get assistantName =>
       isVi ? 'Trợ lý AI HeatWatch' : 'HeatWatch AI assistant';
+  String get assistantClose => isVi ? 'Đóng trò chuyện' : 'Close the chat';
   String get assistantRole => isVi
       ? 'Tìm đường tránh mưa, dẫn đường, xem thời tiết'
       : 'Rain-safe routes, navigation and weather';
