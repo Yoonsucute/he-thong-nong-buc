@@ -6,13 +6,17 @@ or the heat-index LSTM. Missing forecasts remain unknown, not dry.
 from bisect import bisect_left, bisect_right
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
+import contextlib
+import contextvars
 import copy
 import json
 import math
 import os
+import queue
 import socket
 import threading
 import time
+import unicodedata
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -31,6 +35,22 @@ except ImportError:
 bp = Blueprint("rain_routes", __name__)
 VIETNAM_TZ = timezone(timedelta(hours=7))
 MAX_DEPARTURE_HOURS = 5
+# Mỗi lần gọi dịch vụ ngoài (Open-Meteo, Valhalla, geocoder) chờ tối đa HTTP_TIMEOUT giây; GET lỗi mạng thì thử lại.
+HTTP_TIMEOUT = 12
+# Mạng ra nước ngoài chập chờn (08/12: ~1/3 kết nối mới kẹt ở bắt tay TLS 15–20 giây):
+# gửi tối đa HTTP_ATTEMPTS lần, cách nhau HEDGE_AFTER giây, lấy lần về trước.
+HTTP_ATTEMPTS = 4
+# Một lần tìm đường gọi Open-Meteo và Valhalla vài lần; cộng lại không được quá
+# ROUTE_BUDGET_SECONDS để app (chờ 80 giây) luôn nhận được câu trả lời.
+ROUTE_BUDGET_SECONDS = 55
+# Đã có một tuyến mà thời gian còn ít hơn mức này thì thôi tìm tuyến thay thế,
+# để dành cho dự báo mưa (mạng chập chờn có thể cần vài lần gửi lại).
+WEATHER_RESERVE_SECONDS = 25
+# Nominatim/Valhalla công cộng yêu cầu tối đa 1 lần/giây: chỉ các dịch vụ này
+# phải xếp hàng. Dịch vụ khác gọi song song, không chờ nhau.
+PACED_PROVIDERS = ("geocoder", "valhalla")
+HEDGE_AFTER = 4
+_deadline = contextvars.ContextVar("route_deadline", default=None)
 _cache = OrderedDict()
 _cache_lock = threading.Lock()
 _provider_locks = {
@@ -106,28 +126,98 @@ def distance(a, b):
     return 6371.0088 * 2 * math.asin(min(1, math.sqrt(value)))
 
 
+def _cached(key, ttl):
+    with _cache_lock:
+        cached = _cache.get(key)
+        if cached and time.monotonic() - cached[0] < ttl:
+            _cache.move_to_end(key)
+            return copy.deepcopy(cached[1])
+    return None
+
+
+def _download(url, body, headers, provider, left, attempts):
+    """Tải về; GET được gửi thêm (tối đa `attempts` lần) khi lần trước lỗi hoặc chậm."""
+    answers = queue.Queue()
+
+    def launch():
+        remaining = left()
+        if remaining is not None and remaining < 1:
+            return False
+        timeout = HTTP_TIMEOUT if remaining is None else min(HTTP_TIMEOUT, remaining)
+        _last_request[provider] = time.monotonic()
+
+        def fetch():
+            try:
+                with urlopen(Request(url, data=body, headers=headers), timeout=timeout) as response:
+                    answers.put((True, response.read(8_000_001)))
+            except Exception as error:  # chuyển về luồng chính để xử lý như cũ
+                answers.put((False, error))
+
+        if attempts == 1:
+            fetch()
+        else:
+            threading.Thread(target=fetch, daemon=True).start()
+        return True
+
+    if not launch():
+        raise socket.timeout("route deadline reached")
+    launched, running = 1, 1
+    while True:
+        try:
+            ok, value = answers.get(timeout=HEDGE_AFTER if launched < attempts else None)
+        except queue.Empty:  # lần trước còn treo: gửi thêm một lần song song
+            if launch():
+                launched, running = launched + 1, running + 1
+            else:
+                launched = attempts
+            continue
+        running -= 1
+        if ok:
+            return value
+        if isinstance(value, HTTPError):
+            raise value
+        if launched < attempts and launch():
+            launched, running = launched + 1, running + 1
+        elif running == 0:
+            raise value
+
+
 def http_json(url, *, params=None, payload=None, provider, ttl=300):
-    """Bounded cache and per-provider pacing, including concurrent requests."""
+    """Bounded cache; Nominatim/Valhalla paced to 1 request/second.
+
+    Inside find_routes every call also respects the route's deadline, so a slow
+    upstream turns into a warning or an error, never an app-side timeout.
+    """
     if params:
         url += "?" + urlencode(params)
     body = json.dumps(payload, sort_keys=True).encode() if payload is not None else None
     key = (url, body)
-    with _provider_lock(provider):
-        now = time.monotonic()
-        with _cache_lock:
-            cached = _cache.get(key)
-            if cached and now - cached[0] < ttl:
-                _cache.move_to_end(key)
-                return copy.deepcopy(cached[1])
-        if provider in ("geocoder", "valhalla"):
-            time.sleep(max(0, 1.05 - (now - _last_request.get(provider, -100))))
+    asked = time.monotonic()
+    data = _cached(key, ttl)
+    if data is not None:
+        return data
+    deadline = _deadline.get()
+
+    def left():
+        return None if deadline is None else deadline - time.monotonic()
+
+    paced = provider in PACED_PROVIDERS
+    lock = _provider_lock(provider)
+    if paced and not lock.acquire(timeout=-1 if deadline is None else max(0.0, left())):
+        raise RouteError("Dịch vụ tìm đường đang bận. Vui lòng thử lại.", 503, f"{provider}_busy")
+    try:
+        if paced:
+            data = _cached(key, ttl)  # một yêu cầu khác vừa lấy xong
+            if data is not None:
+                return data
+            time.sleep(max(0, 1.05 - (time.monotonic() - _last_request.get(provider, -100))))
         headers = {"User-Agent": current_app.config["ROUTING_USER_AGENT"], "Accept": "application/json"}
         if body is not None:
             headers["Content-Type"] = "application/json"
         try:
-            _last_request[provider] = time.monotonic()
-            with urlopen(Request(url, data=body, headers=headers), timeout=12) as response:
-                raw = response.read(8_000_001)
+            # Tra tuyến Valhalla gửi lại cũng không sao (chỉ đọc), như GET.
+            again = body is None or provider == "valhalla"
+            raw = _download(url, body, headers, provider, left, HTTP_ATTEMPTS if again else 1)
             if len(raw) > 8_000_000:
                 raise ValueError("upstream response too large")
             data = json.loads(raw)
@@ -137,12 +227,19 @@ def http_json(url, *, params=None, payload=None, provider, ttl=300):
             raise RouteError("Dịch vụ tìm đường hoặc thời tiết tạm thời không phản hồi. Vui lòng thử lại.", 503, f"{provider}_unavailable") from None
         except (URLError, OSError, socket.timeout, ValueError):
             raise RouteError("Không kết nối được dịch vụ tìm đường hoặc thời tiết. Vui lòng thử lại.", 503, f"{provider}_unavailable") from None
-        with _cache_lock:
-            _cache[key] = (time.monotonic(), data)
-            _cache.move_to_end(key)
-            while len(_cache) > 128:
-                _cache.popitem(last=False)
-        return copy.deepcopy(data)
+        finally:
+            took = time.monotonic() - asked
+            if took > 5:
+                current_app.logger.warning("Gọi %s mất %.1f giây", provider, took)
+    finally:
+        if paced:
+            lock.release()
+    with _cache_lock:
+        _cache[key] = (time.monotonic(), data)
+        _cache.move_to_end(key)
+        while len(_cache) > 128:
+            _cache.popitem(last=False)
+    return copy.deepcopy(data)
 
 
 def decode_shape(encoded):
@@ -398,14 +495,37 @@ def rank_routes(routes):
     return recommended, shortest, lowest_risk
 
 
+@contextlib.contextmanager
+def _budget(seconds):
+    """Rút ngắn hạn chót (không bao giờ kéo dài) trong khối with."""
+    current = _deadline.get()
+    end = time.monotonic() + seconds
+    token = _deadline.set(end if current is None else min(current, end))
+    try:
+        yield
+    finally:
+        _deadline.reset(token)
+
+
+def _seconds_left():
+    deadline = _deadline.get()
+    return float("inf") if deadline is None else deadline - time.monotonic()
+
+
 def find_routes(start, end, vehicle, departure):
+    with _budget(ROUTE_BUDGET_SECONDS):
+        return _find_routes(start, end, vehicle, departure)
+
+
+def _find_routes(start, end, vehicle, departure):
     # Resolve the ORIGIN timezone, not the browser/server timezone. This also
     # correctly handles trips outside Vietnam and departure-date DST changes.
     warnings = []
     try:
-        metadata = http_json(current_app.config["OPEN_METEO_URL"], params={
-            "latitude": start[0], "longitude": start[1], "timezone": "auto", "forecast_days": 1,
-        }, provider="weather", ttl=3600)
+        with _budget(8):  # chỉ để Valhalla tính giờ đi; chậm thì bỏ qua
+            metadata = http_json(current_app.config["OPEN_METEO_URL"], params={
+                "latitude": start[0], "longitude": start[1], "timezone": "auto", "forecast_days": 1,
+            }, provider="weather", ttl=3600)
         origin_zone = ZoneInfo(metadata["timezone"])
     except (RouteError, KeyError, TypeError, ValueError, ZoneInfoNotFoundError):
         origin_zone = None
@@ -414,14 +534,29 @@ def find_routes(start, end, vehicle, departure):
     base_options = {"top_speed": 60, "use_highways": 0}
     profiles = [{}, {"shortest": True}, {"use_highways": 0, "use_tolls": 0, "use_ferry": 0}]
     routes, seen = [], set()
+    valhalla, timed = current_app.config["VALHALLA_URL"].rstrip("/") + "/route", True
     for profile in profiles:
+        if routes and _seconds_left() < WEATHER_RESERVE_SECONDS:
+            # Giữ thời gian cho dự báo mưa thay vì tìm thêm tuyến thay thế.
+            warnings.append("Dịch vụ tìm đường phản hồi chậm nên chỉ so sánh ít tuyến hơn.")
+            break
         payload = {"locations": [{"lat": start[0], "lon": start[1]}, {"lat": end[0], "lon": end[1]}],
                    "costing": costing, "costing_options": {costing: base_options | profile},
                    "units": "kilometers", "directions_type": "maneuvers"}
-        if origin_zone is not None:
+        if origin_zone is not None and timed:
             payload["date_time"] = {"type": 1, "value": departure.astimezone(origin_zone).strftime("%Y-%m-%dT%H:%M")}
         try:
-            data = http_json(current_app.config["VALHALLA_URL"].rstrip("/") + "/route", payload=payload, provider="valhalla")
+            try:
+                data = http_json(valhalla, payload=payload, provider="valhalla")
+            except RouteError as error:
+                # Valhalla công cộng không tìm theo giờ được tuyến dài (~100 km,
+                # ví dụ Thủ Dầu Một → Vũng Tàu: "No path could be found"): tìm lại
+                # không kèm giờ đi; thời gian từng đoạn vẫn tính theo tốc độ đường.
+                if error.code != "route_not_found" or "date_time" not in payload:
+                    raise
+                timed = False
+                del payload["date_time"]
+                data = http_json(valhalla, payload=payload, provider="valhalla")
             if not isinstance(data, dict) or data.get("trip", {}).get("status", 0) != 0:
                 raise ValueError("invalid trip status")
             route = unpack_trip(data["trip"])
@@ -460,16 +595,88 @@ def geocode():
         return jsonify(results=[{"label": f"{point[0]:.6f}, {point[1]:.6f}", "point": point}])
     except RouteError:
         pass
-    data = http_json(current_app.config["GEOCODER_URL"], params={"q": query, "format": "jsonv2", "limit": 5, "accept-language": "vi"}, provider="geocoder", ttl=86400)
+    try:
+        near = coordinate(request.args.get("near", "")) if request.args.get("near") else None
+    except RouteError:
+        near = None
+    params = {"q": query, "format": "jsonv2", "limit": 5, "accept-language": "vi"}
+    # App dùng ở Việt Nam: tìm trong nước trước ("Landmark 81" không ra một
+    # số nhà ở Mỹ), không thấy mới tìm khắp thế giới.
+    countries = current_app.config.get("GEOCODER_COUNTRIES", "")
+    results = _geocode_rows(dict(params, countrycodes=countries)) if countries else []
+    if not results or max(_coverage(query, row["label"]) for row in results) < 1:
+        # Nominatim không khớp đủ chữ (ví dụ "Landmark 81" ra "PetroVietnam
+        # Landmark"): hỏi thêm Photon, máy tìm hiểu tên địa danh tốt hơn.
+        results += _photon_rows(query, near, countries)
+    if not results:
+        results = _geocode_rows(params)
+    # Khớp đủ chữ người dùng nói lên trước; cùng mức thì nơi nổi tiếng hơn
+    # (độ quan trọng Nominatim, làm tròn 0,1: "Đồng Xoài" ra phường chứ không ra
+    # một làng cùng tên), rồi mới tới chỗ gần điểm đi hơn.
+    seen, ranked = set(), []
+    for row in sorted(results, key=lambda row: (-_coverage(query, row["label"]),
+                                                  -round(row.get("importance", 0), 1),
+                                                  distance(near, row["point"]) if near else 0)):
+        key = (round(row["point"][0], 4), round(row["point"][1], 4))
+        if key not in seen:
+            seen.add(key)
+            ranked.append({"label": row["label"], "point": row["point"]})
+    return jsonify(results=ranked[:5])
+
+
+def _words(text):
+    plain = unicodedata.normalize("NFD", str(text).lower().replace("đ", "d"))
+    plain = "".join(ch for ch in plain if unicodedata.category(ch) != "Mn")
+    return set("".join(ch if ch.isalnum() else " " for ch in plain).split())
+
+
+def _coverage(query, label):
+    """Tỉ lệ chữ trong câu tìm có trong tên kết quả (bỏ dấu, không phân biệt hoa thường)."""
+    wanted = _words(query)
+    return len(wanted & _words(label)) / len(wanted) if wanted else 0
+
+
+def _photon_rows(query, near, countries):
+    url = current_app.config.get("PHOTON_URL")
+    if not url:
+        return []
+    params = {"q": query, "limit": 8}
+    if near:
+        params.update(lat=near[0], lon=near[1])
+    try:
+        data = http_json(url, params=params, provider="photon", ttl=86400)
+    except RouteError:
+        return []  # dịch vụ phụ: hỏng thì dùng kết quả Nominatim
+    allowed = {code.strip().upper() for code in countries.split(",") if code.strip()}
+    rows = []
+    for feature in (data or {}).get("features", [])[:8] if isinstance(data, dict) else []:
+        try:
+            props = feature.get("properties") or {}
+            if allowed and str(props.get("countrycode", "")).upper() not in allowed:
+                continue
+            lon, lat = feature["geometry"]["coordinates"][:2]
+            parts = [props.get(k) for k in ("name", "housenumber", "street", "district", "city", "state", "country")]
+            label = ", ".join(dict.fromkeys(str(x) for x in parts if x))
+            rows.append({"label": label[:400], "point": coordinate([lat, lon])})
+        except (KeyError, TypeError, ValueError, RouteError):
+            continue
+    return rows
+
+
+def _geocode_rows(params):
+    data = http_json(current_app.config["GEOCODER_URL"], params=params, provider="geocoder", ttl=86400)
     if not isinstance(data, list):
         raise RouteError("Không đọc được kết quả tìm địa chỉ.", 503, "geocoder_unavailable")
     results = []
     for row in data[:5]:
         try:
-            results.append({"label": str(row["display_name"])[:400], "point": coordinate([row["lat"], row["lon"]])})
+            importance = row.get("importance")
+            importance = float(importance) if isinstance(importance, (int, float)) and math.isfinite(importance) else 0.0
+            results.append({"label": str(row["display_name"])[:400], "point": coordinate([row["lat"], row["lon"]]),
+                            "importance": importance})
         except (KeyError, TypeError, RouteError):
             continue
-    return jsonify(results=results)
+    return results
 
 
 @bp.get("/api/rain-route")
@@ -484,15 +691,19 @@ def rain_route():
     departure = departure_time(request.args.get("departure"))
     if not _capacity.acquire(blocking=False):
         raise RouteError("Đang có nhiều yêu cầu tìm đường. Vui lòng thử lại sau.", 429, "routing_busy")
+    began = time.monotonic()
     try:
         return jsonify(find_routes(start, end, vehicle, departure))
     finally:
         _capacity.release()
+        took = time.monotonic() - began
+        if took > 20:
+            current_app.logger.warning("Tìm đường mất %.1f giây", took)
 
 
 def init_rain_routes(app, load_stations, load_forecast):
     for name, default in {"VALHALLA_URL": "https://valhalla1.openstreetmap.de", "OPEN_METEO_URL": "https://api.open-meteo.com/v1/forecast",
-                          "GEOCODER_URL": "https://nominatim.openstreetmap.org/search", "ROUTING_USER_AGENT": "HeatWatch/1.0 (IoT weather route planner)"}.items():
+                          "GEOCODER_URL": "https://nominatim.openstreetmap.org/search", "GEOCODER_COUNTRIES": "vn", "PHOTON_URL": "https://photon.komoot.io/api/", "ROUTING_USER_AGENT": "HeatWatch/1.0 (IoT weather route planner)"}.items():
         app.config.setdefault(name, os.getenv(name, default))
     app.extensions["route_heat"] = (load_stations, load_forecast)
     app.register_blueprint(bp)

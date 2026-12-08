@@ -103,6 +103,7 @@ class RainRoutePanelState extends State<RainRoutePanel> {
     bool origin,
     AppStrings s, {
     bool autoPick = false,
+    LatLng? near,
   }) async {
     final chosen = origin ? _startPoint : _endPoint;
     if (chosen != null) return chosen;
@@ -126,7 +127,8 @@ class RainRoutePanelState extends State<RainRoutePanel> {
             : 'Enter an address or latitude, longitude for both points.',
       );
     }
-    final results = await widget.api.geocode(text.trim());
+    // Nhiều nơi trùng tên: máy chủ xếp nơi gần điểm đi lên đầu.
+    final results = await widget.api.geocode(text.trim(), near: near);
     if (!mounted) return null;
     if (results.isEmpty) {
       throw ApiException(
@@ -193,7 +195,13 @@ class RainRoutePanelState extends State<RainRoutePanel> {
     try {
       final start = await _point(_start.text, true, s, autoPick: autoPick);
       if (!mounted || revision != _revision || start == null) return;
-      final end = await _point(_end.text, false, s, autoPick: autoPick);
+      final end = await _point(
+        _end.text,
+        false,
+        s,
+        autoPick: autoPick,
+        near: start,
+      );
       if (!mounted || revision != _revision || end == null) return;
       // Giờ đã chọn lỡ trôi qua trong lúc chờ: đi ngay.
       final departure = _scheduled && _departure!.isAfter(DateTime.now())
@@ -263,6 +271,11 @@ class RainRoutePanelState extends State<RainRoutePanel> {
   /// [origin] rỗng nghĩa là xuất phát từ vị trí hiện tại của người dùng.
   /// Trả về câu báo lỗi để đọc cho người dùng, hoặc null khi đã có tuyến.
   /// [departure]: giờ khởi hành người dùng nói (trong 5 giờ tới); null = đi ngay.
+  /// Lần tìm đường bằng giọng nói gần nhất dừng vì không lấy được vị trí
+  /// (người dùng không nói nơi đi): trợ lý hỏi lại người dùng đang ở đâu.
+  bool get missingOrigin => _missingOrigin;
+  bool _missingOrigin = false;
+
   Future<String?> planByVoice({
     required String destination,
     String origin = '',
@@ -271,6 +284,7 @@ class RainRoutePanelState extends State<RainRoutePanel> {
     final s = AppStrings.of(context);
     // Mở khung để người dùng thấy điểm đi, điểm đến và kết quả.
     if (!_expansion.isExpanded) _expansion.expand();
+    _missingOrigin = false;
     setState(() {
       _invalidate();
       _scheduled = departure != null;
@@ -288,7 +302,10 @@ class RainRoutePanelState extends State<RainRoutePanel> {
       final position = await widget.onUseLocation();
       if (!mounted) return null;
       if (position == null) {
-        setState(() => _message = s.locationUnavailable);
+        setState(() {
+          _message = s.locationUnavailable;
+          _missingOrigin = true;
+        });
         return s.locationUnavailable;
       }
       setState(() {

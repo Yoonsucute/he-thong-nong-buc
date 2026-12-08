@@ -81,6 +81,11 @@ class ApiService {
       return body;
     } on ApiException {
       rethrow;
+    } on TimeoutException {
+      // Máy chủ vẫn chạy nhưng trả lời chậm: đừng bảo người dùng kiểm tra Wi-Fi.
+      throw const ApiException(
+        'Máy chủ phản hồi quá lâu. Vui lòng thử lại sau ít phút.',
+      );
     } catch (_) {
       throw const ApiException(
         'Không kết nối được máy chủ. Kiểm tra địa chỉ và mạng Wi-Fi.',
@@ -99,12 +104,16 @@ class ApiService {
         .toList();
   }
 
+  /// Máy chủ gọi Open-Meteo, chờ tối đa 12 giây và thử lại một lần khi quá
+  /// giờ, nên app chờ lâu hơn tổng thời gian đó.
+  static const openMeteoTimeout = Duration(seconds: 30);
+
   Future<LocalWeather> weather(LatLng point) async {
     final latitude = point.latitude.toStringAsFixed(2);
     final longitude = point.longitude.toStringAsFixed(2);
     final data = await _get('/api/weather', {
       'point': '$latitude,$longitude',
-    }, const Duration(seconds: 15));
+    }, openMeteoTimeout);
     try {
       return LocalWeather.fromJson(data as Map<String, dynamic>);
     } catch (_) {
@@ -123,19 +132,21 @@ class ApiService {
     if (heatIndex != null) {
       query['heat_index'] = heatIndex.toStringAsFixed(1);
     }
-    final data = await _get(
-      '/api/environment',
-      query,
-      const Duration(seconds: 15),
-    );
+    final data = await _get('/api/environment', query, openMeteoTimeout);
     if (data is! Map) {
       throw const ApiException('Dữ liệu môi trường không hợp lệ.');
     }
     return Map<String, dynamic>.from(data);
   }
 
-  Future<List<Map<String, dynamic>>> geocode(String query) async {
-    final data = await _get('/api/rain-route/geocode', {'q': query});
+  Future<List<Map<String, dynamic>>> geocode(
+    String query, {
+    LatLng? near,
+  }) async {
+    final data = await _get('/api/rain-route/geocode', {
+      'q': query,
+      if (near != null) 'near': '${near.latitude},${near.longitude}',
+    });
     if (data is! Map || data['results'] is! List) {
       throw const ApiException('Không đọc được địa chỉ.');
     }

@@ -285,6 +285,13 @@ class AppStrings {
   String get locationUnavailable => isVi
       ? 'Chưa lấy được vị trí của bạn. Bật quyền vị trí rồi thử lại.'
       : 'Could not get your location. Allow location access and try again.';
+
+  /// Không có GPS khi tìm đường bằng giọng nói: hỏi nơi đi thay vì dừng.
+  String assistantAskOrigin(String destination) => isVi
+      ? 'Mình chưa lấy được vị trí của bạn. Bạn đang ở đâu để mình tìm đường '
+            'đến $destination? Ví dụ: mình đang ở chợ Thủ Dầu Một.'
+      : "I can't get your location. Where are you now, so I can find a route "
+            'to $destination? For example: I am at Ben Thanh Market.';
   String get voiceTooltip =>
       isVi ? 'Trợ lý AI HeatWatch' : 'HeatWatch AI assistant';
   String get assistantName =>
@@ -698,6 +705,12 @@ class AppStrings {
   String get cachedWeatherNotice =>
       isVi ? 'Đang hiển thị lần tải gần nhất.' : 'Showing last loaded weather.';
   String get currentLabel => isVi ? 'Hiện tại' : 'Now';
+
+  /// Trạm mất kết nối hoặc lâu không gửi: số đo hiện ra là số cũ, không phải hiện tại.
+  String get staleReadingLabel => isVi ? 'Số đo cũ' : 'Old reading';
+  String staleReadingAt(String stationName, String when) => isVi
+      ? 'Trạm $stationName mất kết nối · số đo lúc $when'
+      : 'Station $stationName offline · measured $when';
   String get rainChance => isVi ? 'Khả năng mưa' : 'Rain chance';
   String rainChanceUntil(String time) =>
       isVi ? 'Khả năng mưa đến $time' : 'Rain chance until $time';
@@ -801,4 +814,50 @@ class AppStrings {
           RouteHeatSource.openMeteo => 'Open-Meteo Estimate',
           RouteHeatSource.unknown => 'No source',
         };
+}
+
+/// Câu báo lỗi (thường từ máy chủ, viết tiếng Việt) khi người dùng nói tiếng
+/// Anh: đổi sang tiếng Anh để trợ lý trả lời đúng tiếng người dùng.
+String problemInEnglish(String text) {
+  const known = {
+    'Hai điểm cần cách nhau':
+        'The two places must be between 50 m and 500 km apart in a straight line.',
+    'Không tìm thấy địa chỉ':
+        'I could not find that address. Try adding the city or province.',
+    'Không tìm được tuyến':
+        'I could not find a suitable route between those two places.',
+    'Dịch vụ tìm đường hoặc thời tiết':
+        'The routing or weather service is not responding. Please try again.',
+    'Không kết nối được dịch vụ':
+        'I cannot reach the routing or weather service. Please try again.',
+    'Máy chủ phản hồi quá lâu':
+        'The server is taking too long to answer. Please try again in a moment.',
+    'Dịch vụ tìm đường đang bận':
+        'The routing service is busy. Please try again.',
+    'Đang có nhiều yêu cầu':
+        'Too many route requests right now. Please try again shortly.',
+    'Không đọc được': 'I could not read the address results. Please try again.',
+    'Giờ khởi hành':
+        'That departure time is not valid. Pick a time within the next 5 hours.',
+    'Tọa độ cần có dạng':
+        'Coordinates must be latitude, longitude within the valid range.',
+    'Chưa lấy được vị trí':
+        'I could not get your location. Please allow location access.',
+    'Không lấy được vị trí':
+        'I could not get your location. Please allow location access.',
+    'Không tải được thời tiết':
+        'I could not load the weather. Please try again.',
+  };
+  final clean = text.trim();
+  for (final entry in known.entries) {
+    if (clean.contains(entry.key)) return entry.value;
+  }
+  // Câu đã là tiếng Anh (hoặc lỗi lạ): giữ nguyên nếu không có dấu tiếng Việt.
+  final vietnamese = RegExp(
+    r'[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]',
+    caseSensitive: false,
+  );
+  return vietnamese.hasMatch(clean)
+      ? 'Sorry, I could not do that right now. Please try again.'
+      : clean;
 }

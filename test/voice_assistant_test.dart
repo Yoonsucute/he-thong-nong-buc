@@ -15,6 +15,7 @@ import 'package:he_thong_nong_buc/services/voice_io.dart';
 import 'package:he_thong_nong_buc/widgets/assistant_avatar.dart';
 import 'package:he_thong_nong_buc/widgets/rain_route_panel.dart';
 import 'package:he_thong_nong_buc/widgets/voice_assistant.dart';
+import 'package:he_thong_nong_buc/widgets/weather_panel.dart';
 import 'package:http/testing.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -682,6 +683,8 @@ void main() {
         "I don't have any station readings yet.",
         'Okay. Tell me whenever you need something.',
         'Navigation isn\'t running. Where do you want to go?',
+        'Starting navigation.',
+        'Navigation stopped.',
       ];
       for (final text in vietnamese) {
         expect(looksEnglish(text), isFalse, reason: text);
@@ -1083,7 +1086,9 @@ void main() {
     expect(geocode.queryParameters['q'], 'Đà Lạt');
     // Lấy luôn kết quả đầu, không mở danh sách chọn địa chỉ.
     expect(find.text('Đà Lạt, Việt Nam'), findsWidgets);
-    expect(run.voice.spoken, [greets, 'Đang xem thời tiết ở Đà Lạt.']);
+    // Đọc câu trả lời rồi đọc luôn thời tiết vừa tải (thử luồng 07/12).
+    expect(run.voice.spoken.take(2), [greets, 'Đang xem thời tiết ở Đà Lạt.']);
+    expect(run.voice.spoken.last, startsWith('Ở Đà Lạt bây giờ'));
   });
 
   testWidgets('weather_at an unknown place says it was not found', (
@@ -1174,7 +1179,10 @@ void main() {
       ),
     ]);
     expect(run.routeRequests, isEmpty);
-    expect(run.voice.spoken.last, startsWith('Chưa lấy được vị trí'));
+    // Không dừng hẳn: hỏi người dùng đang ở đâu (thử luồng 07/12).
+    final said = run.voice.log.join(' | ');
+    expect(said, contains('Mình chưa lấy được vị trí'));
+    expect(said, contains('Bạn đang ở đâu'));
   });
 
   testWidgets('locate_me opens the map', (tester) async {
@@ -2059,6 +2067,51 @@ void main() {
       await tester.pumpAndSettle();
     });
 
+    testWidgets('reopening many times greets once, not a pile of greetings', (
+      tester,
+    ) async {
+      final run = await runOnDashboard(
+        tester,
+        [command('answer', reply: 'Nóng nhất là trạm ESP32_01.')],
+        say: ['trạm nào nóng nhất'],
+      );
+      for (var i = 0; i < 3; i++) {
+        await tester.tap(closeButton());
+        await tester.pumpAndSettle();
+        await tapMicButton(tester);
+        run.voice.finishSpeaking();
+        await tester.pumpAndSettle();
+      }
+      final again = const AppStrings(AppLanguage.vi).assistantAgain;
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('voice-chat')),
+          matching: find.text(again),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(closeButton());
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('a missed tap between the bottom buttons keeps it open', (
+      tester,
+    ) async {
+      await runOnDashboard(tester, [
+        command('answer', reply: 'Nóng nhất là trạm ESP32_01.'),
+      ]);
+      final x = tester.getRect(closeButton());
+      final keyboard = tester.getRect(
+        find.byKey(const ValueKey('voice-keyboard')),
+      );
+      // Chỗ trống giữa nút X và nút bàn phím.
+      await tester.tapAt(Offset((x.right + keyboard.left) / 2, x.center.dy));
+      await tester.pumpAndSettle();
+      expect(find.byType(VoiceAssistantSheet), findsOneWidget);
+      await tester.tap(closeButton());
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('X bottom left, "Hỏi HeatWatch" bottom right, no text box', (
       tester,
     ) async {
@@ -2185,6 +2238,18 @@ void main() {
         expect(find.text('Huế đang 31 độ.'), findsOneWidget);
       },
     );
+
+    testWidgets('the keyboard button stays put when the pill says "Xong"', (
+      tester,
+    ) async {
+      final voice = FakeVoice(words: 'Huế', holdListening: true);
+      await openListening(tester, voice);
+      expect(pillLabel(tester), 'Xong');
+      // Viên thuốc rộng cố định: đổi chữ không xô nút bàn phím đi chỗ khác.
+      expect(tester.getSize(pill()).width, 200);
+      await tester.tap(closeButton());
+      await tester.pumpAndSettle();
+    });
 
     testWidgets('the bottom row fits on a 320 px screen', (tester) async {
       final voice = FakeVoice(words: 'Huế', holdListening: true);
@@ -2509,6 +2574,7 @@ void main() {
       expect(run.asked.last['context']['trip'], {
         'origin': '',
         'destination': 'chợ Bến Thành',
+        'depart_minutes': '0',
       });
       expect(run.routeRequests, hasLength(1));
       expect(
@@ -2532,6 +2598,233 @@ void main() {
       );
       // Hỏi xong thì mở trợ lý nghe câu trả lời.
       expect(find.byType(VoiceAssistantSheet), findsOneWidget);
+    });
+  });
+
+  group('user flow test 07/12', () {
+    testWidgets('no GPS: asks where the user is, then finds the route', (
+      tester,
+    ) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const channel = MethodChannel('heatwatch/location');
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => {'status': 'denied'},
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final run = await runOnDashboard(
+        tester,
+        [
+          command(
+            'rain_route',
+            destination: 'chợ Bến Thành',
+            reply: 'Đang tìm đường, khởi hành lúc 14:10.',
+            departMinutes: 60,
+          ),
+          command(
+            'rain_route',
+            origin: 'Thủ Dầu Một',
+            destination: 'chợ Bến Thành',
+            reply: 'Đang tìm đường từ Thủ Dầu Một, khởi hành lúc 14:10.',
+            departMinutes: 60,
+          ),
+        ],
+        say: ['tìm đường đến chợ Bến Thành 1 tiếng nữa', 'Thủ Dầu Một'],
+        plans: [navPlan()],
+      );
+      // Không dừng ở "Chưa lấy được vị trí": hỏi nơi đi rồi tìm tiếp.
+      expect(
+        run.voice.log.where((l) => l.contains('Bạn đang ở đâu')),
+        isNotEmpty,
+      );
+      expect(run.asked, hasLength(2));
+      expect(run.asked.last['context']['awaiting'], 'origin');
+      expect(run.asked.last['context']['trip'], {
+        'origin': '',
+        'destination': 'chợ Bến Thành',
+        'depart_minutes': '60',
+      });
+      expect(run.routeRequests, hasLength(1));
+      expect(
+        run.routeRequests.single.queryParameters['departure'],
+        isNot('now'),
+      );
+    });
+
+    testWidgets('the destination search is ranked near the origin', (
+      tester,
+    ) async {
+      final run = await runOnDashboard(
+        tester,
+        [
+          command(
+            'rain_route',
+            origin: 'chợ Bến Thành',
+            destination: 'Landmark 81',
+            reply: 'Đang tìm đường từ chợ Bến Thành đến Landmark 81.',
+          ),
+        ],
+        say: ['từ chợ Bến Thành đến Landmark 81'],
+        plans: [navPlan()],
+      );
+      final searches = run.requests
+          .where((u) => u.path == '/api/rain-route/geocode')
+          .toList();
+      final origin = searches.firstWhere(
+        (u) => u.queryParameters['q'] == 'chợ Bến Thành',
+      );
+      final destination = searches.firstWhere(
+        (u) => u.queryParameters['q'] == 'Landmark 81',
+      );
+      expect(origin.queryParameters.containsKey('near'), isFalse);
+      final b = at(600, 600);
+      expect(
+        destination.queryParameters['near'],
+        '${b.latitude},${b.longitude}',
+      );
+    });
+
+    testWidgets('a route problem is said in English when asked in English', (
+      tester,
+    ) async {
+      final run = await runOnDashboard(
+        tester,
+        [
+          command(
+            'rain_route',
+            origin: 'Ben Thanh market',
+            destination: 'Landmark 81',
+            reply: 'Finding a rain-free route to Landmark 81.',
+          ),
+        ],
+        say: ['how do I get from Ben Thanh market to Landmark 81'],
+        geocode: const [],
+      );
+      final said = run.voice.log.where((l) => l.contains('address'));
+      expect(said, isNotEmpty);
+      expect(said.last, contains('I could not find that address'));
+      expect(run.voice.log.where((l) => l.contains('Không tìm thấy')), isEmpty);
+    });
+
+    testWidgets('navigation asked in English is guided in English', (
+      tester,
+    ) async {
+      mockLocation(tester, at(0, 0));
+      final run = await runOnDashboard(
+        tester,
+        [
+          command(
+            'rain_route',
+            destination: 'Landmark 81',
+            reply: 'Finding a rain-free route to Landmark 81.',
+          ),
+          command('nav_start', reply: 'Starting navigation.'),
+        ],
+        say: ['how do I get to Landmark 81', 'yes'],
+        plans: [navPlan()],
+      );
+      await drive(run, tester, at(0, 0));
+      printOnFailure(run.voice.log.join(' | '));
+      expect(
+        run.voice.log.where((l) => l.contains('Start navigation?')),
+        isNotEmpty,
+      );
+      expect(
+        run.voice.log.where((l) => l.contains('Starting navigation to')),
+        isNotEmpty,
+      );
+      expect(
+        run.voice.log.where((l) => l.contains('Bắt đầu dẫn đường')),
+        isEmpty,
+      );
+      // Mở lại trợ lý khi đang dẫn đường: chào bằng tiếng Anh.
+      await tapMicButton(tester);
+      expect(
+        run.voice.log.where(
+          (l) => l.contains('I am guiding you to Landmark 81'),
+        ),
+        isNotEmpty,
+      );
+    });
+
+    testWidgets('"định vị tôi" without permission says so out loud', (
+      tester,
+    ) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const channel = MethodChannel('heatwatch/location');
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => {'status': 'permission_denied'},
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final run = await runOnDashboard(
+        tester,
+        [command('locate_me', reply: 'Đang định vị bạn trên bản đồ.')],
+        say: ['định vị tôi'],
+      );
+      await tester.pumpAndSettle();
+      expect(run.voice.spoken.last, startsWith('Chưa lấy được vị trí'));
+    });
+
+    test('server problems are turned into English', () {
+      expect(
+        problemInEnglish(
+          'Hai điểm cần cách nhau ít nhất 50m và tối đa 500km theo đường thẳng.',
+        ),
+        contains('500 km'),
+      );
+      expect(problemInEnglish('Route failed.'), 'Route failed.');
+      expect(problemInEnglish('Lỗi lạ chưa gặp'), startsWith('Sorry'));
+    });
+
+    testWidgets('weather by voice reads the result aloud', (tester) async {
+      mockLocation(tester, at(0, 0));
+      final run = await runOnDashboard(
+        tester,
+        [command('weather_at', reply: 'Đang xem thời tiết ở chỗ bạn.')],
+        say: ['thời tiết thế nào'],
+      );
+      final said = run.voice.log.where((l) => l.contains('độ ẩm'));
+      expect(said, isNotEmpty);
+      expect(said.last, contains('Khả năng mưa 42%'));
+    });
+
+    test('weather speech has temperature, rain and advice', () {
+      expect(
+        weatherSpeech(
+          place: 'Huế',
+          temperature: 30.1,
+          humidity: 70,
+          heatIndex: 39,
+          rainChance: 60,
+          description: 'Mây rải rác',
+        ),
+        'Ở Huế bây giờ mây rải rác, 30 độ, độ ẩm 70%, chỉ số nóng bức 39 độ. '
+        'Khả năng mưa 60%. Nóng nguy hiểm, hạn chế ra ngoài buổi trưa. '
+        'Nhớ mang áo mưa.',
+      );
+      expect(
+        weatherSpeech(temperature: 25, humidity: 80, english: true),
+        "Where you are it's 25 degrees now, humidity 80%.",
+      );
+    });
+
+    test('the trip is remembered while asking where the user is', () {
+      final chat = AssistantConversation();
+      chat.addAssistant(
+        'Bạn đang ở đâu?',
+        awaiting: 'origin',
+        trip: {'origin': '', 'destination': 'Huế', 'depart_minutes': '30'},
+      );
+      expect(chat.trip?['depart_minutes'], '30');
+      expect(
+        AssistantCommand.fromJson(
+          command('answer', awaiting: 'origin'),
+        ).awaiting,
+        'origin',
+      );
+      chat.addAssistant('Đang tìm đường.');
+      expect(chat.trip, isNull);
     });
   });
 

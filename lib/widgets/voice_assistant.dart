@@ -144,7 +144,11 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
         unawaited(_listen());
         return;
       }
-      if (greeting.isNotEmpty) {
+      // Mở lại nhiều lần: không chép thêm câu chào giống hệt câu cuối.
+      final last = _chat.turns.isEmpty ? null : _chat.turns.last;
+      final repeated =
+          last != null && !last.fromUser && last.text.trim() == greeting;
+      if (greeting.isNotEmpty && !repeated) {
         _chat.addAssistant(greeting, awaiting: _chat.awaiting);
       }
       setState(() => _phase = _Phase.speaking);
@@ -275,9 +279,14 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
     _chat.addAssistant(
       command.reply,
       awaiting: command.awaiting,
-      // Giờ đi quá 5 giờ dự báo: nhớ chuyến đi, lượt sau chỉ cần nói giờ.
-      trip: command.awaiting == 'departure'
-          ? {'origin': command.origin, 'destination': command.destination}
+      // Giờ đi quá 5 giờ dự báo, hoặc chưa biết nơi đi: nhớ chuyến đi, lượt
+      // sau chỉ cần nói giờ (hoặc nơi đang đứng).
+      trip: AssistantCommand.tripAwaiting.contains(command.awaiting)
+          ? {
+              'origin': command.origin,
+              'destination': command.destination,
+              'depart_minutes': '${command.departMinutes}',
+            }
           : null,
     );
     if (!command.isConversation) {
@@ -590,46 +599,52 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
                       ],
                       const SizedBox(height: 14),
                       // Hàng nút dưới cùng: X bên trái, nút hỏi bên phải.
-                      Row(
-                        children: [
-                          _RoundButton(
-                            key: const ValueKey('assistant-close'),
-                            tooltip: s.assistantClose,
-                            icon: Icons.close_rounded,
-                            onPressed: _close,
-                          ),
-                          const SizedBox(width: 12),
-                          // Nút hỏi dồn sang phải; màn hình hẹp thì co chữ lại.
-                          Expanded(
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.end,
-                              children: [
-                                if (!_typing) ...[
-                                  _RoundButton(
-                                    key: const ValueKey('voice-keyboard'),
-                                    tooltip: s.voiceKeyboard,
-                                    icon: Icons.keyboard_alt_outlined,
-                                    onPressed: _showKeyboard,
-                                    size: 48,
-                                  ),
-                                  const SizedBox(width: 10),
-                                ],
-                                Flexible(
-                                  child: _AskPill(
-                                    label: thinking
-                                        ? s.voiceThinkingShort
-                                        : listening
-                                        ? s.voiceDone
-                                        : s.assistantAsk,
-                                    listening: listening,
-                                    busy: thinking,
-                                    onPressed: thinking ? null : _toggleMic,
-                                  ),
-                                ),
-                              ],
+                      // Bấm hụt giữa các nút không tắt trợ lý.
+                      GestureDetector(
+                        key: const ValueKey('assistant-controls'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {},
+                        child: Row(
+                          children: [
+                            _RoundButton(
+                              key: const ValueKey('assistant-close'),
+                              tooltip: s.assistantClose,
+                              icon: Icons.close_rounded,
+                              onPressed: _close,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 12),
+                            // Nút hỏi dồn sang phải; màn hình hẹp thì co chữ lại.
+                            Expanded(
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  if (!_typing) ...[
+                                    _RoundButton(
+                                      key: const ValueKey('voice-keyboard'),
+                                      tooltip: s.voiceKeyboard,
+                                      icon: Icons.keyboard_alt_outlined,
+                                      onPressed: _showKeyboard,
+                                      size: 48,
+                                    ),
+                                    const SizedBox(width: 10),
+                                  ],
+                                  Flexible(
+                                    child: _AskPill(
+                                      label: thinking
+                                          ? s.voiceThinkingShort
+                                          : listening
+                                          ? s.voiceDone
+                                          : s.assistantAsk,
+                                      listening: listening,
+                                      busy: thinking,
+                                      onPressed: thinking ? null : _toggleMic,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -688,6 +703,8 @@ class _AskPill extends StatelessWidget {
   final bool busy;
   final VoidCallback? onPressed;
 
+  static const pillWidth = 200.0;
+
   @override
   Widget build(BuildContext context) {
     final hw = HeatWatchColors.of(context);
@@ -695,7 +712,9 @@ class _AskPill extends StatelessWidget {
       key: const ValueKey('voice-mic'),
       onPressed: onPressed,
       style: FilledButton.styleFrom(
-        minimumSize: const Size(0, 60),
+        // Rộng cố định: chữ đổi "Hỏi HeatWatch" ↔ "Xong" thì nút bàn phím
+        // không bị xô sang chỗ khác (bấm hụt sẽ tắt trợ lý).
+        minimumSize: const Size(pillWidth, 60),
         padding: const EdgeInsets.fromLTRB(10, 8, 20, 8),
         shape: const StadiumBorder(),
         backgroundColor: listening

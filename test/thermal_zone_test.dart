@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:he_thong_nong_buc/models/sensor.dart';
 import 'package:he_thong_nong_buc/widgets/station_map.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -32,5 +33,25 @@ void main() {
       const LatLng(10.97, 106.68),
     ]);
     expect(radii, [450, 450]);
+  });
+
+  test('a station that lost its signal is drawn grey, not red', () {
+    Station station({required bool online}) => Station.fromJson({
+      'device_id': 'ESP32_01',
+      'is_online': online,
+      'latitude': 10.97,
+      'longitude': 106.68,
+      'latest': {
+        'device_id': 'ESP32_01',
+        'temperature': 38,
+        'humidity': 70,
+        'heat_index': 52,
+        'latitude': 10.97,
+        'longitude': 106.68,
+        'created_at': DateTime.now().toIso8601String(),
+      },
+    });
+    expect(StationMap.zoneLevel(station(online: true)), greaterThan(0));
+    expect(StationMap.zoneLevel(station(online: false)), -1);
   });
 }

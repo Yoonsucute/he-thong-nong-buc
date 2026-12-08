@@ -79,6 +79,7 @@ class WeatherPanelState extends State<WeatherPanel> {
   Map<String, dynamic>? _env;
 
   int _envRevision = 0;
+  String? _envKey;
   UserPosition? _user;
   final _searchCtrl = TextEditingController();
   bool _searching = false;
@@ -114,6 +115,14 @@ class WeatherPanelState extends State<WeatherPanel> {
             .where((station) => station.id == _stationId)
             .firstOrNull ??
         widget.stations.firstOrNull;
+  }
+
+  /// Số đo trạm chỉ coi là "hiện tại" khi trạm đang kết nối (máy chủ báo
+  /// `is_online` theo lần gửi gần nhất). Trạm mất kết nối thì dùng Open-Meteo,
+  /// số đo cũ chỉ hiện khi không có gì khác và ghi rõ là số cũ.
+  Reading? get _freshReading {
+    final station = _station;
+    return station != null && station.online ? station.latest : null;
   }
 
   LatLng get _point {
@@ -253,15 +262,42 @@ class WeatherPanelState extends State<WeatherPanel> {
 
   /// Trợ lý giọng nói: xem thời tiết ở [place] (tự chọn kết quả khớp nhất),
   /// hoặc ở chỗ người dùng khi [place] rỗng. Trả về lỗi nếu không tìm thấy.
+  /// Xong thì chờ tải thời tiết xong để trợ lý đọc được kết quả ([voiceSummary]).
   Future<String?> showWeatherFor(String place) async {
     if (place.trim().isEmpty) {
       final failedText = AppStrings.of(context).locationUnavailable;
       await _useLocation();
-      return _locationFailed ? failedText : null;
+      if (_locationFailed) return failedText;
+    } else {
+      _searchCtrl.text = place.trim();
+      await _searchAddress(AppStrings.of(context), autoPick: true);
+      if (_searchError != null) return _searchError;
     }
-    _searchCtrl.text = place.trim();
-    await _searchAddress(AppStrings.of(context), autoPick: true);
-    return _searchError;
+    final deadline = DateTime.now().add(ApiService.openMeteoTimeout);
+    while (mounted && _busy && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    return mounted && _data == null ? _error : null;
+  }
+
+  /// Câu tóm tắt thời tiết đang hiện, để trợ lý đọc lên; null nếu chưa có số.
+  String? voiceSummary({required bool english}) {
+    final current = _data?.current;
+    final reading = _freshReading;
+    final temperature = reading?.temperature ?? current?.temperature;
+    if (temperature == null) return null;
+    return weatherSpeech(
+      // Đọc tên ngắn ("Huế"), không đọc cả tỉnh, nước.
+      place: _selectedPlace?.label.split(',').first.trim(),
+      temperature: temperature,
+      humidity: reading?.humidity ?? current?.humidity,
+      heatIndex:
+          reading?.heatIndex ??
+          computeHeatIndex(current?.temperature, current?.humidity),
+      rainChance: current?.rainProbability,
+      description: english ? null : current?.description,
+      english: english,
+    );
   }
 
   void _selectPlace(_SavedPlace place) {
@@ -321,13 +357,22 @@ class WeatherPanelState extends State<WeatherPanel> {
 
   Future<void> _loadEnvironment() async {
     final revision = ++_envRevision;
+    final point = _point;
+    final key =
+        '${point.latitude.toStringAsFixed(2)},${point.longitude.toStringAsFixed(2)}';
+    // Đổi nơi xem: bỏ số liệu môi trường của nơi cũ ngay, không để nó nằm
+    // dưới tên nơi mới khi tải lỗi.
+    if (key != _envKey && _env != null) setState(() => _env = null);
     try {
       final env = await widget.api.environment(
-        _point,
-        heatIndex: _station?.latest?.heatIndex,
+        point,
+        heatIndex: _freshReading?.heatIndex,
       );
       if (mounted && revision == _envRevision) {
-        setState(() => _env = env);
+        setState(() {
+          _env = env;
+          _envKey = key;
+        });
       }
     } catch (_) {
       // Giữ im lặng nếu backend hoặc mạng chưa hỗ trợ /api/environment.
@@ -420,7 +465,9 @@ class WeatherPanelState extends State<WeatherPanel> {
     final s = AppStrings.of(context);
     final hw = HeatWatchColors.of(context);
     final data = _data;
-    final espReading = _station?.latest;
+    final espReading = _freshReading;
+    // Chưa có Open-Meteo mà trạm chỉ có số cũ: vẫn hiện nhưng ghi rõ là số cũ.
+    final shownReading = espReading ?? (data == null ? _station?.latest : null);
     final locationLabel = _locationLabel(s);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -692,7 +739,7 @@ class WeatherPanelState extends State<WeatherPanel> {
               onRetry: () => _load(force: true),
             ),
           ),
-        if (data == null && espReading == null)
+        if (data == null && shownReading == null)
           _forecastCard(context, hw, s)
         else
           LayoutBuilder(
@@ -701,8 +748,9 @@ class WeatherPanelState extends State<WeatherPanel> {
                 hw,
                 s,
                 data?.current,
-                espReading,
+                shownReading,
                 locationLabel,
+                stale: espReading == null,
               );
               final hourly = _forecastCard(context, hw, s);
               if (constraints.maxWidth < 680) {
@@ -734,16 +782,25 @@ class WeatherPanelState extends State<WeatherPanel> {
     AppStrings s,
     CurrentWeather? current,
     Reading? espReading,
-    String locationLabel,
-  ) {
+    String locationLabel, {
+    bool stale = false,
+  }) {
     final temp = espReading?.temperature ?? current?.temperature;
     final humidity = espReading?.humidity ?? current?.humidity;
-    final heatIndex = espReading?.heatIndex;
+    final heatIndex =
+        espReading?.heatIndex ??
+        computeHeatIndex(current?.temperature, current?.humidity);
+    final oldReading = stale && espReading != null;
     final iconCode = current?.icon ?? '';
     final description = current?.description.isNotEmpty == true
         ? current!.description
         : '';
-    final updatedText = espReading != null
+    final updatedText = oldReading
+        ? s.staleReadingAt(
+            _station?.name ?? '',
+            displayTime(espReading.createdAt),
+          )
+        : espReading != null
         ? (s.isVi
               ? 'Cập nhật lúc ${displayTime(espReading.createdAt, date: false)}'
               : 'Updated ${displayTime(espReading.createdAt, date: false)}')
@@ -765,9 +822,13 @@ class WeatherPanelState extends State<WeatherPanel> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        s.currentLabel.toUpperCase(),
-                        style: const TextStyle(
-                          color: Color(0xFFCDE5FF),
+                        (oldReading ? s.staleReadingLabel : s.currentLabel)
+                            .toUpperCase(),
+                        key: const ValueKey('weather-current-label'),
+                        style: TextStyle(
+                          color: oldReading
+                              ? const Color(0xFFFDE68A)
+                              : const Color(0xFFCDE5FF),
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
                           letterSpacing: 1,
@@ -1430,4 +1491,53 @@ class WeatherPanelState extends State<WeatherPanel> {
     'snow' => Icons.ac_unit,
     _ => Icons.help_outline,
   };
+}
+
+/// Câu đọc thời tiết: nhiệt độ, độ ẩm, chỉ số nóng bức, khả năng mưa và lời
+/// khuyên ngắn. [place] null là chỗ người dùng đang đứng.
+String weatherSpeech({
+  String? place,
+  required double temperature,
+  double? humidity,
+  double? heatIndex,
+  double? rainChance,
+  String? description,
+  bool english = false,
+}) {
+  String n(double value) => value.round().toString();
+  final parts = <String>[];
+  final advice = <String>[];
+  if (english) {
+    parts.add(
+      '${place == null || place.isEmpty ? 'Where you are' : 'In $place'} '
+      "it's ${n(temperature)} degrees now",
+    );
+    if (humidity != null) parts.add('humidity ${n(humidity)}%');
+    if (heatIndex != null) parts.add('heat index ${n(heatIndex)} degrees');
+    var text = '${parts.join(', ')}.';
+    if (rainChance != null) text += ' Chance of rain ${n(rainChance)}%.';
+    if (heatIndex != null && heatIndex >= 38) {
+      advice.add('Dangerous heat, avoid going out at midday.');
+    } else if (heatIndex != null && heatIndex >= 32) {
+      advice.add('Drink plenty of water.');
+    }
+    if (rainChance != null && rainChance >= 50) advice.add('Bring a raincoat.');
+    return [text, ...advice].join(' ');
+  }
+  final head = place == null || place.isEmpty ? 'Chỗ bạn' : 'Ở $place';
+  final sky = description == null || description.trim().isEmpty
+      ? ''
+      : '${description.trim()[0].toLowerCase()}${description.trim().substring(1)}, ';
+  parts.add('$head bây giờ $sky${n(temperature)} độ');
+  if (humidity != null) parts.add('độ ẩm ${n(humidity)}%');
+  if (heatIndex != null) parts.add('chỉ số nóng bức ${n(heatIndex)} độ');
+  var text = '${parts.join(', ')}.';
+  if (rainChance != null) text += ' Khả năng mưa ${n(rainChance)}%.';
+  if (heatIndex != null && heatIndex >= 38) {
+    advice.add('Nóng nguy hiểm, hạn chế ra ngoài buổi trưa.');
+  } else if (heatIndex != null && heatIndex >= 32) {
+    advice.add('Nhớ uống đủ nước.');
+  }
+  if (rainChance != null && rainChance >= 50) advice.add('Nhớ mang áo mưa.');
+  return [text, ...advice].join(' ');
 }

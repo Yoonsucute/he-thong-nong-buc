@@ -79,7 +79,17 @@ class AssistantCommand {
   };
 
   /// "departure": trợ lý vừa hỏi lại giờ khởi hành (giờ đã nói quá 5 giờ).
-  static const awaitingValues = {'', 'destination', 'confirm_nav', 'departure'};
+  /// "origin": app không lấy được GPS nên hỏi người dùng đang ở đâu.
+  static const awaitingValues = {
+    '',
+    'destination',
+    'confirm_nav',
+    'departure',
+    'origin',
+  };
+
+  /// Câu chờ trả lời cần nhớ chuyến đi đang tìm dở.
+  static const tripAwaiting = {'departure', 'origin'};
 
   static AssistantCommand fromJson(Map<String, dynamic> json) {
     String text(String key) => (json[key] ?? '').toString().trim();
@@ -138,7 +148,8 @@ class AssistantConversation extends ChangeNotifier {
 
   /// Chuyến đi đang chờ người dùng nói lại giờ khởi hành (nơi đi, nơi đến),
   /// để lượt sau chỉ cần nói giờ là tìm đường luôn.
-  Map<String, String>? get trip => _awaiting == 'departure' ? _trip : null;
+  Map<String, String>? get trip =>
+      AssistantCommand.tripAwaiting.contains(_awaiting) ? _trip : null;
 
   void _touch() {
     final now = _clock();
@@ -181,7 +192,7 @@ class AssistantConversation extends ChangeNotifier {
         : '';
     if (trip != null) {
       _trip = Map.unmodifiable(trip);
-    } else if (_awaiting != 'departure') {
+    } else if (!AssistantCommand.tripAwaiting.contains(_awaiting)) {
       _trip = null;
     }
     _trim();

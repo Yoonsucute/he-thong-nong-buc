@@ -35,6 +35,19 @@ DEPARTURES = [
     ("find a route to Ben Thanh Market at 4 pm", "Ben Thanh Market", 170),
     ("route to Ben Thanh in 2 hours", "Ben Thanh", 120),
     ("route to Ben Thanh in 45 minutes", "Ben Thanh", 45),
+    # Giờ nói trước nơi đến (thử luồng 07/12).
+    ("khoảng 15 phút nữa mình đi Landmark 81", "Landmark 81", 15),
+    ("4 giờ chiều nay đi chợ Bến Thành", "chợ Bến Thành", 170),
+    ("chiều nay 5 giờ về Thủ Dầu Một", "Thủ Dầu Một", 230),
+    ("hai tiếng nữa đi chợ Lớn", "chợ Lớn", 120),
+    ("30 phút nữa đi Suối Tiên", "Suối Tiên", 30),
+    ("tầm 3 giờ chiều mình sẽ về Dĩ An", "Dĩ An", 110),
+    ("nửa tiếng nữa đến bến xe Miền Đông", "bến xe Miền Đông", 30),
+    ("3 rưỡi chiều tìm đường đến Landmark 81", "Landmark 81", 140),
+    ("tìm đường đến Suối Tiên lúc 2 rưỡi chiều", "Suối Tiên", 80),
+    ("leave for Ben Thanh market at 3:30 pm", "Ben Thanh market", 140),
+    ("how do I get to Ben Thanh market at 4 pm", "Ben Thanh market", 170),
+    ("heading for Vung Tau in 2 hours", "Vung Tau", 120),
 ]
 # Giờ khởi hành quá 5 giờ dự báo LSTM (tính từ 13:10).
 TOO_LATE = [
@@ -394,7 +407,66 @@ class VoiceCorpusTests(unittest.TestCase):
         self.assertIn("5 giờ tới", va.SYSTEM_PROMPT)
         context = va._context_text({"awaiting": "departure", "trip": {"destination": "Huế"}}, now=NOON)
         self.assertIn('"gio_hien_tai": "2026-12-07 13:10"', context)
-        self.assertIn('"chuyen_cho": {"origin": "", "destination": "Huế"}', context)
+        self.assertIn('"chuyen_cho": {"origin": "", "destination": "Huế", "depart_minutes": 0}', context)
+
+    def test_english_numbers_use_a_decimal_point(self):
+        context = {"stations": [{"id": "ESP32_18", "online": True, "heat_index": 30.34},
+                                {"id": "ESP32_17", "online": True, "heat_index": 29.2}]}
+        english = va.parse_rules("which station is the hottest", context)
+        self.assertIn("30.3°C", english["reply"])
+        vietnamese = va.parse_rules("trạm nào nóng nhất", context)
+        self.assertIn("30,3 độ", vietnamese["reply"])
+
+    def test_found_in_user_flow_test(self):
+        """Các câu sai khi thử luồng người dùng ngày 07/12 (BAO_CAO_KIEM_THU_LUONG.md)."""
+        routes = {
+            "dẫn mình đến bệnh viện Chợ Rẫy": "bệnh viện Chợ Rẫy",
+            "đưa tôi về Thủ Dầu Một": "Thủ Dầu Một",
+            "how do I get to Landmark 81": "Landmark 81",
+            "đổi điểm đến chợ Lớn": "chợ Lớn",
+        }
+        for text, destination in routes.items():
+            r = va.parse_rules(text, now=NOON)
+            self.assertEqual((r["action"], r["destination"]), (R, destination), text)
+        nav = {"nav": {"active": True, "destination": "chợ Bến Thành", "remaining_km": 3.2, "remaining_min": 9}}
+        r = va.parse_rules("đổi sang đến chợ Lớn", nav, now=NOON)
+        self.assertEqual((r["action"], r["destination"]), (R, "chợ Lớn"))
+        route = {"route": {"destination": "chợ Bến Thành", "distance_km": 5.1, "duration_min": 14}}
+        self.assertIn("5,1 km", va.parse_rules("tuyến này dài bao nhiêu", route, now=NOON)["reply"])
+        r = va.parse_rules("is it hot in Da Nang", now=NOON)
+        self.assertEqual((r["action"], r["place"]), (W, "Da Nang"))
+        stations = {"stations": [
+            {"id": "A1", "online": True, "heat_index": 44.0, "distance_km": 3.0},
+            {"id": "B2", "online": True, "heat_index": 35.0, "distance_km": 0.8},
+            {"id": "C3", "online": False, "heat_index": 20.0},
+        ]}
+        self.assertIn("A1", va.parse_rules("trạm nào đang nóng nhất", stations)["reply"])
+        coolest = va.parse_rules("trạm nào mát nhất", stations)
+        self.assertEqual(coolest["action"], A)
+        self.assertIn("B2", coolest["reply"])  # trạm mất kết nối không tính
+        now_hi = va.parse_rules("chỉ số nóng bức hiện tại", stations)
+        self.assertEqual(now_hi["action"], A)
+        self.assertIn("B2", now_hi["reply"])  # trạm gần nhất
+        self.assertIn("800 mét", now_hi["reply"])
+        for text in ("phát nhạc Sơn Tùng", "nghe nhạc"):
+            self.assertIn("chỉ điều khiển", va.parse_rules(text)["reply"], text)
+        self.assertIn("only control", va.parse_rules("play some music")["reply"])
+
+    def test_asks_where_the_user_is_when_gps_fails(self):
+        ctx = {"awaiting": "origin", "trip": {"destination": "chợ Bến Thành", "depart_minutes": 60}}
+        for text, origin in (("Thủ Dầu Một", "Thủ Dầu Một"), ("mình đang ở chợ Thủ Dầu Một", "chợ Thủ Dầu Một"),
+                             ("ở Dĩ An", "Dĩ An")):
+            r = va.parse_rules(text, ctx, now=NOON)
+            self.assertEqual((r["action"], r["origin"], r["destination"], r["depart_minutes"]),
+                             (R, origin, "chợ Bến Thành", 60), text)
+        again = va.parse_rules("ở đây", ctx, now=NOON)
+        self.assertEqual((again["action"], again["awaiting"], again["destination"]), (A, "origin", "chợ Bến Thành"))
+        self.assertEqual(va.parse_rules("thôi", ctx, now=NOON)["awaiting"], "")
+        english = va.parse_rules("I'm at Landmark 81", {"awaiting": "origin", "trip": {"destination": "Ben Thanh"}})
+        self.assertEqual((english["action"], english["origin"]), (R, "Landmark 81"))
+        self.assertIn("origin", va.OUTPUT_SCHEMA["properties"]["awaiting"]["enum"])
+        # Không có chuyến đi kèm theo thì không coi là đang chờ nơi đi.
+        self.assertEqual(va.parse_rules("Thủ Dầu Một", {"awaiting": "origin"})["origin"], "")
 
     def test_replies_in_the_language_the_user_spoke(self):
         """Người dùng nói tiếng nào thì trợ lý đáp tiếng đó (kể cả gõ không dấu)."""

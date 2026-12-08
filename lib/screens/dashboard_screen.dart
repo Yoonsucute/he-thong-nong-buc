@@ -96,6 +96,13 @@ class _DashboardScreenState extends State<DashboardScreen>
   final _conversation = AssistantConversation();
   bool _assistantOpen = false;
 
+  /// Tiếng người dùng nói với trợ lý lần gần nhất (null: chưa nói). Lời dẫn
+  /// đường và câu hỏi tiếp theo dùng tiếng này, không theo ngôn ngữ của app.
+  bool? _spokenEnglish;
+  AppStrings get _speech => _spokenEnglish == null
+      ? AppStrings.of(context)
+      : AppStrings(_spokenEnglish! ? AppLanguage.en : AppLanguage.vi);
+
   /// Câu gọi "Xin chào HeatWatch": người dùng bật/tắt trong Cài đặt.
   WakeWordListener? _wake;
   bool _wakeEnabled = false;
@@ -410,9 +417,22 @@ class _DashboardScreenState extends State<DashboardScreen>
           'temperature': ?station.latest?.temperature,
           'humidity': ?station.latest?.humidity,
           'heat_index': ?station.latest?.heatIndex,
+          'distance_km': ?_distanceKm(station),
         },
     ],
   };
+
+  /// Khoảng cách từ người dùng tới trạm, để trợ lý đọc số của trạm gần nhất.
+  double? _distanceKm(Station station) {
+    final user = _userPosition?.point, loc = station.location;
+    if (user == null || loc == null) return null;
+    final km = const Distance().as(
+      LengthUnit.Meter,
+      user,
+      LatLng(loc.latitude, loc.longitude),
+    );
+    return double.parse((km / 1000).toStringAsFixed(2));
+  }
 
   Map<String, dynamic> _navContext() {
     final update = _navUpdate, session = _nav!;
@@ -481,7 +501,8 @@ class _DashboardScreenState extends State<DashboardScreen>
     _conversation.refresh();
     // Bấm nút thì trợ lý chủ động nói trước: chào, hoặc nhắc lại câu hỏi đang
     // chờ. Mở để hỏi tiếp ([followUp]) thì câu hỏi vừa được đọc, chỉ cần nghe.
-    final s = AppStrings.of(context);
+    // Chào bằng tiếng người dùng vừa nói (lần đầu: theo ngôn ngữ của app).
+    final s = _speech;
     String? greeting, reminder, question;
     if (wakeQuestion != null) {
       if (wakeQuestion.isEmpty) {
@@ -539,8 +560,12 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   /// Trợ lý hỏi một câu (đọc lên rồi mở khung để nghe câu trả lời).
-  Future<void> _askFollowUp(String question, String awaiting) async {
-    _conversation.addAssistant(question, awaiting: awaiting);
+  Future<void> _askFollowUp(
+    String question,
+    String awaiting, {
+    Map<String, String>? trip,
+  }) async {
+    _conversation.addAssistant(question, awaiting: awaiting, trip: trip);
     if (_assistantOpen) return;
     await _voice.speak(question);
     if (!mounted || _assistantOpen) return;
@@ -552,17 +577,25 @@ class _DashboardScreenState extends State<DashboardScreen>
   // ---------------------------------------------------------------------------
 
   Stream<UserPosition> _pollPositions() async* {
+    var warned = false;
     while (mounted && _nav != null) {
       final outcome = await _locations.locate();
       if (!mounted || _nav == null) return;
       if (outcome.position != null) yield outcome.position!;
+      // Bị chặn quyền vị trí: báo một lần bằng giọng, không chờ im lặng mãi.
+      if (outcome.position == null &&
+          !warned &&
+          outcome.status.startsWith('permission_denied')) {
+        warned = true;
+        _reportProblem(_speech.locationUnavailable);
+      }
       await Future<void>.delayed(const Duration(seconds: 3));
     }
   }
 
   /// Bắt đầu dẫn đường theo [route] (mặc định tuyến đang chọn).
   void _startNavigation([RainRoute? route]) {
-    final s = AppStrings.of(context);
+    final s = _speech;
     final panel = _routePanelKey.currentState;
     final chosen = route ?? panel?.selectedRoute ?? _rainPlan?.primary;
     if (chosen == null || !NavigationSession.canNavigate(chosen)) {
@@ -578,7 +611,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     bool rerouted = false,
     UserPosition? firstFix,
   }) {
-    final s = AppStrings.of(context);
+    final s = _speech;
     setState(() {
       _nav = NavigationSession(
         route,
@@ -759,23 +792,20 @@ class _DashboardScreenState extends State<DashboardScreen>
         );
       route = ranked.first;
       if (NavigationSession.overlap(route, old.route) > .9) {
-        _reportProblem(AppStrings.of(context).navNoAlternative);
+        _reportProblem(_speech.navNoAlternative);
       }
       panel?.selectRoute(route);
     }
     if (old != null || _nav != null) {
       _beginSession(route, destination, rerouted: true, firstFix: fix);
     } else {
-      await _askFollowUp(
-        AppStrings.of(context).navAskStart(route),
-        'confirm_nav',
-      );
+      await _askFollowUp(_speech.navAskStart(route), 'confirm_nav');
     }
   }
 
   /// "Tìm đường khác" khi chưa dẫn đường: đổi sang tuyến khác trong kết quả.
   Future<void> _alternativeRoute() async {
-    final s = AppStrings.of(context);
+    final s = _speech;
     final panel = await _onTab(1, _routePanelKey);
     final plan = panel?.plan, current = panel?.selectedRoute;
     if (panel == null || plan == null || current == null) {
@@ -812,8 +842,10 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   /// Lệnh giọng nói không làm được: hiện và đọc lý do.
-  void _reportProblem(String? problem) {
+  void _reportProblem(String? problem, {bool english = false}) {
     if (problem == null || problem.isEmpty || !mounted) return;
+    // Người dùng nói tiếng Anh: báo lỗi bằng tiếng Anh.
+    if (english) problem = problemInEnglish(problem);
     // Lưu cả câu báo lỗi vào cuộc trò chuyện: mở lại khung vẫn thấy.
     _conversation.addAssistant(problem);
     ScaffoldMessenger.of(context)
@@ -823,6 +855,10 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   Future<void> _runAssistantCommand(AssistantCommand command) async {
+    // Trả lời bằng tiếng người dùng vừa nói, không theo ngôn ngữ của app.
+    final english = looksEnglish(command.reply);
+    _spokenEnglish = english;
+    final speech = _speech;
     switch (command.action) {
       case AssistantAction.rainRoute:
         final panel = await _onTab(1, _routePanelKey);
@@ -846,11 +882,23 @@ class _DashboardScreenState extends State<DashboardScreen>
           departure: departure,
         );
         if (!mounted) return;
-        if (problem != null) {
-          _reportProblem(problem);
+        if (problem != null && panel.missingOrigin) {
+          // Không lấy được GPS: hỏi người dùng đang ở đâu, nhớ nơi đến và giờ
+          // đi, người dùng chỉ cần nói tên nơi là tìm đường tiếp.
+          await _askFollowUp(
+            speech.assistantAskOrigin(command.destination),
+            'origin',
+            trip: {
+              'origin': '',
+              'destination': command.destination,
+              'depart_minutes': '${command.departMinutes}',
+            },
+          );
+        } else if (problem != null) {
+          _reportProblem(problem, english: english);
         } else if (panel.selectedRoute case final route?) {
           if (_nav != null) _stopNavigation(speak: false);
-          final s = AppStrings.of(context);
+          final s = speech;
           if (departure == null) {
             // Tìm được tuyến: tóm tắt rồi hỏi có dẫn đường không.
             await _askFollowUp(s.navAskStart(route), 'confirm_nav');
@@ -863,7 +911,18 @@ class _DashboardScreenState extends State<DashboardScreen>
         }
       case AssistantAction.weatherAt:
         final panel = await _onTab(0, _weatherPanelKey);
-        _reportProblem(await panel?.showWeatherFor(command.place));
+        final problem = await panel?.showWeatherFor(command.place);
+        if (!mounted || panel == null) return;
+        if (problem != null) {
+          _reportProblem(problem, english: english);
+          return;
+        }
+        // Đọc luôn kết quả: người dùng không phải nhìn màn hình.
+        final summary = panel.voiceSummary(english: english);
+        if (summary != null) {
+          _conversation.addAssistant(summary);
+          await _voice.speak(summary);
+        }
       case AssistantAction.openTab:
         final index = const {
           'weather': 0,
@@ -874,7 +933,11 @@ class _DashboardScreenState extends State<DashboardScreen>
         if (index != null) setState(() => _tab = index);
       case AssistantAction.locateMe:
         setState(() => _tab = 1);
-        await _locate();
+        final fix = await _locate();
+        // Hỏi bằng giọng thì báo bằng giọng khi không định vị được.
+        if (fix == null && mounted && _locationOutcome?.position == null) {
+          _reportProblem(speech.locationUnavailable);
+        }
       case AssistantAction.answer:
         break;
       case AssistantAction.navStart:
@@ -886,7 +949,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           final fix = _navUpdate?.position ?? _userPosition ?? await _locate();
           if (fix == null) {
             if (mounted) {
-              _reportProblem(AppStrings.of(context).locationUnavailable);
+              _reportProblem(speech.locationUnavailable);
             }
             return;
           }
@@ -1019,7 +1082,9 @@ class _DashboardScreenState extends State<DashboardScreen>
                   onRefresh: _load,
                   child: SingleChildScrollView(
                     physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
+                    // Chừa chỗ dưới cùng cho nút trợ lý nổi (56 + lề 16) để
+                    // nút không che nội dung cuối trang (thẻ tuyến đường).
+                    padding: const EdgeInsets.fromLTRB(18, 12, 18, 96),
                     child: Center(
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 1000),

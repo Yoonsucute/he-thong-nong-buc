@@ -93,7 +93,27 @@ class DeviceVoiceIO implements VoiceIO {
       _ready = false;
     }
     if (_ready != true) return false;
-    await _speech.listen(
+    // Trình duyệt (Web Speech) báo "đã đang nghe" nếu lượt trước chưa tắt
+    // hẳn: hủy, chờ một chút rồi thử lại, không để lỗi lọt ra ngoài.
+    for (var attempt = 0; ; attempt++) {
+      try {
+        await _startListening(session);
+        return true;
+      } catch (_) {
+        // Lượt mới hơn đã thay lượt này: không báo hỏng micro.
+        if (session != _session) return true;
+        if (attempt >= 2) return false;
+        try {
+          await _speech.cancel();
+        } catch (_) {}
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+        if (session != _session) return true;
+      }
+    }
+  }
+
+  Future<void> _startListening(int session) {
+    return _speech.listen(
       onResult: (SpeechRecognitionResult result) {
         if (session != _session) return;
         _lastWords = result.recognizedWords;
@@ -113,7 +133,6 @@ class DeviceVoiceIO implements VoiceIO {
         pauseFor: const Duration(seconds: 3),
       ),
     );
-    return true;
   }
 
   @override
@@ -378,7 +397,9 @@ final _englishHints = RegExp(
   r"settings?|raining|rain|temperature|from|me|my|please|can|could|you|your|"
   r"i|am|are|was|hottest|hot|station|stations|go|get|take|stop|start|yes|no|"
   r"okay|cancel|help|now|today|tomorrow|there|here|far|left|right|turn|next|"
-  r"again|another|sorry|checking|don't|isn't|i'm|let's)\b",
+  r"again|another|sorry|checking|don't|isn't|i'm|let's|starting|started|"
+  r"navigation|navigating|finding|found|minutes?|about|and|of|for|with|this|"
+  r"that|will|not|there's|ok|stopped|stopping|done|arrived|ahead)\b",
 );
 final _vietnameseHints = RegExp(
   r'\b(toi|minh|ban|cho|den|di|duong|nao|gi|khong|ko|co|o|tai|tu|xem|mo|'

@@ -45,6 +45,13 @@ class StationMap extends StatefulWidget {
   /// Bán kính vùng nhiệt: tối đa 450 m nhưng không quá nửa khoảng cách tới
   /// trạm gần nhất, để các vùng không chồng lên nhau và mỗi chỗ trên bản đồ chỉ
   /// mang màu của trạm gần nó nhất.
+  /// Mức nóng để tô vùng quanh trạm. Trạm mất tín hiệu (hoặc chỉ còn vị trí
+  /// đã lưu) thì tô xám: số đo cũ không còn đúng với bây giờ.
+  static int zoneLevel(Station station) =>
+      station.online && !station.isLastKnown
+      ? (station.latest?.level ?? -1)
+      : -1;
+
   static List<double> thermalZoneRadii(
     List<LatLng> points, {
     double maxRadius = 450,
@@ -101,10 +108,10 @@ class _StationMapState extends State<StationMap> {
           radius: radii[i],
           useRadiusInMeter: true,
           color: levelColor(
-            located[i].latest?.level ?? -1,
+            StationMap.zoneLevel(located[i]),
           ).withValues(alpha: 0.18),
           borderColor: levelColor(
-            located[i].latest?.level ?? -1,
+            StationMap.zoneLevel(located[i]),
           ).withValues(alpha: 0.7),
           borderStrokeWidth: 1.5,
         ),
@@ -113,7 +120,7 @@ class _StationMapState extends State<StationMap> {
           radius: radii[i] * 0.4,
           useRadiusInMeter: true,
           color: levelColor(
-            located[i].latest?.level ?? -1,
+            StationMap.zoneLevel(located[i]),
           ).withValues(alpha: 0.22),
         ),
       ],

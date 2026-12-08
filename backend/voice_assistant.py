@@ -28,7 +28,7 @@ bp = Blueprint("voice_assistant", __name__)
 ACTIONS = ("rain_route", "weather_at", "open_tab", "locate_me", "answer", "nav_start", "nav_stop", "reroute")
 # Trợ lý đang chờ người dùng trả lời gì ở lượt sau.
 # "departure": vừa hỏi lại giờ khởi hành (giờ người dùng nói vượt quá 5 giờ dự báo).
-AWAITING = ("", "destination", "confirm_nav", "departure")
+AWAITING = ("", "destination", "confirm_nav", "departure", "origin")
 TABS = ("weather", "map", "alerts", "settings", "none")
 MAX_TEXT = 300
 # Mô hình LSTM dự báo 5 giờ tới, nên chỉ tìm đường cho giờ khởi hành trong 5 giờ.
@@ -67,7 +67,7 @@ bằng đúng các số này.
 - "awaiting": câu bạn vừa hỏi người dùng. "destination" = bạn vừa hỏi nơi đến, nên câu trả lời là tên nơi đến \
 (chọn "rain_route"). "confirm_nav" = bạn vừa hỏi có bắt đầu dẫn đường không: đồng ý thì "nav_start", từ chối thì "answer". \
 "departure" = bạn vừa hỏi lại giờ khởi hành cho chuyến "chuyen_cho" (nơi đi, nơi đến): câu trả lời là giờ đi, \
-chọn "rain_route" với đúng nơi đi, nơi đến đó.
+chọn "rain_route" với đúng nơi đi, nơi đến đó. "origin" = app không lấy được vị trí GPS nên bạn vừa hỏi người dùng đang ở đâu: câu trả lời là nơi đi, chọn "rain_route" với nơi đến và "depart_minutes" của "chuyen_cho".
 - "gio_hien_tai": giờ hiện tại ở Việt Nam, dùng để tính "depart_minutes".
 - "history": vài lượt hội thoại gần nhất, để hiểu câu nói tiếp nối.
 
@@ -211,7 +211,9 @@ _EN_HINTS = re.compile(
     r"\b(the|to|in|at|is|it|its|what|whats|where|which|who|how|show|open|find|route|directions?|navigate|"
     r"weather|hello|hi|hey|thanks?|thank you|map|alerts?|settings?|raining|rain|temperature|from|me|my|"
     r"please|can|could|you|your|i|am|are|was|hottest|hot|station|stations|go|get|take|stop|start|"
-    r"yes|no|okay|cancel|help|now|today|tomorrow|there|here|far|left|right|turn|next|again|another)\b")
+    r"yes|no|okay|cancel|help|now|today|tomorrow|there|here|far|left|right|turn|next|again|another|"
+    r"play|some|music|songs?|leave|leaving|for|of|and|with|this|that|tell|when|will|want|need|coolest|"
+    r"pm|am|market|airport|hospital|street|road)\b")
 # Tiếng Việt không dấu (gõ vội, bàn phím không dấu): các từ rất hay gặp.
 _VI_HINTS = re.compile(
     r"\b(toi|minh|ban|cho|den|di|duong|nao|gi|khong|ko|co|o|tai|tu|xem|mo|tim|tram|nong|mua|"
@@ -236,22 +238,42 @@ def _is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def _num(value):
-    return f"{value:.1f}".replace(".", ",") if _is_number(value) else "?"
+def _num(value, english=False):
+    """Số một chữ thập phân: tiếng Việt dùng dấu phẩy (30,3), tiếng Anh dấu chấm (30.3)."""
+    if not _is_number(value):
+        return "?"
+    text = f"{value:.1f}"
+    return text if english else text.replace(".", ",")
+
+
+def _heat_level(heat_index, english):
+    """Mức nóng bức như app: dưới 32 an toàn, 32–38 cảnh báo, từ 38 nguy hiểm."""
+    if heat_index >= 38:
+        return _say("dangerous, avoid going out at midday", "mức nguy hiểm, hạn chế ra ngoài buổi trưa", english)
+    if heat_index >= 32:
+        return _say("advisory level, drink plenty of water", "mức cảnh báo, nhớ uống đủ nước", english)
+    return _say("safe", "mức an toàn", english)
 
 
 def _station_answer(plain, context, english):
     """Trả lời câu hỏi về trạm đo bằng số đo app gửi kèm; None nếu không phải câu hỏi trạm."""
-    hottest = re.search(r"\b(tram|cho|noi|khu vuc|diem|dau|where)\s*(nao|is)?\s*(nong|hot)\s*(nhat|test)\b", plain) \
-        or re.search(r"\bhottest\b", plain)
+    hottest = re.search(r"\b(tram|cho|noi|khu vuc|diem|dau|where)\s*(nao|is)?\s*(dang\s+|the\s+)?(nong|hot)\s*"
+                        r"(nhat|test)\b", plain) or re.search(r"\bhottest\b", plain)
+    coolest = re.search(r"\b(tram|cho|noi|khu vuc|diem|dau)\s+(nao\s+)?(dang\s+)?(mat|mat me|it nong|lanh)\s+nhat\b|"
+                        r"\b(coolest|least hot)\b", plain)
     count = re.search(r"\b(bao nhieu|may|how many)\s+(tram|thiet bi|diem do|stations?)\b", plain)
     one = re.search(r"\b(tram|thiet bi|station)\s+(esp32[\s_-]?\d+|[a-z]+[_-]\d+)\b", plain)
-    if not (hottest or count or one):
+    # "chỉ số nóng bức hiện tại", "heat index bây giờ" (không nói nơi): đọc số của trạm gần nhất.
+    current = re.search(r"\b(chi so nong buc|chi so nhiet|heat index)\b", plain) and not re.search(
+        r"(?<!\S)(o|tai|in|at)\s+\S", plain) and not re.search(r"\b(la gi|nghia la|what is|what's)\b", plain)
+    if not (hottest or coolest or count or one or current):
         return None
     stations = []
     if isinstance(context, dict) and isinstance(context.get("stations"), list):
         stations = [s for s in context["stations"][:50] if isinstance(s, dict) and s.get("id")]
     if not stations:
+        if current and not (hottest or coolest or count or one):
+            return None  # chưa có trạm: xem chỉ số nóng bức theo thời tiết chỗ người dùng
         return _action("answer", _say(
             "I don't have any station readings yet. Open the map to see the stations.",
             "Mình chưa có số đo trạm nào. Bạn mở bản đồ để xem các trạm nhé.", english))
@@ -267,18 +289,34 @@ def _station_answer(plain, context, english):
             return _action("answer", _say(f"I can't find station {wanted}.",
                                           f"Mình không thấy trạm {wanted}.", english))
         return _action("answer", _say(
-            f"{match['id']}: {_num(match.get('temperature'))}°C, humidity {_num(match.get('humidity'))}%, "
-            f"heat index {_num(match.get('heat_index'))}°C.",
+            f"{match['id']}: {_num(match.get('temperature'), True)}°C, humidity {_num(match.get('humidity'), True)}%, "
+            f"heat index {_num(match.get('heat_index'), True)}°C.",
             f"Trạm {match['id']}: nhiệt độ {_num(match.get('temperature'))} độ, độ ẩm "
             f"{_num(match.get('humidity'))} phần trăm, chỉ số nóng bức {_num(match.get('heat_index'))} độ.",
             english))
     ranked = [s for s in stations if _is_number(s.get("heat_index"))]
+    online = [s for s in ranked if s.get("online") is not False]
+    ranked = online or ranked
     if not ranked:
         return _action("answer", _say("No station has a heat index reading yet.",
                                       "Chưa trạm nào có chỉ số nóng bức.", english))
+    if current and not (hottest or coolest):
+        near = [s for s in ranked if _is_number(s.get("distance_km"))]
+        st = min(near, key=lambda s: s["distance_km"]) if near else ranked[0]
+        where = _say(f" ({_distance_words(st['distance_km'], True)} from you)",
+                     f" (cách bạn {_distance_words(st['distance_km'], False)})", english) if near else ""
+        level = _heat_level(st["heat_index"], english)
+        return _action("answer", _say(
+            f"Station {str(st['id'])[:40]}{where}: heat index {_num(st['heat_index'], True)}°C, {level}.",
+            f"Trạm {str(st['id'])[:40]}{where}: chỉ số nóng bức {_num(st['heat_index'])} độ, {level}.", english))
+    if coolest:
+        low = min(ranked, key=lambda s: s["heat_index"])
+        return _action("answer", _say(
+            f"The coolest station is {str(low['id'])[:40]}, heat index {_num(low['heat_index'], True)}°C.",
+            f"Mát nhất là trạm {str(low['id'])[:40]}, chỉ số nóng bức {_num(low['heat_index'])} độ.", english))
     top = max(ranked, key=lambda s: s["heat_index"])
     return _action("answer", _say(
-        f"The hottest station is {str(top['id'])[:40]}, heat index {_num(top['heat_index'])}°C.",
+        f"The hottest station is {str(top['id'])[:40]}, heat index {_num(top['heat_index'], True)}°C.",
         f"Nóng nhất là trạm {str(top['id'])[:40]}, chỉ số nóng bức {_num(top['heat_index'])} độ.", english))
 
 
@@ -289,7 +327,12 @@ _ROUTE_INTENT = [
     r"\b(muon|can|phai|se|dinh|sap|chuan bi)\s+(di|den|toi|ve|ra|sang|qua)\b",
     r"\b(duong|loi|tuyen)\s+nao\b.*\s(den|toi|ve|ra|sang|qua)\s+\S",
     r"\b(tu|from)\s+\S.*\s(den|toi|ve|sang|qua|di|ra|to)\s+\S",
-    r"\b(route|directions?|navigate|way|take me|get me|go)\b.*\bto\b",
+    r"\b(route|directions?|navigate|way|take me|get me|go|get|head|heading|going|drive|ride)\b.*\bto\b",
+    r"\bleav(e|ing)\s+for\b|\bhead(ing)?\s+for\b",
+    # "dẫn mình đến …", "đưa tôi về …", "chở em ra …"
+    r"\b(dan|dua|cho|chi)\s+(toi|minh|em|tui|anh|chi|tao|chung toi)\s+(di\s+)?(den|toi|ve|ra|sang|qua)\s+\S",
+    # Đang đi mà đổi nơi đến: "đổi sang đến chợ Lớn", "đổi điểm đến chợ Lớn"
+    r"\b(doi|chuyen)\s+((sang|qua|thanh)\s+)?((diem|noi)\s+)?(di\s+)?(den|toi|ve|ra)\s+\S",
 ]
 _KEYWORD_STRONG = r"(?<!\S)(đến|tới|den|đén)(?=\s+\S)"
 _KEYWORD_WEAK = r"(?<!\S)(về|sang|ra|qua|đi|ve|di)(?=\s+\S)"
@@ -363,8 +406,8 @@ def _clock_minutes(plain, original, english, now):
     else:
         lower = original.lower()
         for found in re.finditer(
-                rf"(?<![\w.,/])(?P<h>{_NUM})\s*(?:gio|h|g|:)(?![a-z])\s*(?:(?P<half>ruoi)\b|kem\s*(?P<kem>{_NUM})"
-                rf"(?:\s*phut)?|(?P<m>\d{{1,2}}|{_NUM})(?:\s*phut)?)?"
+                rf"(?<![\w.,/])(?P<h>{_NUM})\s*(?:(?:gio|h|g|:)(?![a-z])\s*(?:(?P<half>ruoi)\b|kem\s*(?P<kem>{_NUM})"
+                rf"(?:\s*phut)?|(?P<m>\d{{1,2}}|{_NUM})(?:\s*phut)?)?|(?P<half2>ruoi)\b)"
                 rf"(?:\s+(?P<p>sang|trua|chieu|toi|dem))?(?:\s+(?P<d>nay|mai|hom nay|ngay mai))?", plain):
             if re.match(r"\s*(?:nua|sau)\b", plain[found.end():]):
                 continue  # "3 giờ nữa" là giờ tương đối, đã xét ở trên
@@ -377,7 +420,7 @@ def _clock_minutes(plain, original, english, now):
         hour = _number(found["h"])
         if hour is None:
             return None
-        minute = 30 if found["half"] else _number(found["m"]) or 0
+        minute = 30 if found["half"] or found["half2"] else _number(found["m"]) or 0
         if found["kem"]:
             hour, minute = hour - 1, 60 - (_number(found["kem"]) or 0)
         period = found["p"] or ""
@@ -457,7 +500,7 @@ def _trip(origin, destination, english, depart, now):
         origin=origin, destination=destination, depart_minutes=depart)
 
 
-def _route(original, plain, english, now):
+def _route(original, plain, english, now, depart=None):
     lower = original.lower()
     starts = re.match(r"^(đi|đến|tới|về|di|den|go to)\s+\S", lower) \
         and not re.match(r"^(ve|di)\s+(trang chu|man hinh|trang dau|home|ngu|an|choi)\b", plain)
@@ -469,7 +512,8 @@ def _route(original, plain, english, now):
     weak = _KEYWORD_WEAK
     src_pattern = r"(?<!\S)(từ|tu)(?=\s+\S)"
     if english:
-        strong, weak, src_pattern = r"(?<!\S)(to)(?=\s+\S)", r"(?!)", r"(?<!\S)(from)(?=\s+\S)"
+        strong = r"(?<!\S)(to|(?<=leave )for|(?<=leaving )for|(?<=head )for|(?<=heading )for)(?=\s+\S)"
+        weak, src_pattern = r"(?!)", r"(?<!\S)(from)(?=\s+\S)"
     elif original.isascii():
         # Gõ không dấu: "toi" có thể là "tới"; chỉ dùng khi không có "den" phía sau.
         strong = r"(?<!\S)(den|toi)(?=\s+\S)"
@@ -520,7 +564,42 @@ def _route(original, plain, english, now):
             "Where do you want to go? For example: find a route to Ben Thanh Market.",
             "Bạn muốn đi đến đâu? Ví dụ: tìm đường tránh mưa đến chợ Bến Thành.", english),
             awaiting="destination")
-    return _trip(origin, destination, english, _depart_minutes(original, plain, english, now), now)
+    if depart is None:
+        depart = _depart_minutes(original, plain, english, now)
+    return _trip(origin, destination, english, depart, now)
+
+
+# Giờ đi nói trước nơi đến: "4 giờ chiều nay đi chợ Bến Thành", "hai tiếng nữa đi chợ Lớn",
+# "khoảng 15 phút nữa mình đi Landmark 81", "chiều nay 5 giờ về Thủ Dầu Một".
+_LEAD_TIME = (
+    r"^(?:(?:khoang|tam|luc|vao luc|vao|chung|cho|sau)\s+)?"
+    r"(?:(?:sang|trua|chieu|toi|dem)\s+(?:nay|mai)\s+|(?:ngay\s+)?mai\s+|hom nay\s+)?"
+    r"(?:(?:khoang|tam|luc|vao luc|vao|chung|sau)\s+)?"
+    rf"(?:(?:{_NUM}|nua)\s*(?:tieng|gio|phut|h)(?:\s*ruoi|\s*{_NUM}\s*phut)?\s+(?:nua|sau)"
+    rf"|{_NUM}\s*(?:gio|h|g|:)\s*(?:ruoi|kem\s*{_NUM}(?:\s*phut)?|(?:\d{{1,2}}|{_NUM})(?:\s*phut)?)?"
+    rf"|{_NUM}\s+ruoi)"
+    r"(?:\s+(?:sang|trua|chieu|toi|dem))?(?:\s+(?:nay|mai|hom nay|ngay mai))?[\s,]+"
+)
+_LEAD_SUBJECT = r"^(?:(?:tôi|mình|em|tui|tao|chúng tôi|chúng mình|toi|minh|tui)\s+)?" \
+                r"(?:(?:sẽ|muốn|cần|định|phải|se|muon|can|dinh|phai)\s+)?"
+
+
+def _route_after_time(original, plain, english, now):
+    """Câu bắt đầu bằng giờ đi rồi mới tới nơi đến."""
+    if english:
+        return None
+    lead = re.match(_LEAD_TIME, plain)
+    if not lead:
+        return None
+    rest = _strip(original[lead.end():])
+    for candidate in (_strip(re.sub(_LEAD_SUBJECT, "", rest, flags=re.I)), rest):
+        if re.match(r"^(đi|về|đến|tới|qua|sang|ra|di|ve|den|toi)\s+\S", candidate.lower()) or \
+                any(re.search(p, _plain(candidate)) for p in _ROUTE_INTENT):
+            found = _route(candidate, _plain(candidate), english, now,
+                           depart=_depart_minutes(original, plain, english, now))
+            if found:
+                return found
+    return None
 
 
 _WEATHER_INTENT = [
@@ -556,8 +635,9 @@ def _weather_place(original, plain, english):
     at = re.search(r"(?:^|\s)(ở|tại|o|tai|in|at)\s+(?=\S)", lower if not original.isascii() else plain)
     if at and (original.isascii() or at.group(1) in ("ở", "tại")):
         rest = original[at.end():]
+        # (?<!\bda)/(?<!\bha): "Da Nang", "Ha Nang" gõ không dấu là tên nơi, không phải "nắng".
         cut = re.search(
-            r"\s(troi|co\s|thoi tiet|nhiet do|bao nhieu|hom nay|ngay mai|bay gio|luc nay|the nao|ra sao|"
+            r"(?<!\bda)(?<!\bha)\s(troi|co\s|thoi tiet|nhiet do|bao nhieu|hom nay|ngay mai|bay gio|luc nay|the nao|ra sao|"
             r"mua|nang|nong|lanh|khong|ko|today|tomorrow|now|right now)\b",
             " " + _plain(rest),
         )
@@ -615,11 +695,18 @@ def _dialog_context(context):
     nav = nav if isinstance(nav, dict) and nav.get("active") is True else None
     route = ctx.get("route")
     route = route if isinstance(route, dict) and _finite(route, "distance_km") is not None else None
-    trip = ctx.get("trip") if awaiting == "departure" else None
-    trip = {"origin": _ctx_text(trip, "origin"), "destination": _ctx_text(trip, "destination")} \
-        if isinstance(trip, dict) and _ctx_text(trip, "destination") else None
-    return {"awaiting": awaiting if awaiting != "departure" or trip else "", "nav": nav, "route": route,
-            "trip": trip}
+    trip = ctx.get("trip") if awaiting in ("departure", "origin") else None
+    if isinstance(trip, dict) and _ctx_text(trip, "destination"):
+        depart = trip.get("depart_minutes")
+        if isinstance(depart, str) and depart.strip().isdigit():
+            depart = int(depart.strip())
+        trip = {"origin": _ctx_text(trip, "origin"), "destination": _ctx_text(trip, "destination"),
+                "depart_minutes": min(MAX_DEPART_MINUTES, max(0, int(depart))) if _is_number(depart) else 0}
+    else:
+        trip = None
+    if awaiting in ("departure", "origin") and not trip:
+        awaiting = ""
+    return {"awaiting": awaiting, "nav": nav, "route": route, "trip": trip}
 
 
 def _distance_words(km, english):
@@ -704,7 +791,9 @@ _ON_ROUTE_Q = (r"\b(co\s+)?(dang\s+)?di\s+(dung|sai)\s+(duong|tuyen|huong)\s*(kh
                r"\b(dung|sai)\s+(duong|tuyen|huong)\s+(khong|ko|chua|a|ha|hong)\b|\bam i on (the )?(right )?(route|track|way)\b")
 _REMAINING = (r"\b(con|het)\s+(bao xa|bao lau|may phut|may km|may cay|bao nhieu (km|cay so|phut|met|lau))\b|"
               r"\b(bao lau|may phut|bao xa)\s+(nua|thi toi|thi den)\b|\b(sap|da)\s+(den|toi)\s+(noi\s+)?(chua|ha|a)\b|"
-              r"^(den|toi)\s+(noi\s+)?chua\b|\bhow (far|long)\b|\bare we there\b|\bmat bao lau\b|\bbao lau nua\b")
+              r"^(den|toi)\s+(noi\s+)?chua\b|\bhow (far|long)\b|\bare we there\b|\bmat bao lau\b|\bbao lau nua\b|"
+              r"\b(dai|xa)\s+(bao nhieu|bao xa|may (km|cay))\b|\b(tuyen|duong|lo trinh)\s+(nay\s+)?(bao xa|bao nhieu km)\b|"
+              r"\bhow long is (the|this) (route|trip)\b")
 _NEXT_STEP = (r"\b(re|queo)\s+(dau|huong nao|ben nao|trai hay phai|o dau|cho nao)\b|\b(buoc|cho re|ngã re)\s+tiep\b|"
               r"\btiep theo\b.*\b(di|re|lam|the nao|dau)\b|\b(di|re)\s+(tiep\s+)?(the nao|huong nao|loi nao|ra sao)\b|"
               r"\bdi tiep\s+(the nao|sao|ra sao)\b|\bnext (turn|step|direction)\b|\bwhere (do|should) i turn\b|"
@@ -844,6 +933,24 @@ def _as_destination(original, english, now):
     return _trip("", place, english, _depart_minutes(original, _plain(original), english, now), now)
 
 
+def _as_origin(original, english, trip, now):
+    """App không lấy được GPS nên hỏi "Bạn đang ở đâu?": câu trả lời là nơi đi.
+    None nếu người dùng nói việc khác (huỷ, lệnh khác, nơi đến mới)."""
+    plain = _plain(original)
+    if re.fullmatch(_NO, plain + " ") or re.search(_NAV_STOP, plain) or re.search(_KEYWORD_STRONG, original.lower()):
+        return None
+    place = _clean_place(_sub_plain(
+        original, r"^((toi|minh|em|tui)\s+)?((dang|hien dang)\s+)?((dung|o)\s+)?((o|tai|tu|gan|la)\s+)?"))
+    if english:
+        place = _clean_place(re.sub(r"^(i'?m|i am|we'?re)?\s*(at|in|near|from)?\s*", "", place, flags=re.I))
+    if not place or not re.search(r"[^\W\d_]", place) or _HERE.match(_plain(place)):
+        return _action("answer", _say(
+            "I still can't get your location. Tell me a place or address near you, for example: Ben Thanh Market.",
+            "Mình vẫn chưa lấy được vị trí. Bạn nói tên nơi hoặc địa chỉ gần chỗ bạn nhé, ví dụ: chợ Thủ Dầu Một.",
+            english), awaiting="origin", destination=trip["destination"], depart_minutes=trip["depart_minutes"])
+    return _trip(place, trip["destination"], english, trip["depart_minutes"], now)
+
+
 # Việc ngoài app: trợ lý chỉ điều khiển HeatWatch, không mở app khác hay chỉnh điện thoại.
 _OTHER_APPS = (r"zalo|facebook|fb|messenger|youtube|tiktok|instagram|google maps|gmail|chrome|safari|spotify|"
                r"camera|may anh|danh ba|thu vien anh|nhac|shopee|lazada|grab|telegram|viber|netflix|"
@@ -858,6 +965,8 @@ _OUTSIDE_APP = (
     r"\bcai dat (dien thoai|may|he thong)\b|\b(cai|go|xoa) (app|ung dung)\b|\bxoa (anh|hinh|tin nhan|file|tep)\b",
     r"\b(call|text|message|alarm|timer|flashlight|volume|brightness|airplane mode|bluetooth|wifi|"
     r"phone settings|take a (photo|picture|screenshot))\b",
+    r"\b(phat|mo|bat|nghe|cho nghe|hat)\s+(nhac|bai hat|bai|video|phim|radio|podcast|truyen)\b|\bnghe nhac\b",
+    r"\bplay\s+(some\s+|a\s+|the\s+|me\s+)?(music|songs?|video|radio|podcast|movie)\b|\bplay\b",
     r"\b(open|launch)\s+(\w+\s+){0,2}(app|camera)\b",
 )
 
@@ -899,6 +1008,10 @@ def parse_rules(text, context=None, now=None):
         if depart is not None:
             trip = ctx["trip"]
             return _trip(trip["origin"], trip["destination"], english, depart, now)
+    if ctx["awaiting"] == "origin":
+        answer = _as_origin(original, english, ctx["trip"], now)
+        if answer:
+            return answer
     dialog = _dialog(original, plain, english, ctx)
     if dialog:
         return dialog
@@ -927,7 +1040,7 @@ def parse_rules(text, context=None, now=None):
     station = _station_answer(plain, context, english)
     if station:
         return station
-    route = _route(original, plain, english, now)
+    route = _route_after_time(original, plain, english, now) or _route(original, plain, english, now)
     if route:
         return route
 
@@ -999,7 +1112,8 @@ def _context_text(context, now=None):
         rows = []
         for st in stations[:12]:
             if isinstance(st, dict):
-                rows.append({k: st.get(k) for k in ("id", "temperature", "humidity", "heat_index", "online") if k in st})
+                rows.append({k: st.get(k) for k in ("id", "temperature", "humidity", "heat_index", "online", "distance_km")
+                             if k in st})
         safe["tram_do"] = rows
     dialog = _dialog_context(context)
     if dialog["awaiting"]:

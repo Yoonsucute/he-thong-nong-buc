@@ -1,6 +1,6 @@
 # Tiến độ dự án HeatWatch
 
-Cập nhật: 07/12/2026. Bảng tổng hợp tích xanh/đỏ: [BAO_CAO_TINH_TRANG.md](BAO_CAO_TINH_TRANG.md). Dựa trên mã nguồn hiện tại và cấu hình `backend/.env` trên máy phát triển.
+Cập nhật: 08/12/2026. Bảng tổng hợp tích xanh/đỏ: [BAO_CAO_TINH_TRANG.md](BAO_CAO_TINH_TRANG.md). Dựa trên mã nguồn hiện tại và cấu hình `backend/.env` trên máy phát triển.
 
 ## ✅ Đã làm được
 
@@ -64,6 +64,18 @@ Cập nhật: 07/12/2026. Bảng tổng hợp tích xanh/đỏ: [BAO_CAO_TINH_TR
 - [x] Giọng đọc không phụ thuộc dịch vụ ngoài: thêm Piper TTS miễn phí, chạy offline trên máy chủ (giọng `vi_VN-vais1000-medium`, đủ dấu thanh, đọc dưới 1 giây; tải bằng `python backend/download_voice.py`, ~63 MB, không đưa lên git). `/api/tts` thử HoaiMy online tối đa 6 giây, lỗi thì Piper đọc ngay và nghỉ HoaiMy 5 phút; `TTS_ENGINE=piper` để chỉ dùng Piper. Hai giọng Piper tiếng Việt khác bị mất dấu thanh nên không dùng. Máy không có card đồ họa NVIDIA nên không tự huấn luyện giọng được, 07/12/2026.
 - [x] Trợ lý tự làm trọn việc tìm đường có giờ khởi hành, người dùng không phải bấm gì: hiểu "lúc 3 giờ chiều", "15h30", "7 giờ kém 15 tối", "30 phút nữa", "1 tiếng rưỡi nữa", "sau 2 tiếng", "bây giờ", "at 4 pm", "in 2 hours" (cả số viết bằng chữ, gõ không dấu; phân biệt "bây giờ"/"bảy giờ"). App tự chọn giờ khởi hành rồi tự tìm đường; đi sau thì tóm tắt tuyến theo dự báo lúc đó, không hỏi dẫn đường ngay. Giờ khởi hành giới hạn 5 giờ tới (LSTM dự báo 5 giờ): máy chủ `/api/rain-route` từ chối giờ quá 5 giờ (trước là 6 ngày), ô chọn giờ trong app chỉ cho chọn trong 5 giờ; nói giờ quá xa thì trợ lý hỏi lại giờ và nhớ nơi đến, lượt sau chỉ cần nói giờ. Claude nhận giờ hiện tại và trả `depart_minutes`. Test: 21 câu giờ khởi hành + 6 câu quá 5 giờ (`backend/test_voice_corpus.py`), giới hạn 5 giờ (`backend/test_rain_routes.py`), nhóm "departure time" (`test/voice_assistant_test.dart`), 07/12/2026.
 - [ ] Micro vẫn nghe theo tiếng Việt (vi-VN): nói tiếng Anh bằng giọng nói có thể bị nhận sai; gõ chữ tiếng Anh thì đúng. Nếu cần, thêm nút chọn tiếng cho micro.
+- [x] Thử luồng trên Chrome thật (cho phép GPS), 07/12/2026: đổi điểm đến, dừng dẫn đường, thời tiết Huế đọc to, trạm nóng/mát nhất, chỉ số hiện tại, phát nhạc (từ chối đúng), tiếng Anh đều đạt.
+- [x] Sửa lỗi thấy trên Chrome 07/12: nút bàn phím xê dịch khi nút hỏi đổi thành "Xong" làm bấm hụt tắt trợ lý (nút hỏi rộng cố định, vùng nút không tắt khi bấm hụt); câu chào lặp khi mở lại; trạm mất tín hiệu bị tô vùng đỏ trên bản đồ (giờ tô xám); lỗi SpeechRecognition start() trên web (bắt lỗi, thử lại); tìm "Landmark 81" ra địa chỉ ở Mỹ (ưu tiên Việt Nam, xếp theo gần điểm `near`).
+- [x] App gửi `near` (điểm đi) khi tìm địa chỉ điểm đến. Máy chủ tìm trong Việt Nam trước, chưa khớp đủ chữ thì hỏi thêm Photon, rồi xếp theo độ khớp và khoảng cách, 08/12/2026.
+- [x] Trả lời theo tiếng người dùng vừa nói: lỗi tìm đường (`problemInEnglish`), lời dẫn đường và câu chào khi mở lại. Câu tiếng Anh đọc số có dấu chấm ("30.3°C"), 08/12/2026.
+- [x] Thử lại trên Chrome sau khi khởi động lại Flask (3 lần, xem BAO_CAO_KIEM_THU_LUONG.md mục 7): Landmark 81, tab Cảnh báo và Cài đặt, từ chối GPS. Khi bị chặn GPS, "định vị tôi" và dẫn đường giờ đọc to lỗi. Tất cả đạt, 08/12/2026.
+- [x] Sửa lỗi tìm đường báo "Không kết nối được máy chủ" (mục 7, lần 4 của BAO_CAO_KIEM_THU_LUONG.md), 08/12/2026:
+  - Open-Meteo không còn xếp hàng chung một khóa.
+  - Hạn tổng 55 giây cho một lần tìm đường.
+  - Gửi thêm yêu cầu song song khi mạng chập chờn.
+  - Tuyến dài (Vũng Tàu) tìm lại không kèm giờ khởi hành.
+  - Chọn đúng "Đồng Xoài".
+  - App báo "Máy chủ phản hồi quá lâu" thay vì bảo kiểm tra Wi-Fi.
 - [ ] Thử micro và câu gọi trên Chrome/Edge thật (trình duyệt thử nghiệm của Claude chặn micro).
 - [ ] Thử câu gọi "Xin chào HeatWatch" trên điện thoại Android thật: máy Android có thể kêu "bíp" mỗi lần bắt đầu nghe; nếu khó chịu thì cân nhắc dùng bộ nhận câu gọi riêng (ví dụ Picovoice Porcupine, cần khóa riêng).
 - [ ] Nghe thử giọng nữ trên điện thoại thật (trình duyệt thử nghiệm và Windows của máy này không có giọng tiếng Việt nên chưa nghe được).
@@ -119,6 +131,21 @@ Cập nhật: 07/12/2026. Bảng tổng hợp tích xanh/đỏ: [BAO_CAO_TINH_TR
 - [ ] Người dùng thử thông báo nền trên điện thoại thật (cài APK mới, cho phép thông báo, đóng app, chờ ≤ 15 phút khi trạm thật nóng ≥ 32 °C).
 - [ ] **Mới có 1 thiết bị thật (`ESP32_01`).** `DEVICE_ID` và `MQTT_CLIENT_ID` đang viết cứng trong firmware.
 - [ ] **Chưa build iOS** (cần máy Mac có Xcode).
+
+### Trợ lý AI và app: lỗi thấy khi thử luồng 07/12 (đã sửa cùng ngày)
+Chi tiết trong [BAO_CAO_KIEM_THU_LUONG.md](BAO_CAO_KIEM_THU_LUONG.md). Thử 108 câu nói mới: trước sai 16, sau khi sửa đúng 108/108.
+- [x] Câu nói giờ trước, nơi đến sau ("4 giờ chiều nay đi chợ Bến Thành", "hai tiếng nữa đi chợ Lớn"…), "2 rưỡi chiều" không có chữ "giờ".
+- [x] Cách nói mới: "dẫn/đưa/chở mình đến …", "how do I get to …", "leave for …", "heading for …", "đổi sang đến …".
+- [x] "is it hot in Da Nang" lấy đúng "Da Nang".
+- [x] Hỏi trạm trả lời luôn: nóng nhất, mát nhất, chỉ số nóng bức hiện tại (trạm gần nhất, kèm mức an toàn/cảnh báo/nguy hiểm; app gửi thêm khoảng cách tới trạm).
+- [x] "tuyến này dài bao nhiêu"; từ chối nghe nhạc ("phát nhạc", "play some music") đúng ngôn ngữ người nói.
+- [x] Không lấy được GPS: trợ lý hỏi "Bạn đang ở đâu?", nhớ nơi đến và giờ đi, người dùng nói tên nơi là tìm đường tiếp (`awaiting = "origin"`).
+- [x] Open-Meteo chậm: máy chủ thử lại một lần khi quá giờ (`HTTP_ATTEMPTS`), app chờ tới 30 giây.
+- [x] Đổi nơi xem thời tiết thì bỏ ngay số liệu môi trường của nơi cũ.
+- [x] Thẻ "HIỆN TẠI" chỉ dùng số trạm đang kết nối; trạm mất kết nối thì dùng Open-Meteo, chỉ còn số cũ thì ghi "Số đo cũ" kèm ngày giờ.
+- [x] Lệnh "thời tiết ở …" đọc luôn nhiệt độ, độ ẩm, chỉ số nóng bức, khả năng mưa và lời khuyên.
+- [x] Chừa chỗ dưới trang cho nút trợ lý nổi, không che thẻ tuyến đường.
+- [ ] Thử lại các luồng trên trên Chrome thật (lúc sửa xong, tiện ích Claude in Chrome chưa kết nối). Thử cả micro và câu gọi "Xin chào HeatWatch".
 
 ### Bảo mật và triển khai
 - [x] Code đã hỗ trợ broker có tài khoản: `MQTT_USERNAME`, `MQTT_PASSWORD`, `MQTT_TLS`, `MQTT_CA_CERTS` trong `backend/.env`; `MQTT_USER`, `MQTT_PASS` trong firmware.
