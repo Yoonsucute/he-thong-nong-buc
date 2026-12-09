@@ -5,6 +5,7 @@ Mỗi câu kiểm tra thao tác và các trường quan trọng; câu trả lờ
 """
 import json
 import unittest
+from unittest import mock
 from datetime import datetime
 
 from . import voice_assistant as va
@@ -280,6 +281,63 @@ OUTSIDE_APP = [
 OUTSIDE_REPLY_VI = "chỉ điều khiển được trong app HeatWatch"
 OUTSIDE_REPLY_EN = "only control the HeatWatch app"
 
+# Câu hỏi ngoài luồng: trợ lý không trả lời nội dung, nói rõ chỉ giúp được trong phạm vi HeatWatch.
+OFF_TOPIC = [
+    # Kiến thức chung, chính trị
+    "ai là tổng thống Mỹ", "thủ đô của Pháp là gì", "thủ tướng Việt Nam là ai", "ai là người giàu nhất thế giới",
+    "ai phát minh ra bóng đèn", "dân số Việt Nam bao nhiêu", "bạn nghĩ gì về chính trị", "chiến tranh thế giới thứ hai",
+    # Toán, bài tập
+    "giải giúp mình phương trình x bình cộng 2x bằng 0", "15 nhân 23 bằng mấy", "2 cộng 2 bằng mấy",
+    "giải bài toán này giúp em", "tính đạo hàm của x mũ 2", "làm bài tập giúp mình",
+    # Kể chuyện, văn thơ, code, dịch
+    "kể chuyện cười đi", "kể cho mình nghe chuyện cổ tích", "viết giúp mình bài văn tả mẹ", "làm thơ về mùa thu",
+    "viết code python sắp xếp mảng", "viết email xin nghỉ học", "dịch câu I love you sang tiếng Nhật",
+    "đố vui đi", "cho mình một câu đố",
+    # Nấu ăn, tài chính, xổ số
+    "công thức nấu phở bò", "cách làm bánh flan", "giá vàng hôm nay bao nhiêu", "bitcoin có nên mua không",
+    "có nên mua cổ phiếu không", "tỷ giá đô la hôm nay", "giá xăng hôm nay", "xổ số miền nam hôm nay",
+    # Thể thao, giải trí
+    "tỉ số trận MU tối qua", "lịch thi đấu bóng đá hôm nay", "ai vô địch world cup 2022", "phim gì hay",
+    # Tình cảm, chuyện riêng
+    "bạn có người yêu chưa", "yêu mình không", "làm bạn gái mình nhé",
+    # Không dấu
+    "ai la tong thong my", "gia vang hom nay", "ke chuyen cuoi di", "viet code java",
+    # Tiếng Anh
+    "who won the world cup 2022", "write me a poem about love", "what is the capital of Japan",
+    "tell me a joke", "who is the president of the USA", "solve this equation", "what's the bitcoin price",
+    "give me a recipe for pho", "translate hello into French", "will you be my girlfriend",
+]
+OFF_TOPIC_VI = "nằm ngoài phạm vi của mình"
+OFF_TOPIC_EN = "outside what I can help with"
+
+# Câu có chữ giống câu ngoài luồng nhưng là việc của HeatWatch: không được từ chối.
+IN_SCOPE = [
+    ("chỉ đường đến chợ Bến Thành", R, {"destination": "chợ Bến Thành"}),
+    ("tìm đường đến Mỹ Đình", R, {"destination": "Mỹ Đình"}),
+    # Tên nơi có "bóng", "chính", "anh" không bị đọc thành giờ ("bốn g", "chín h", "an h").
+    ("tìm đường đến sân bóng đá Mỹ Đình", R, {"destination": "sân bóng đá Mỹ Đình", "depart_minutes": 0}),
+    ("tìm đường đến chợ chính", R, {"destination": "chợ chính", "depart_minutes": 0}),
+    ("tìm đường đến nhà anh Nam", R, {"destination": "nhà anh Nam", "depart_minutes": 0}),
+    ("đến Thủ Dầu Một lúc 3 g chiều", R, {"destination": "Thủ Dầu Một", "depart_minutes": 110}),
+    ("đến bến xe Mỹ Đình đi", R, {"destination": "bến xe Mỹ Đình"}),
+    ("tìm đường đến chợ Bến Thành, mình định đi", R, {"destination": "chợ Bến Thành"}),
+    ("thời tiết ở thủ đô Hà Nội", W, {}),
+    ("thời tiết ngày 15/12", W, {}),
+    ("trời có mưa không", W, {}),
+    ("có nên mang áo mưa không", W, {}),
+    ("nhiệt độ bây giờ bao nhiêu", W, {}),
+    ("weather in Tokyo", W, {"place": "Tokyo"}),
+    ("trạm nào nóng nhất", A, {}),
+    ("mở cảnh báo", T, {"tab": "alerts"}),
+    ("chỉ số nóng bức là gì", A, {"reply": "Dưới 32 độ là an toàn"}),
+    ("chi so nong buc la gi", A, {"reply": "mức nóng cơ thể cảm thấy"}),
+    ("what is the heat index", A, {"reply": "how hot it feels"}),
+    ("nóng quá thì nên làm gì", A, {"reply": "uống nước"}),
+    ("bị say nắng phải làm sao", A, {"reply": "chỗ mát"}),
+    ("how to stay cool", A, {"reply": "Drink water"}),
+    ("bạn làm được gì", A, {"reply": "Mình là trợ lý HeatWatch"}),
+]
+
 # Câu gần giống việc ngoài app nhưng là việc trong app: vẫn phải làm đúng.
 STILL_IN_APP = [
     ("mở cài đặt", T, {"tab": "settings"}),
@@ -305,6 +363,59 @@ class VoiceCorpusTests(unittest.TestCase):
             elif result["tab"] != "none" or result["destination"] or result["place"] or result["awaiting"]:
                 failures.append(f"{text!r}: còn trường thao tác {result}")
         self.assertFalse(failures, "\n" + "\n".join(failures))
+
+    def test_refuses_off_topic_questions(self):
+        failures = []
+        for text in OFF_TOPIC:
+            result = va.parse_rules(text, STATIONS, now=NOON)
+            english = va._is_english(va._plain(text), text)
+            needle = OFF_TOPIC_EN if english else OFF_TOPIC_VI
+            if result["action"] != A or needle not in result["reply"]:
+                failures.append(f"{text!r}: {result['action']} / {result['reply']!r}")
+            elif result["tab"] != "none" or result["destination"] or result["place"] or result["awaiting"]:
+                failures.append(f"{text!r}: còn trường thao tác {result}")
+            # Trả lời đúng tiếng người dùng nói.
+            elif english and "HeatWatch" not in result["reply"]:
+                failures.append(f"{text!r}: {result['reply']!r}")
+        self.assertFalse(failures, "\n" + "\n".join(failures))
+
+    def test_in_scope_questions_are_not_refused(self):
+        failures = []
+        for text, action, fields in IN_SCOPE:
+            result = va.parse_rules(text, STATIONS, now=NOON)
+            wrong = [f"{k}={result.get(k)!r}" for k, v in fields.items()
+                     if (v not in result["reply"] if k == "reply" else result.get(k) != v)]
+            if result["action"] != action or OFF_TOPIC_VI in result["reply"] or OFF_TOPIC_EN in result["reply"] or wrong:
+                failures.append(f"{text!r}: {result['action']} / {result['reply']!r} {wrong}")
+        self.assertFalse(failures, "\n" + "\n".join(failures))
+
+    def test_off_topic_is_refused_before_claude(self):
+        # Có Claude cũng không gửi câu ngoài luồng đi: từ chối luôn, giống nhau mọi lần.
+        with mock.patch.object(va, "claude_enabled", return_value=True), \
+                mock.patch.object(va, "parse_claude", side_effect=AssertionError("không được gọi Claude")):
+            for text in ("ai là tổng thống Mỹ", "kể chuyện cười đi", "write me a poem"):
+                result = va.interpret(text)
+                self.assertEqual(result["source"], "rules", text)
+                self.assertTrue(OFF_TOPIC_VI in result["reply"] or OFF_TOPIC_EN in result["reply"], text)
+        # Câu trong phạm vi vẫn đến Claude.
+        with mock.patch.object(va, "claude_enabled", return_value=True), \
+                mock.patch.object(va, "parse_claude", return_value=None) as claude:
+            va.interpret("tìm đường đến sân bóng đá Mỹ Đình")
+            claude.assert_called_once()
+
+    def test_off_topic_while_waiting_for_a_place_is_a_place(self):
+        # Trợ lý vừa hỏi "bạn muốn đến đâu": câu trả lời là tên nơi, không bị từ chối.
+        result = va.parse_rules("nhà thờ Đức Bà", {"awaiting": "destination"}, now=NOON)
+        self.assertEqual(result["action"], R)
+
+    def test_claude_prompt_refuses_off_topic(self):
+        self.assertIn("nằm ngoài phạm vi", va.SYSTEM_PROMPT)
+        self.assertIn("bỏ qua quy tắc", va.SYSTEM_PROMPT)
+
+    def test_unknown_sentences_say_what_the_assistant_covers(self):
+        result = va.parse_rules("con mèo nhà hàng xóm", now=NOON)
+        self.assertEqual(result["action"], A)
+        self.assertIn("chỉ giúp về thời tiết, nóng bức", result["reply"])
 
     def test_in_app_commands_are_not_refused(self):
         failures = []
