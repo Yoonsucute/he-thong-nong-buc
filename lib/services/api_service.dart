@@ -4,8 +4,10 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../models/assistant.dart';
 import '../models/sensor.dart';
 import '../models/rain_route.dart';
+import '../models/notify.dart';
 import '../models/weather.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -79,127 +81,17 @@ class ApiService {
       return body;
     } on ApiException {
       rethrow;
+    } on TimeoutException {
+      // Máy chủ vẫn chạy nhưng trả lời chậm: đừng bảo người dùng kiểm tra Wi-Fi.
+      throw const ApiException(
+        'Máy chủ phản hồi quá lâu. Vui lòng thử lại sau ít phút.',
+      );
     } catch (_) {
       throw const ApiException(
         'Không kết nối được máy chủ. Kiểm tra địa chỉ và mạng Wi-Fi.',
       );
     }
   }
-
-  Future<dynamic> _send(
-    String method,
-    String path, {
-    Map<String, dynamic>? payload,
-    String? token,
-  }) async {
-    try {
-      final request = http.Request(method, Uri.parse('$baseUrl$path'))
-        ..headers['Content-Type'] = 'application/json';
-      if (token != null) request.headers['Authorization'] = 'Bearer $token';
-      if (payload != null) request.body = jsonEncode(payload);
-      final response = await http.Response.fromStream(
-        await _client.send(request).timeout(const Duration(seconds: 30)),
-      );
-      dynamic body;
-      try {
-        body = jsonDecode(utf8.decode(response.bodyBytes));
-      } on FormatException {
-        throw ApiException(
-          'Máy chủ trả về dữ liệu không hợp lệ.',
-          statusCode: response.statusCode,
-        );
-      }
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw ApiException(
-          body is Map
-              ? '${body['error'] ?? 'Yêu cầu thất bại.'}'
-              : 'Máy chủ trả về lỗi ${response.statusCode}.',
-          statusCode: response.statusCode,
-        );
-      }
-      return body;
-    } on ApiException {
-      rethrow;
-    } catch (_) {
-      throw const ApiException(
-        'Không kết nối được máy chủ. Kiểm tra địa chỉ và mạng.',
-      );
-    }
-  }
-
-  Future<dynamic> _post(String path, Map<String, dynamic> payload) =>
-      _send('POST', path, payload: payload);
-
-  // ------------------------------------------------ Tài khoản (MySQL)
-  /// Gửi mã OTP quên mật khẩu tới email thật (qua Flask + Gmail SMTP).
-  Future<void> sendPasswordOtp(String email) =>
-      _post('/api/auth/otp/send', {'email': email.trim()});
-
-  /// Kiểm tra mã OTP; trả về mã đặt lại mật khẩu dùng 1 lần.
-  Future<String> verifyPasswordOtp(String email, String code) async {
-    final data = await _post('/api/auth/otp/verify', {
-      'email': email.trim(),
-      'code': code,
-    });
-    return '${(data as Map)['reset_token'] ?? ''}';
-  }
-
-  Future<void> resetPassword(
-    String email,
-    String resetToken,
-    String newPassword,
-  ) => _post('/api/auth/password/reset', {
-    'email': email.trim(),
-    'reset_token': resetToken,
-    'new_password': newPassword,
-  });
-
-  /// Trả về {token, user}.
-  Future<Map<String, dynamic>> login(String email, String password) async =>
-      Map<String, dynamic>.from(
-        await _post('/api/app/login', {
-          'email': email.trim(),
-          'password': password,
-        }),
-      );
-
-  Future<Map<String, dynamic>> register(
-    String displayName,
-    String email,
-    String password, {
-    int? birthYear,
-  }) async => Map<String, dynamic>.from(
-    await _post('/api/app/register', {
-      'display_name': displayName.trim(),
-      'email': email.trim(),
-      'password': password,
-      'birth_year': birthYear,
-    }),
-  );
-
-  Future<Map<String, dynamic>> me(String token) async =>
-      Map<String, dynamic>.from(
-        (await _send('GET', '/api/app/me', token: token) as Map)['user'],
-      );
-
-  Future<Map<String, dynamic>> updateMe(
-    String token,
-    Map<String, dynamic> changes,
-  ) async => Map<String, dynamic>.from(
-    (await _send('PATCH', '/api/app/me', payload: changes, token: token)
-        as Map)['user'],
-  );
-
-  Future<void> changePassword(String token, String current, String next) =>
-      _send(
-        'POST',
-        '/api/app/password',
-        payload: {'current_password': current, 'new_password': next},
-        token: token,
-      );
-
-  Future<void> logout(String token) =>
-      _send('POST', '/api/app/logout', token: token);
 
   Future<List<Station>> devices() async {
     final data = await _get('/api/devices');
@@ -212,12 +104,19 @@ class ApiService {
         .toList();
   }
 
-  Future<LocalWeather> weather(LatLng point) async {
+  /// Máy chủ gọi Open-Meteo, chờ tối đa 12 giây và thử lại một lần khi quá
+  /// giờ, nên app chờ lâu hơn tổng thời gian đó.
+  static const openMeteoTimeout = Duration(seconds: 30);
+
+  /// [fresh]: người dùng vừa hỏi hoặc chọn nơi này, máy chủ lấy số mới
+  /// (không dùng số đã lưu 10 phút).
+  Future<LocalWeather> weather(LatLng point, {bool fresh = false}) async {
     final latitude = point.latitude.toStringAsFixed(2);
     final longitude = point.longitude.toStringAsFixed(2);
     final data = await _get('/api/weather', {
       'point': '$latitude,$longitude',
-    }, const Duration(seconds: 15));
+      if (fresh) 'fresh': '1',
+    }, openMeteoTimeout);
     try {
       return LocalWeather.fromJson(data as Map<String, dynamic>);
     } catch (_) {
@@ -227,32 +126,34 @@ class ApiService {
 
   Future<Map<String, dynamic>> environment(
     LatLng point, {
-    int? age,
     double? heatIndex,
+    bool fresh = false,
   }) async {
     final latitude = point.latitude.toStringAsFixed(2);
     final longitude = point.longitude.toStringAsFixed(2);
-    // Không gửi tuổi = cảnh báo chuẩn (đã tắt chế độ theo tuổi).
+    // Cảnh báo UV/nóng bức là cảnh báo chung cho mọi người.
     final query = <String, String>{
       'point': '$latitude,$longitude',
-      'age': ?age?.toString(),
+      if (fresh) 'fresh': '1',
     };
     if (heatIndex != null) {
       query['heat_index'] = heatIndex.toStringAsFixed(1);
     }
-    final data = await _get(
-      '/api/environment',
-      query,
-      const Duration(seconds: 15),
-    );
+    final data = await _get('/api/environment', query, openMeteoTimeout);
     if (data is! Map) {
       throw const ApiException('Dữ liệu môi trường không hợp lệ.');
     }
     return Map<String, dynamic>.from(data);
   }
 
-  Future<List<Map<String, dynamic>>> geocode(String query) async {
-    final data = await _get('/api/rain-route/geocode', {'q': query});
+  Future<List<Map<String, dynamic>>> geocode(
+    String query, {
+    LatLng? near,
+  }) async {
+    final data = await _get('/api/rain-route/geocode', {
+      'q': query,
+      if (near != null) 'near': '${near.latitude},${near.longitude}',
+    });
     if (data is! Map || data['results'] is! List) {
       throw const ApiException('Không đọc được địa chỉ.');
     }
@@ -336,6 +237,129 @@ class ApiService {
         .map((e) => Reading.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList();
   }
+
+  /// Địa chỉ file âm thanh câu [text] do máy chủ đọc bằng giọng nữ tiếng
+  /// [language] ('vi'/'en'): dùng khi trình duyệt không có giọng tiếng Việt.
+  String voiceUrl(String text, String language) => Uri.parse(
+    '$baseUrl/api/tts',
+  ).replace(queryParameters: {'text': text, 'lang': language}).toString();
+
+  /// Gửi câu nói đã nhận dạng cho trợ lý; máy chủ trả về một thao tác.
+  Future<AssistantCommand> assistant(
+    String text, {
+    Map<String, dynamic>? context,
+  }) async {
+    dynamic body;
+    int status;
+    try {
+      final response = await _client
+          .post(
+            Uri.parse('$baseUrl/api/assistant'),
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode({'text': text, 'context': ?context}),
+          )
+          .timeout(const Duration(seconds: 30));
+      status = response.statusCode;
+      body = jsonDecode(utf8.decode(response.bodyBytes));
+    } on FormatException {
+      throw const ApiException('Máy chủ trả về dữ liệu không hợp lệ.');
+    } catch (_) {
+      throw const ApiException(
+        'Không kết nối được máy chủ. Kiểm tra địa chỉ và mạng Wi-Fi.',
+      );
+    }
+    if (status < 200 || status >= 300) {
+      throw ApiException(
+        body is Map
+            ? '${body['error'] ?? 'Trợ lý đang bận.'}'
+            : 'Máy chủ trả về lỗi $status.',
+        statusCode: status,
+      );
+    }
+    try {
+      return AssistantCommand.fromJson(Map<String, dynamic>.from(body as Map));
+    } catch (_) {
+      throw const ApiException('Trợ lý trả về thao tác không hợp lệ.');
+    }
+  }
+
+  /// POST/DELETE gửi JSON; lỗi trả về câu báo của máy chủ.
+  Future<Map<String, dynamic>> _send(
+    String method,
+    String path,
+    Map<String, dynamic> body,
+  ) async {
+    dynamic data;
+    int status;
+    try {
+      final request = http.Request(method, Uri.parse('$baseUrl$path'))
+        ..headers['Content-Type'] = 'application/json'
+        ..body = jsonEncode(body);
+      final response = await http.Response.fromStream(
+        await _client.send(request).timeout(const Duration(seconds: 15)),
+      );
+      status = response.statusCode;
+      data = jsonDecode(utf8.decode(response.bodyBytes));
+    } on FormatException {
+      throw const ApiException('Máy chủ trả về dữ liệu không hợp lệ.');
+    } catch (_) {
+      throw const ApiException(
+        'Không kết nối được máy chủ. Kiểm tra địa chỉ và mạng Wi-Fi.',
+      );
+    }
+    if (status < 200 || status >= 300 || data is! Map) {
+      throw ApiException(
+        data is Map
+            ? '${data['error'] ?? 'Máy chủ trả về lỗi $status.'}'
+            : 'Máy chủ trả về lỗi $status.',
+        statusCode: status,
+      );
+    }
+    return Map<String, dynamic>.from(data);
+  }
+
+  /// Kênh nhắn cảnh báo (Telegram, Zalo) và máy này đã kết nối kênh nào.
+  Future<List<NotifyChannel>> notifyChannels(String client) async {
+    final data = await _get('/api/notify/channels', {'client': client});
+    final rows = data is Map ? data['channels'] : null;
+    if (rows is! List) {
+      throw const ApiException('Máy chủ trả về dữ liệu không hợp lệ.');
+    }
+    return [
+      for (final row in rows)
+        if (row is Map) NotifyChannel.fromJson(Map<String, dynamic>.from(row)),
+    ];
+  }
+
+  /// Xin mã 6 số để gửi cho bot [channel].
+  Future<NotifyLink> notifyLink(String channel, String client) async {
+    final data = await _send('POST', '/api/notify/link', {
+      'channel': channel,
+      'client': client,
+    });
+    final link = NotifyLink.tryParse(data);
+    if (link == null) {
+      throw const ApiException('Máy chủ trả về dữ liệu không hợp lệ.');
+    }
+    return link;
+  }
+
+  /// Trạng thái mã: pending, linked, expired, replaced.
+  Future<NotifyLinkStatus> notifyLinkStatus(String code) async {
+    final data = await _get('/api/notify/link/$code');
+    return NotifyLinkStatus.fromJson(
+      data is Map ? Map<String, dynamic>.from(data) : const {},
+    );
+  }
+
+  Future<void> notifyUnlink(String channel, String client) => _send(
+    'DELETE',
+    '/api/notify/link',
+    {'channel': channel, 'client': client},
+  );
+
+  Future<void> notifyTest(String client) =>
+      _send('POST', '/api/notify/test', {'client': client});
 
   /// Luồng Server-Sent Events (SSE) nhận cảnh báo nóng bức trực tiếp từ Flask.
   Stream<Reading> alertStream() {

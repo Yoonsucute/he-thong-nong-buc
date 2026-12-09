@@ -68,7 +68,7 @@ void main() {
       });
       final api = fixtures.fixtureApi();
       addTearDown(api.close);
-      await tester.pumpWidget(MyApp(api: api, requireAuth: false, loadMapTiles: false));
+      await tester.pumpWidget(MyApp(api: api, loadMapTiles: false));
       await tester.pumpAndSettle();
       expect(calls, 1);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -211,7 +211,7 @@ void main() {
       await tester.ensureVisible(sources);
       await tester.tap(sources);
       await tester.pumpAndSettle();
-      expect(find.textContaining('ESP32 + SHT31'), findsOneWidget);
+      expect(find.textContaining('Trạm đo (SHT31)'), findsOneWidget);
       expect(find.textContaining('Trạm Sân trường'), findsOneWidget);
     },
   );

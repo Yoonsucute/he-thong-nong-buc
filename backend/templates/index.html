@@ -20,8 +20,8 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='refresh.css', v='ui-v18') }}">
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"></script>
-  <link rel="stylesheet" href="{{ url_for('static', filename='admin.css', v='ui-v21') }}">
-  <script defer src="{{ url_for('static', filename='dashboard.js', v='ui-v22') }}"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='admin.css', v='ui-v25') }}">
+  <script defer src="{{ url_for('static', filename='dashboard.js', v='ui-v25') }}"></script>
 </head>
 <body class="admin-view theme-dark" data-active-tab="overview">
   <a class="skip-link" href="#main">Đến nội dung chính</a>
@@ -38,15 +38,36 @@
       <a href="#forecast" data-admin-tab="forecast" class="nav-item"><span class="nav-ico" aria-hidden="true">🤖</span> Dự báo &amp; AI</a>
       <a href="#alerts" data-admin-tab="alerts" class="nav-item"><span class="nav-bell-wrap" aria-hidden="true"><span class="nav-ico">🔔</span><span id="nav-alert-count" class="nav-count nav-bell-badge" hidden>0</span></span> Cảnh báo</a>
     </nav>
-    {% if admin_view %}
-    <div class="admin-session">
-      <form method="post" action="{{ url_for('admin_logout') }}">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button type="submit">Đăng xuất</button>
-      </form>
+    <div class="sidebar-footer">
+      <div class="sidebar-live-card">
+        <span class="status-dot live-pulse-dot" aria-hidden="true"></span>
+        <div class="sidebar-live-text">
+          <strong>Giám sát trực tiếp</strong>
+          <small>Đồng bộ 15s &amp; SSE tức thời</small>
+        </div>
+      </div>
+      {% if admin_view %}
+      <div class="admin-account-card">
+        <div class="admin-account-info">
+          <span class="admin-avatar" aria-hidden="true">{{ (session.get('admin_user') or 'Q')[:1]|upper }}</span>
+          <div class="admin-account-meta">
+            <strong>{{ session.get('admin_user') or 'Quản trị viên' }}</strong>
+            <small>Quản trị hệ thống</small>
+          </div>
+          <a href="/" target="_blank" rel="noopener" class="admin-ext-link" title="Mở trang công khai" aria-label="Mở trang công khai">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3h7v7m0-7L10 14M5 7H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1"/></svg>
+          </a>
+        </div>
+        <form method="post" action="{{ url_for('admin_logout') }}" class="admin-logout-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="admin-logout-btn">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4m7 14 5-5-5-5m5 5H9"/></svg>
+            <span>Đăng xuất</span>
+          </button>
+        </form>
+      </div>
+      {% endif %}
     </div>
-    {% endif %}
-    <div class="sidebar-bottom"><span class="status-dot" aria-hidden="true"></span> Giám sát trực tiếp<small>Đồng bộ định kỳ &amp; SSE</small></div>
   </aside>
   <main id="main" class="main-content">
     <header class="topbar">
@@ -96,7 +117,7 @@
 
       <section id="station-detail" data-admin-panel="overview" class="page-section station-detail">
         <div class="eyebrow">SỐ ĐO HIỆN TẠI</div>
-        <div class="workspace-toolbar detail-heading"><div><h2 id="detail-station-name">Chi tiết điểm đo</h2><p>Chỉ số nóng bức, nhiệt độ, độ ẩm và sức khỏe phần cứng ESP32</p></div><div class="detail-toolbar-right"><div class="station-select"><label for="device-select">Điểm đo đang xem</label><select id="device-select" class="form-select" disabled><option value="">Chưa có thiết bị</option></select></div><button id="open-selected-detail" class="btn btn-sm btn-light" type="button" disabled>🔍 Chi tiết thiết bị</button></div></div>
+        <div class="workspace-toolbar detail-heading"><div><h2 id="detail-station-name">Chi tiết điểm đo</h2><p>Chỉ số nóng bức, nhiệt độ, độ ẩm và sức khỏe phần cứng của trạm</p></div><div class="detail-toolbar-right"><div class="station-select"><label for="device-select">Điểm đo đang xem</label><select id="device-select" class="form-select" disabled><option value="">Chưa có thiết bị</option></select></div><button id="open-selected-detail" class="btn btn-sm btn-light" type="button" disabled>🔍 Chi tiết thiết bị</button></div></div>
         <div class="reading-grid">
           <article class="reading-card heat-index"><span>CHỈ SỐ NÓNG BỨC</span><div><strong id="heat-index">—</strong><b>°C</b></div><small id="reading-warning">Chưa có dữ liệu</small></article>
           <article class="reading-card temperature"><span>NHIỆT ĐỘ</span><div><strong id="temperature">—</strong><b>°C</b></div><small>Nhiệt độ môi trường</small></article>
@@ -115,7 +136,7 @@
 
       <section id="history" data-admin-panel="history" class="page-section">
         <div class="section-title"><div><div class="eyebrow">DỮ LIỆU QUAN TRẮC</div><h2>Lịch sử đo &amp; Xuất CSV</h2><p id="history-subtitle">Dữ liệu của điểm đo đang chọn.</p></div><button id="export-history" class="btn btn-primary" type="button" disabled>↓ Xuất CSV</button></div>
-        <article class="panel"><form id="history-filter" class="history-filters"><div><label for="history-start" class="form-label">Từ ngày</label><input id="history-start" class="form-control" type="date"></div><div><label for="history-end" class="form-label">Đến ngày</label><input id="history-end" class="form-control" type="date"></div><div id="history-range-wrap"><label for="history-limit" class="form-label">Khoảng thời gian</label><select id="history-limit" class="form-select"><option value="3">3 giờ gần nhất</option><option value="6">6 giờ gần nhất</option><option value="12" selected>12 giờ gần nhất</option><option value="24">24 giờ gần nhất</option></select></div><button class="btn btn-primary" type="submit">Áp dụng</button><button id="clear-history" class="btn btn-light" type="button">Đặt lại</button></form><p id="history-message" class="section-message" role="status">Chọn điểm đo để xem lịch sử.</p><div class="chart-wrap" id="history-chart-wrap" hidden><canvas id="history-chart" role="img" aria-label="Biểu đồ nhiệt độ, độ ẩm và chỉ số nóng bức trong lịch sử"></canvas></div><div class="table-responsive history-table-wrap"><table class="table align-middle mb-0"><thead><tr><th scope="col">Thời gian đo</th><th scope="col">Nhiệt độ</th><th scope="col">Độ ẩm</th><th scope="col">Chỉ số nóng bức</th><th scope="col">Mức cảnh báo</th></tr></thead><tbody id="history-rows"><tr><td colspan="5" class="empty-cell">Chưa có dữ liệu</td></tr></tbody></table></div></article>
+        <article class="panel"><form id="history-filter" class="history-filters"><div class="history-device"><label for="history-device-select" class="form-label">Thiết bị</label><select id="history-device-select" class="form-select" disabled><option value="">Chưa có thiết bị</option></select></div><div><label for="history-start" class="form-label">Từ ngày</label><input id="history-start" class="form-control" type="date"></div><div><label for="history-end" class="form-label">Đến ngày</label><input id="history-end" class="form-control" type="date"></div><div id="history-range-wrap"><label for="history-limit" class="form-label">Khoảng thời gian</label><select id="history-limit" class="form-select"><option value="3">3 giờ gần nhất</option><option value="6">6 giờ gần nhất</option><option value="12" selected>12 giờ gần nhất</option><option value="24">24 giờ gần nhất</option></select></div><button class="btn btn-primary" type="submit">Áp dụng</button><button id="clear-history" class="btn btn-light" type="button">Đặt lại</button></form><p id="history-message" class="section-message" role="status">Chọn điểm đo để xem lịch sử.</p><div class="chart-wrap" id="history-chart-wrap" hidden><canvas id="history-chart" role="img" aria-label="Biểu đồ nhiệt độ, độ ẩm và chỉ số nóng bức trong lịch sử"></canvas></div><div class="table-responsive history-table-wrap"><table class="table align-middle mb-0"><thead><tr><th scope="col">Thời gian đo</th><th scope="col">Nhiệt độ</th><th scope="col">Độ ẩm</th><th scope="col">Chỉ số nóng bức</th><th scope="col">UV (cảm biến)</th><th scope="col">Mưa</th><th scope="col">Bụi (µg/m³)</th><th scope="col">Mức cảnh báo</th></tr></thead><tbody id="history-rows"><tr><td colspan="8" class="empty-cell">Chưa có dữ liệu</td></tr></tbody></table></div></article>
       </section>
 
       <section id="forecast" data-admin-panel="forecast" class="page-section">
@@ -162,7 +183,7 @@
   <dialog id="device-detail-dialog" class="device-dialog device-detail-dialog" aria-labelledby="detail-dialog-title">
     <div class="dialog-header">
       <div>
-        <div class="eyebrow">CHẨN ĐOÁN PHẦN CỨNG ESP32</div>
+        <div class="eyebrow">CHẨN ĐOÁN PHẦN CỨNG TRẠM</div>
         <h2 id="detail-dialog-title">Chi tiết thiết bị</h2>
         <span id="detail-dialog-id" class="device-id"></span>
       </div>
@@ -181,18 +202,6 @@
     </div>
   </dialog>
   {% endif %}
-  <aside id="realtime-alert-banner" class="realtime-alert-banner" role="alert" aria-live="assertive" hidden>
-    <div class="realtime-alert-head">
-      <span id="realtime-alert-badge" class="badge-status caution">△ Cảnh báo nóng</span>
-      <button id="realtime-alert-close" class="realtime-alert-close" type="button" aria-label="Đóng cảnh báo">×</button>
-    </div>
-    <strong id="realtime-alert-title"></strong>
-    <p id="realtime-alert-body"></p>
-    <div class="realtime-alert-actions">
-      <span id="realtime-alert-time"></span>
-      <button id="realtime-alert-open" class="btn btn-primary btn-sm" type="button">Xem cảnh báo</button>
-    </div>
-  </aside>
   <div id="toast-message" class="app-toast" role="status" hidden></div>
 </body>
 </html>

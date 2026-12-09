@@ -15,7 +15,7 @@ enum RouteRisk {
 }
 
 enum RouteHeatSource {
-  esp32('esp32', 'ESP32 + SHT31'),
+  esp32('esp32', 'Trạm đo (SHT31)'),
   lstm('lstm', 'Dự báo LSTM'),
   openMeteo('open_meteo', 'Ước tính từ Open-Meteo'),
   unknown('unknown', 'Chưa có nguồn');
@@ -53,6 +53,48 @@ class RouteSegment {
   final String? stationName;
 }
 
+/// Một bước rẽ (maneuver) của tuyến, để dẫn đường từng bước.
+class RouteStep {
+  const RouteStep({
+    required this.type,
+    required this.beginIndex,
+    required this.text,
+    this.textEn = '',
+    this.street = '',
+    this.distanceKm = 0,
+  });
+
+  /// Trả về null nếu dữ liệu bước rẽ hỏng; tuyến vẫn dùng được, chỉ thiếu bước đó.
+  static RouteStep? tryParse(Object? raw) {
+    if (raw is! Map) return null;
+    final begin = raw['begin_index'], type = raw['type'], text = raw['text'];
+    if (begin is! int || type is! int || text is! String || text.isEmpty) {
+      return null;
+    }
+    return RouteStep(
+      type: type,
+      beginIndex: begin,
+      text: text,
+      textEn: raw['text_en'] is String ? raw['text_en'] as String : '',
+      street: raw['street'] is String ? raw['street'] as String : '',
+      distanceKm: raw['distance_km'] is num
+          ? (raw['distance_km'] as num).toDouble()
+          : 0,
+    );
+  }
+
+  /// Mã loại rẽ của Valhalla: 1-3 xuất phát, 4-6 đến nơi.
+  final int type;
+
+  /// Vị trí điểm bắt đầu bước này trong [RainRoute.geometry].
+  final int beginIndex;
+  final String text, textEn, street;
+  final double distanceKm;
+
+  bool get isStart => type >= 1 && type <= 3;
+  bool get isArrival => type >= 4 && type <= 6;
+}
+
 class RainRoute {
   RainRoute(Map<String, dynamic> data)
     : id = data['id'] as String,
@@ -76,7 +118,11 @@ class RainRoute {
           .toList(),
       segments = (data['segments'] as List)
           .map((s) => RouteSegment(Map<String, dynamic>.from(s as Map)))
-          .toList();
+          .toList(),
+      steps = [
+        for (final raw in data['steps'] is List ? data['steps'] as List : [])
+          ?RouteStep.tryParse(raw),
+      ];
   final String id;
   final double distanceKm, durationSeconds;
   final bool weatherComplete, heatComplete;
@@ -85,6 +131,9 @@ class RainRoute {
   final Map<RouteHeatSource, double?> heatSources;
   final List<LatLng> geometry;
   final List<RouteSegment> segments;
+
+  /// Bước rẽ theo thứ tự; rỗng nếu máy chủ cũ chưa gửi.
+  final List<RouteStep> steps;
 }
 
 class RainPlan {

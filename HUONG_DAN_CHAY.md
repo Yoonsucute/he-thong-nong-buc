@@ -36,12 +36,109 @@ python tool/manage_admin.py --username admin --replace
 
 Xem thêm [hướng dẫn quản trị](QUAN_TRI.md).
 
+### 8 trạm ảo quanh trạm thật
+
+Khi mới có 1 ESP32 thật, có thể bật thêm 8 trạm ảo `ESP32_11` … `ESP32_18`. Các trạm này:
+- rải lộn xộn quanh trạm thật, cách khoảng 450 m tới 1,2 km (vẫn trong bán kính 2 km mà chỉ đường dùng), và tự đi theo khi trạm thật đổi chỗ;
+- khi trạm thật đang bật (có số đo trong 2 phút), nhiệt độ và độ ẩm bám theo trạm thật, mỗi trạm lệch nhẹ (±0,6 °C, ±2,5 %). Khi trạm thật tắt thì lấy Open-Meteo tại vị trí từng trạm (gọi lại sau mỗi 10 phút);
+- UV và mưa lấy của trạm thật nếu cảm biến đó hoạt động, không thì lấy Open-Meteo;
+- gửi bản tin giống firmware, đủ trạng thái phần cứng (SHT31, OLED, SIM 4G, GPS, UV, mưa, bụi);
+- hiện trên app và web như trạm thật, kể cả cảnh báo trực tiếp;
+- không gửi Telegram/Zalo, và không được dùng khi huấn luyện lại LSTM.
+
+**Cách 1 – chạy cùng Flask (mặc định trên máy này):** đặt `VIRTUAL_DEVICES=1` trong `backend/.env` rồi khởi động lại Flask. Đặt `0` để tắt. Các tùy chọn khác:
+
+| Biến | Mặc định | Ý nghĩa |
+| --- | --- | --- |
+| `VIRTUAL_AROUND` | trạm thật mới nhất | mã trạm thật làm tâm, ví dụ `ESP32_01` (mã trạm ảo bị bỏ qua) |
+| `VIRTUAL_RADIUS_M` | `1200` | khoảng cách xa nhất tới trạm thật (m), 100–5000 |
+| `VIRTUAL_INTERVAL` | `30` | số giây giữa 2 lượt gửi, 5–100 (quá 120 giây trạm hiện offline) |
+| `VIRTUAL_CENTER` | (trống) | tâm cố định `vĩ_độ,kinh_độ`, không theo trạm thật |
+
+Giá trị sai (chữ, số âm, ngoài khoảng) không làm Flask dừng: Flask ghi cảnh báo vào log rồi dùng giá trị mặc định hoặc giá trị gần nhất trong khoảng.
+
+**Cách 2 – chạy riêng** trong một cửa sổ PowerShell khác:
+
+```powershell
+python tool/virtual_devices.py
+```
+
+Thêm `--around ESP32_01`, `--radius 2000` hoặc `--center 10.97,106.68` nếu cần. `--off` ẩn trạm ảo khỏi bản đồ; `--purge` xóa hẳn trạm ảo (kể cả các trạm `VIRTUAL_` đời cũ) cùng số đo của chúng.
+
+Chỉ một nơi được gửi trạm ảo tại một thời điểm (khóa MySQL `GET_LOCK`). Nếu Flask đang chạy với `VIRTUAL_DEVICES=1` mà mở thêm `tool/virtual_devices.py`, tool sẽ báo "đang gửi ở nơi khác" và chờ; khi Flask tắt, tool tự gửi tiếp. Số đo không bị ghi trùng.
+
+Kết quả kiểm thử nghiệm thu: [KIEM_THU_THIET_BI_AO.md](KIEM_THU_THIET_BI_AO.md).
+
+### Mở app Flutter trên Chrome (bản chạy nhanh)
+
+Không dùng `flutter run -d chrome` để demo: đó là bản debug, mở mất gần 1 phút và giật. Build bản release một lần, rồi mở bằng máy chủ tĩnh:
+
+```powershell
+.\tool\check_flutter.ps1 web
+python -m http.server 8080 --bind 127.0.0.1 --directory build/web
+```
+
+Mở [localhost:8080](http://localhost:8080/) (dùng `localhost`, không dùng `127.0.0.1`, vì Flask chỉ cho phép địa chỉ này gọi API). App hiện dữ liệu sau khoảng nửa giây. Sửa mã Flutter thì build lại bằng lệnh đầu rồi tải lại trang.
+
+### Trợ lý giọng nói (nút mic)
+
+Bấm nút **mic** ở góc dưới bên phải rồi nói, app tự làm luôn. Ví dụ:
+
+| Câu nói | App làm gì |
+| --- | --- |
+| "Tìm đường tránh mưa đến chợ Bến Thành" | Mở Bản đồ, lấy vị trí của bạn làm điểm đi, điền điểm đến, tìm đường |
+| "Chỉ đường từ chợ Thủ Dầu Một đến chợ Bến Thành" | Như trên, với điểm đi bạn nói |
+| "Thời tiết ở Đà Lạt", "Hôm nay có nóng không" | Mở tab Thời tiết ở nơi đó, hoặc ở chỗ bạn |
+| "Mở bản đồ", "Có cảnh báo gì không", "Mở cài đặt", "Tôi đang ở đâu" | Mở tab tương ứng hoặc định vị bạn |
+| "Tôi đang ở Quận 1 muốn tới Quận 3", "Về Bến Tre", "Đường nào đến chợ Bến Thành ít mưa nhất" | Tìm đường, điểm đi là nơi bạn nói (nếu có) |
+| "Trạm nào nóng nhất", "Có bao nhiêu trạm", "Trạm ESP32_01" | Đọc số đo trạm |
+| "Tìm đường đi làm", "Về nhà" | Hỏi lại địa chỉ cụ thể, vì app chưa biết nhà hay nơi làm của bạn |
+
+#### Dẫn đường và trò chuyện
+
+Sau khi tìm đường, trợ lý hỏi "Bạn muốn bắt đầu dẫn đường không?". Nói "có" (hoặc bấm **Bắt đầu dẫn đường** dưới các tuyến) để bắt đầu. Thanh màu xanh ở đầu tab Bản đồ hiện chỗ rẽ tiếp theo, quãng đường và thời gian còn lại; app đọc to trước mỗi chỗ rẽ và khi phía trước có mưa hoặc nóng.
+
+| Trong lúc đi, nói | Trợ lý làm gì |
+| --- | --- |
+| "Còn bao xa", "Bao lâu nữa tới" | Đọc quãng đường và thời gian còn lại |
+| "Rẽ đâu tiếp", "Bước tiếp theo là gì" | Đọc chỗ rẽ tiếp theo |
+| "Phía trước có mưa không", "Đằng trước có nóng không" | Đọc khả năng mưa / độ nóng trên đoạn sắp tới |
+| "Mình đi đúng đường chưa" | Trả lời; nếu đang lệch thì tìm đường mới |
+| "Tôi đi sai đường rồi", "Tìm đường khác" | Tìm tuyến mới từ chỗ bạn đang đứng |
+| "Dừng dẫn đường", "Thôi không đi nữa" | Dừng |
+
+- Đi lệch khỏi tuyến hơn khoảng 40 m thì app tự báo và tìm đường mới, không cần nói gì. Đi ngược hướng thì app nhắc quay đầu.
+- **Tắt màn hình hoặc mở app khác vẫn dẫn đường** (Android, iPhone): app vẫn nhận GPS, đọc chỗ rẽ và tìm đường mới khi đi lệch. Trên Android có thông báo "Đang dẫn đường đến …" ghi chỗ rẽ tiếp theo; bấm vào để quay lại app. Vuốt tắt hẳn app hoặc bấm **Dừng** thì ngừng dẫn đường. Trên web (trình duyệt) thì phải để trang mở.
+- Nói "tìm đường" mà chưa nói đi đâu thì trợ lý hỏi lại "Bạn muốn đi đến đâu?" và tự nghe tiếp câu trả lời.
+
+- Nói xong thì ngừng khoảng 3 giây, hoặc bấm nút dừng. App đọc câu trả lời bằng giọng tiếng Việt.
+- Trên máy tính, dùng Chrome hoặc Edge và cho phép trang dùng micro. Trình duyệt không nhận được giọng nói thì gõ lệnh vào ô bên dưới nút mic.
+- Địa điểm được tìm bằng OpenStreetMap. Tên nó không biết (ví dụ "Đại học Thủ Dầu Một") sẽ báo không tìm thấy; nói tên phổ biến hơn hoặc thêm tỉnh/thành.
+- **Hiểu câu nói tự do bằng AI (tùy chọn):** đặt `ANTHROPIC_API_KEY` trong `backend/.env` (lấy khóa ở console.anthropic.com), hoặc chạy `ant auth login` rồi đặt `ASSISTANT_AI=1`. Sau đó khởi động lại Flask. Khi đó trợ lý dùng Claude để hiểu câu nói thoải mái hơn và trả lời câu hỏi về số đo. Không có khóa, máy chủ dùng bộ hiểu lệnh tiếng Việt có sẵn cho các câu như bảng trên. Muốn nhanh và rẻ hơn thì đặt `ASSISTANT_MODEL=claude-haiku-5-5`.
+
+### Nhận cảnh báo qua Zalo / Telegram
+
+**Người quản trị làm một lần** (mã bot là mã bí mật, không đưa lên git):
+
+1. Telegram: nhắn @BotFather lệnh `/newbot`, đặt tên, nhận mã dạng `123456:ABC...`.
+2. Zalo: vào https://bot.zaloplatforms.com, tạo Zalo Bot, lấy mã bot. Lấy thêm đường dẫn mở chat với bot nếu có.
+3. Điền vào `backend/.env`: `TELEGRAM_BOT_TOKEN=...`, `ZALO_BOT_TOKEN=...`, `ZALO_BOT_LINK=...` (có kênh nào điền kênh đó), rồi khởi động lại Flask. Log sẽ có dòng "Đã bật bot Telegram nhận mã liên kết".
+
+**Người dùng:**
+
+1. Mở app. Sau hộp xin quyền vị trí, app hỏi "Nhận cảnh báo qua Zalo hoặc Telegram?". Chọn **Nhận qua Telegram**, **Nhận qua Zalo** hoặc **Để sau**.
+2. App hiện mã 6 số. Telegram: bấm **Mở Telegram** rồi bấm **Bắt đầu** (Start), mã tự gửi. Zalo: mở chat với bot rồi gửi mã (bấm **Chép mã** để dán).
+3. App báo "Đã kết nối". Từ đó, khi trạm thật thấy nóng bức ≥ 38 °C, UV ≥ 8 hoặc bụi mịn ≥ 55,5 µg/m³, bot nhắn tin cho bạn (tối đa 1 tin mỗi 30 phút mỗi trạm).
+4. Đổi ý: tab **Cài đặt** → thẻ **Cảnh báo qua Zalo / Telegram** có nút **Kết nối**, **Tắt** và **Gửi tin thử**. Cũng có thể nhắn "dừng" cho bot.
+
+Mã có hạn 10 phút. Máy chủ chưa có mã bot thì app không hỏi, và thẻ trong Cài đặt ghi "Máy chủ chưa cài bot".
+
 ## 3. Cài app Android và kết nối
 
-1. Chép file [`app-debug.apk`](build/app/outputs/flutter-apk/app-debug.apk) hiện có vào điện thoại Android, rồi mở file để cài. Nếu đang có sẵn `app-release.apk` từ lần đóng gói trước, bạn cũng có thể cài file đó.
+1. Chép file [`app-release.apk`](build/app/outputs/flutter-apk/app-release.apk) vào điện thoại Android, rồi mở file để cài. Nếu chưa có file này, đóng gói lại theo mục bên dưới.
 2. Kết nối điện thoại và máy tính chạy Flask vào cùng Wi-Fi.
 3. Mở **HeatWatch**, bấm biểu tượng **Kết nối máy chủ** ở góc trên bên phải. Nhập `http://192.168.1.24:5000` hoặc IP LAN hiện tại của máy tính, rồi bấm **Kết nối**. Trên Android Emulator, dùng `http://10.0.2.2:5000`.
-4. App dùng trực tiếp. Mở **Bản đồ**, **Điểm đo** hoặc **Thời tiết** để kiểm tra dữ liệu. Ô địa chỉ máy chủ có hiệu lực trong phiên app hiện tại.
+4. App dùng trực tiếp, không cần tài khoản. Mở **Thời tiết**, **Bản đồ** hoặc **Cảnh báo** để kiểm tra dữ liệu; danh sách điểm đo nằm dưới bản đồ. Ô địa chỉ máy chủ có hiệu lực trong phiên app hiện tại.
 
 ### Đóng gói lại APK từ mã nguồn
 

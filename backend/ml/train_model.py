@@ -40,6 +40,11 @@ try:
 except ImportError:
     sys.path.insert(0, BASE_DIR)
     from ml_service import calculate_heat_index
+try:
+    from ..virtual_devices import LEGACY_PREFIX, VIRTUAL_IDS
+except ImportError:
+    sys.path.insert(0, os.path.dirname(BASE_DIR))
+    from virtual_devices import LEGACY_PREFIX, VIRTUAL_IDS
 
 
 def get_db_config():
@@ -70,10 +75,14 @@ def load_from_mysql(device_id=None):
                     (device_id,),
                 )
             else:
+                # Bỏ số đo của trạm ảo (tool/virtual_devices.py) để mô hình chỉ học dữ liệu thật.
+                placeholders = ",".join(["%s"] * len(VIRTUAL_IDS))
                 cursor.execute(
-                    """SELECT created_at, temperature, humidity, heat_index
+                    f"""SELECT created_at, temperature, humidity, heat_index
                        FROM sensor_logs
-                       ORDER BY created_at ASC, id ASC"""
+                       WHERE device_id NOT IN ({placeholders}) AND device_id NOT LIKE %s
+                       ORDER BY created_at ASC, id ASC""",
+                    (*VIRTUAL_IDS, LEGACY_PREFIX.replace("_", r"\_") + "%"),
                 )
             rows = cursor.fetchall()
     finally:
@@ -232,6 +241,7 @@ def train_and_evaluate(
     synthetic_days=30,
     fine_tune=False,
     learning_rate=1e-4,
+    keep_only_if_better=False,
 ):
     if source == "mysql":
         raw_df = load_from_mysql(device_id=device_id)
@@ -352,6 +362,21 @@ def train_and_evaluate(
     y_pred = scaler.inverse_transform(y_pred_scaled.reshape(-1, 1)).reshape(y_test_raw.shape)
 
     metrics = evaluate_predictions(y_test_raw, y_pred)
+
+    # Chạy tự động theo lịch: chỉ thay mô hình đang dùng khi mô hình mới tốt hơn trên cùng tập test.
+    current_metrics = None
+    if keep_only_if_better and fine_tune and os.path.isfile(MODEL_PATH):
+        current_model = keras.models.load_model(MODEL_PATH, compile=False)
+        y_current_scaled = current_model.predict(X_test, verbose=0)
+        y_current = scaler.inverse_transform(y_current_scaled.reshape(-1, 1)).reshape(y_test_raw.shape)
+        current_metrics = evaluate_predictions(y_test_raw, y_current)
+        if metrics["overall"]["rmse"] >= current_metrics["overall"]["rmse"]:
+            print(
+                f"\nMô hình mới không tốt hơn (RMSE {metrics['overall']['rmse']:.4f} °C so với "
+                f"{current_metrics['overall']['rmse']:.4f} °C của mô hình đang dùng). Giữ nguyên mô hình cũ."
+            )
+            return {"kept_previous": True, "metrics": metrics, "current_metrics": current_metrics}
+
     joblib.dump(scaler, SCALER_PATH)
     model.save(MODEL_PATH)
 
@@ -367,6 +392,8 @@ def train_and_evaluate(
         "test_samples": int(len(X_test)),
         "metrics": metrics,
     }
+    if current_metrics is not None:
+        report["replaced_model_metrics"] = current_metrics
     if fine_tune and before_metrics is not None:
         report["learning_rate"] = learning_rate
         report["before_finetune_metrics"] = before_metrics

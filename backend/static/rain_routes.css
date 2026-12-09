@@ -297,3 +297,36 @@
   .route-planner-body { padding: 14px 15px 16px; }
   .route-planner > summary { padding: 15px; }
 }
+
+/* Giao diện tối của trang công khai */
+body.theme-dark .route-planner { background: #131d31; border-color: #233352; box-shadow: 0 14px 34px rgba(0, 0, 0, 0.36); }
+body.theme-dark .route-planner > summary { background: linear-gradient(90deg, #162238 0%, #13263a 100%); }
+body.theme-dark .route-planner[open] > summary { border-bottom-color: #233352; }
+body.theme-dark .route-planner > summary strong,
+body.theme-dark .route-card h3,
+body.theme-dark .route-weather-popup strong { color: #f3f7fd; }
+body.theme-dark .planner-chevron { background: rgba(59, 130, 246, 0.16); color: #93c5fd; }
+body.theme-dark .route-place,
+body.theme-dark .route-legend { background: #162238; border-color: #233352; }
+body.theme-dark .route-place > label,
+body.theme-dark .route-options > label { color: #d2e1f2; }
+body.theme-dark .route-address input,
+body.theme-dark .route-options select,
+body.theme-dark .route-options input { background: #0e1829; color: #f3f7fd; border-color: #2b3d5f; }
+body.theme-dark .place-tools > button { background: rgba(59, 130, 246, 0.16); color: #93c5fd; }
+body.theme-dark .place-tools > button:hover { background: rgba(59, 130, 246, 0.26); }
+body.theme-dark .place-selection, body.theme-dark .route-status,
+body.theme-dark .route-disclaimer, body.theme-dark .route-attribution,
+body.theme-dark .route-legend > span { color: #93a8c3; }
+body.theme-dark .place-selection.chosen { color: #2dd4bf; }
+body.theme-dark .place-results { background: #0e1829; border-color: #233352; }
+body.theme-dark .place-choice { color: #d2e1f2; }
+body.theme-dark .place-choice:hover { background: #192640; color: #93c5fd; }
+body.theme-dark .route-status.busy { color: #93c5fd; }
+body.theme-dark .route-status.error { color: #fb7185; }
+body.theme-dark .route-card { background: #162238; border-color: #233352; color: #f3f7fd; }
+body.theme-dark .route-card:hover:not(.unavailable) { background: #192640; }
+body.theme-dark .route-card p, body.theme-dark .route-card .route-stats span { color: #a9bdd6; }
+body.theme-dark .route-card .route-stats strong { color: #93c5fd; }
+body.theme-dark .route-card .route-reason { color: #d2e1f2; }
+body.theme-dark .route-other-choices, body.theme-dark .route-other-choices summary { color: #93c5fd; }

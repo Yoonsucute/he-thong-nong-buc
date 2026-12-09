@@ -45,7 +45,7 @@ $env:PORT = '5000'
 python backend/app.py
 ```
 
-Danh sách biến môi trường: `backend/.env.example`. Tệp này là mẫu tham khảo, không được tự nạp. Đặt `MQTT_ENABLED=0` khi chỉ cần xem dữ liệu đã lưu. Dừng máy chủ Flask cũ trước khi khởi động phiên bản mới trên cùng cổng. Xem [cấu hình MySQL Laragon](KET_NOI_LARAGON.md) cho máy đang dùng cổng 3307.
+Danh sách biến môi trường: `backend/.env.example`. Chép thành `backend/.env` để máy chủ tự nạp khi khởi động (biến đặt sẵn trong PowerShell được ưu tiên). Đặt `MQTT_ENABLED=0` khi chỉ cần xem dữ liệu đã lưu. Dừng máy chủ Flask cũ trước khi khởi động phiên bản mới trên cùng cổng. Xem [cấu hình MySQL Laragon](KET_NOI_LARAGON.md) cho máy đang dùng cổng 3307.
 
 Mở website **http://127.0.0.1:5000/**. Mặc định API và website cùng máy chủ; không cần chạy Flutter Web để xem website Bootstrap. Website tự cập nhật mỗi 15 giây và giữ lựa chọn bộ lọc khi cập nhật.
 
@@ -71,11 +71,11 @@ flutter run --dart-define=API_BASE_URL=http://192.168.1.10:5000
 
 Thay `192.168.1.10` bằng IP LAN của máy tính chạy Flask. Điện thoại thật và máy tính cần cùng mạng, máy chủ Flask lắng nghe cổng 5000. Android Emulator mặc định dùng `http://10.0.2.2:5000`; iOS Simulator dùng `http://127.0.0.1:5000`.
 
-Có thể chạm biểu tượng **Kết nối máy chủ** trên thanh trên cùng để đổi IP ngay trong ứng dụng. Địa chỉ nhập có hiệu lực trong phiên hiện tại; dùng `API_BASE_URL` để đặt mặc định khi biên dịch.
+Có thể chạm biểu tượng **Kết nối máy chủ** trên thanh trên cùng hoặc mở thẻ **Kết nối máy chủ** trong mục **Cài đặt** để đổi IP ngay trong ứng dụng. Địa chỉ nhập có hiệu lực trong phiên hiện tại; dùng `API_BASE_URL` để đặt mặc định khi biên dịch.
 
-Ứng dụng mở thẳng mục **Bản đồ**, tự căn tới các thiết bị ESP32 có vị trí. Mỗi ghim hiển thị mã thiết bị; chạm ghim để xem dữ liệu của đúng ESP32 đó. Thiết bị mất tín hiệu vẫn giữ ghim màu xám tại vị trí đã lưu trong MySQL.
+Mục **Bản đồ** tự căn tới các thiết bị ESP32 có vị trí. Mỗi ghim hiển thị mã thiết bị; chạm ghim để xem dữ liệu của đúng ESP32 đó. Thiết bị mất tín hiệu vẫn giữ ghim màu xám tại vị trí đã lưu trong MySQL.
 
-Ứng dụng có bốn mục **Điểm đo**, **Bản đồ**, **Cảnh báo** và **Thời tiết**. Kéo xuống để làm mới. Chọn điểm đo để xem chỉ số, thời gian cập nhật, lịch sử 24 giờ/7 ngày và dự báo của riêng điểm đó. Dữ liệu cũ được ghi chú khi thiết bị hoặc máy chủ mất kết nối. Số đo tự làm mới mỗi 15 giây; chi tiết trạm mỗi 30 giây.
+Ứng dụng có bốn mục **Thời tiết**, **Bản đồ**, **Cảnh báo** và **Cài đặt**, dùng trực tiếp không cần tài khoản. Danh sách điểm đo nằm dưới bản đồ, có ô tìm theo tên/mã thiết bị và lọc đang hoạt động/có cảnh báo. Kéo xuống để làm mới. Chọn điểm đo để xem chỉ số, thời gian cập nhật, lịch sử 24 giờ/7 ngày và dự báo của riêng điểm đó. Dữ liệu cũ được ghi chú khi thiết bị hoặc máy chủ mất kết nối. Số đo tự làm mới mỗi 15 giây; chi tiết trạm mỗi 30 giây.
 
 Android đã có quyền Internet và kết nối HTTP cho máy chủ nội bộ. iOS đã có mô tả quyền mạng nội bộ; lần đầu chạy cần cho phép kết nối mạng nội bộ trên điện thoại. Việc biên dịch iOS cần macOS/Xcode.
 
@@ -91,21 +91,25 @@ Ghim biểu diễn **vị trí ESP32**, không dùng GPS của điện thoại �
 
 Ví dụ MQTT trên là số đo chưa có vị trí. Khi module định vị thành công, firmware tự gửi cặp tọa độ thực cùng `location_source: "lbs"` hoặc `"gnss"`, `location_age_s` và `location_pending: false`; không thêm tọa độ mẫu vào firmware.
 
-### ESP32 + SIMCom A7680C đang dùng trong đồ án
+### ESP32 + ATGM336H + SIMCom A7680C đang dùng trong đồ án
 
-Mã hoàn chỉnh: [firmware/heatwatch_a7680/heatwatch_a7680.ino](firmware/heatwatch_a7680/heatwatch_a7680.ino), hướng dẫn ở [firmware/README.md](firmware/README.md). Giữ UART2 RX16/TX17, I2C21/22, SHT31 và OLED như mạch hiện tại.
+Mã hoàn chỉnh: [firmware/heatwatch_a7680/heatwatch_a7680.ino](firmware/heatwatch_a7680/heatwatch_a7680.ino), sơ đồ chân chi tiết ở [firmware/README.md](firmware/README.md):
+- **SIM 4G A7680C (UART2, 115200 baud):** `RX = GPIO16`, `TX = GPIO17`
+- **GPS ATGM336H (UART1, 9600 baud):** `GPS_RX = GPIO32` (nối `TXD` của GPS), `GPS_TX = GPIO33` (nối `RXD` của GPS)
+- **SHT31 (`0x44`) & OLED SSD1306 (`0x3C`):** I²C `SDA = GPIO21`, `SCL = GPIO22` (OLED chỉ hiển thị Nhiệt độ, Độ ẩm và Chỉ số nóng bức)
+- **Cảm biến mưa LM393:** `DO = GPIO25`, `AO = GPIO34`
+- **Cảm biến UV GUVA-S12SD:** `OUT = GPIO39`
+- **Cảm biến bụi Sharp GP2Y1010AU0F:** `LED = GPIO14`, `Vo = GPIO27`
 
-Firmware bổ sung `DEVICE_ID=ESP32_01`, gọi `AT+CLBS=1` và chờ kết quả bất đồng bộ `+CLBS:`; chữ `OK` ban đầu chưa phải kết quả định vị. Chỉ gửi cặp tọa độ khi định vị thành công, theo đúng thứ tự vĩ độ/kinh độ của firmware modem. Phiên bản A76XX mới dùng vĩ độ trước; có công tắc cấu hình cho firmware cũ dùng thứ tự ngược, không tự suy đoán.
-
-Gói MQTT có vị trí LBS bổ sung `location_source: "lbs"` và `location_age_s`. MySQL lưu thêm `location_source`, `location_updated_at` trong `devices` và `sensor_logs`; máy chủ tự thêm cột còn thiếu khi chạy. Dữ liệu cũ giữ nguồn chưa xác định/thời gian định vị chưa có, không được đổi thành GPS. App và website ghi rõ **vị trí ước lượng qua mạng 4G**, tách thời gian định vị khỏi thời gian đo cảm biến.
-
-Mặc định lấy LBS mỗi 120 giây, sử dụng vị trí đã lấy tối đa 10 phút. Nếu LBS lỗi hoặc chưa có tọa độ, firmware vẫn gửi số đo hợp lệ và bỏ các trường tọa độ; MySQL giữ vị trí cũ. LBS phụ thuộc SIM, đăng ký mạng, PDP/APN và dịch vụ LBS của module tại nơi sử dụng; cần kiểm tra kết quả thực từ Serial Monitor trước khi coi vị trí trên bản đồ là vị trí được module xác nhận.
+Firmware gửi gói JSON mỗi 10 giây qua MQTT (`AT+CMQTT*` chia cụm 64 byte chống tràn đệm UART), gồm số đo nhiệt ẩm, chỉ số nóng bức, UV, mưa, nồng độ bụi mịn ước tính, tọa độ GPS thực (`location_source: "gps"`, `gps_valid`, `satellites`, `location_age_s`) và khối `hw` báo sức khỏe của cả 7 module phần cứng. Khi mất khóa GPS trong nhà, máy chủ giữ tọa độ GPS hợp lệ gần nhất (`last_known`); bản tin LBS cũ (`location_source: "lbs"`) vẫn tương thích nhưng không được ghi đè vị trí GPS đã xác nhận. Khi một cảm biến môi trường báo nhiễu/hở dây (`hw.<module>.ok = false`), máy chủ lưu cảnh báo phần cứng cho trang Quản trị nhưng loại bỏ số ảo khỏi bảng lịch sử `sensor_logs`.
 
 ## 4. Dự báo và cảnh báo
 
 LSTM nhận **12 giờ dữ liệu liên tiếp của cùng một thiết bị**, gộp trung bình theo giờ, rồi xuất 5 mốc giờ tiếp theo. Khi thiếu dữ liệu, thiếu tệp mô hình hoặc không tải được TensorFlow, API trả lỗi rõ ràng và giao diện hiển thị “Chưa có dự báo”.
 
-Mô hình đi kèm được huấn luyện bằng dữ liệu mô phỏng trong `backend/ml/train_model.py`. Kết quả được gắn nhãn **mô hình thử nghiệm**; cần huấn luyện và đánh giá trên dữ liệu đo thực để sử dụng thực tế.
+Mô hình đi kèm được huấn luyện bằng `backend/ml/train_model.py` trên dữ liệu đo thực tế dạng CSV (`backend/ml/phu_hoa_tdm_45d.csv`, khoảng 45 ngày). Kết quả trên tập kiểm tra: MAE 1,90 °C, RMSE 2,52 °C, R² 0,61 (xem `backend/ml/evaluation_metrics.json` hoặc `/api/model/metrics`). Cần thêm dữ liệu từ ESP32 để mô hình chính xác hơn; `backend/ml/auto_finetune.py` huấn luyện lại định kỳ. Trên máy phát triển đã có tác vụ Windows **HeatWatch Auto Finetune** chạy `tool/auto_finetune_task.cmd` mỗi Chủ nhật 21:00 (nhật ký `backend/ml/auto_finetune.log`). Script chỉ huấn luyện khi đã qua 30 ngày và có ít nhất 17 giờ dữ liệu ESP32 liên tục, và chỉ thay mô hình khi mô hình mới có RMSE thấp hơn.
+
+App Android có **Thông báo khi đóng app** (tab Cài đặt, mặc định bật): 15 phút/lần kiểm tra `/api/alerts` tại địa chỉ máy chủ đã lưu, gộp cảnh báo của trạm thật trong 20 phút gần nhất thành 1 thông báo, tối đa 1 lần mỗi giờ trừ khi mức cảnh báo tăng. Trạm ảo không tạo thông báo.
 
 Ngưỡng đang dùng theo cấu hình đồ án: chỉ số nóng bức dưới 32 °C: “An toàn”; từ 32 °C: “Cảnh báo nóng”; từ 38 °C: “Cực kỳ nguy hiểm”. Trạng thái thiết bị đang hoạt động khi có bản đo trong 120 giây, có thể chỉnh bằng `DEVICE_ONLINE_SECONDS`.
 

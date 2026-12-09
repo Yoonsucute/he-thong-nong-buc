@@ -44,21 +44,10 @@ class UserLocationService {
     try {
       final data = await platform.locate(automatic: automatic);
       if (data?['status'] == 'success') {
-        final lat = (data!['latitude'] as num).toDouble();
-        final lon = (data['longitude'] as num).toDouble();
-        final accuracy = (data['accuracy'] as num).toDouble();
-        if (!lat.isFinite ||
-            !lon.isFinite ||
-            !accuracy.isFinite ||
-            lat.abs() > 90 ||
-            lon.abs() > 180 ||
-            accuracy < 0) {
-          return const LocationOutcome('unavailable');
-        }
-        return LocationOutcome(
-          'success',
-          UserPosition(LatLng(lat, lon), accuracy),
-        );
+        final position = parse(data!);
+        return position == null
+            ? const LocationOutcome('unavailable')
+            : LocationOutcome('success', position);
       }
       return LocationOutcome(data?['status'] as String? ?? 'unavailable');
     } on MissingPluginException {
@@ -69,4 +58,38 @@ class UserLocationService {
   }
 
   Future<void> openSettings() => platform.openSettings();
+
+  /// Tọa độ hợp lệ từ dữ liệu của máy, hoặc null.
+  static UserPosition? parse(Map<String, dynamic> data) {
+    final lat = data['latitude'], lon = data['longitude'];
+    final acc = data['accuracy'];
+    if (lat is! num || lon is! num || acc is! num) return null;
+    final latitude = lat.toDouble(), longitude = lon.toDouble();
+    final accuracy = acc.toDouble();
+    if (!latitude.isFinite ||
+        !longitude.isFinite ||
+        !accuracy.isFinite ||
+        latitude.abs() > 90 ||
+        longitude.abs() > 180 ||
+        accuracy < 0) {
+      return null;
+    }
+    return UserPosition(LatLng(latitude, longitude), accuracy);
+  }
+
+  /// Bật dẫn đường nền (vẫn nhận GPS khi tắt màn hình). false: không hỗ trợ.
+  Future<bool> startTracking(String title, String text) =>
+      platform.startTracking(title, text);
+
+  /// Tọa độ từ dẫn đường nền, khoảng 2 giây một lần.
+  Stream<UserPosition> trackedPositions() => platform
+      .trackedFixes()
+      .map(parse)
+      .where((p) => p != null)
+      .cast<UserPosition>();
+
+  Future<void> updateTracking(String title, String text) =>
+      platform.updateTracking(title, text);
+
+  Future<void> stopTracking() => platform.stopTracking();
 }

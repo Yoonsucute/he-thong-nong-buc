@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import 'package:he_thong_nong_buc/l10n/app_strings.dart';
 import 'package:he_thong_nong_buc/services/api_service.dart';
 
 http.Response jsonResponse(Object? value, [int status = 200]) => http.Response(
@@ -203,6 +205,28 @@ void main() {
       );
     },
   );
+
+  test('a slow server is reported as slow, not as a Wi-Fi problem', () async {
+    final api = ApiService(
+      baseUrl: 'http://iot.test',
+      client: MockClient((_) async => throw TimeoutException('slow')),
+    );
+    addTearDown(api.close);
+    await expectLater(
+      api.devices(),
+      throwsA(
+        isA<ApiException>().having(
+          (error) => error.message,
+          'message',
+          allOf(contains('phản hồi quá lâu'), isNot(contains('Wi-Fi'))),
+        ),
+      ),
+    );
+    expect(
+      problemInEnglish('Máy chủ phản hồi quá lâu. Vui lòng thử lại sau ít phút.'),
+      contains('taking too long'),
+    );
+  });
 
   test('rejects an object where a station list is required', () async {
     final api = ApiService(

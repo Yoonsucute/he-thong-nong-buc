@@ -353,7 +353,7 @@ class Metrics extends StatelessWidget {
                     border: Border.all(color: hw.cardBorder),
                   ),
                   child: Text(
-                    'ESP32',
+                    'Trạm',
                     style: TextStyle(
                       fontSize: 9,
                       fontWeight: FontWeight.w700,
@@ -640,25 +640,28 @@ class StationQuickView extends StatelessWidget {
                           ),
                         ),
                       ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: hw.subtleSurface,
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: hw.cardBorder),
-                        ),
-                        child: Text(
-                          station.id,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: hw.muted,
+                      // Tên riêng (ví dụ trạm ảo "Ảo 01 · Chợ Bến Thành"):
+                      // ghi thêm số trạm; tên đã là "Trạm 01" thì thôi.
+                      if (station.code != station.name)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: hw.subtleSurface,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: hw.cardBorder),
+                          ),
+                          child: Text(
+                            station.code,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: hw.muted,
+                            ),
                           ),
                         ),
-                      ),
                     ],
                   ),
                 ],

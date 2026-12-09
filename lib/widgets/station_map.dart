@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
 import '../l10n/app_strings.dart';
@@ -40,6 +41,36 @@ class StationMap extends StatefulWidget {
 
   @override
   State<StationMap> createState() => _StationMapState();
+
+  /// Bán kính vùng nhiệt: tối đa 450 m nhưng không quá nửa khoảng cách tới
+  /// trạm gần nhất, để các vùng không chồng lên nhau và mỗi chỗ trên bản đồ chỉ
+  /// mang màu của trạm gần nó nhất.
+  /// Mức nóng để tô vùng quanh trạm. Trạm mất tín hiệu (hoặc chỉ còn vị trí
+  /// đã lưu) thì tô xám: số đo cũ không còn đúng với bây giờ.
+  static int zoneLevel(Station station) =>
+      station.online && !station.isLastKnown
+      ? (station.latest?.level ?? -1)
+      : -1;
+
+  static List<double> thermalZoneRadii(
+    List<LatLng> points, {
+    double maxRadius = 450,
+    double minRadius = 10,
+  }) {
+    const distance = Distance();
+    return [
+      for (var i = 0; i < points.length; i++)
+        () {
+          var nearest = double.infinity;
+          for (var j = 0; j < points.length; j++) {
+            if (i == j) continue;
+            final meters = distance.as(LengthUnit.Meter, points[i], points[j]);
+            if (meters < nearest) nearest = meters;
+          }
+          return (nearest / 2).clamp(minRadius, maxRadius).toDouble();
+        }(),
+    ];
+  }
 }
 
 class _StationMapState extends State<StationMap> {
@@ -48,12 +79,53 @@ class _StationMapState extends State<StationMap> {
   );
   static final _modeledPattern = StrokePattern.dashed(segments: const [9, 6]);
   final _controller = MapController();
+  // Một kết nối và một bộ tải ảnh dùng suốt vòng đời bản đồ. Tắt hủy yêu cầu
+  // giữa chừng: khi bản đồ tự thu phóng lúc mở, các ô bị hủy bị kẹt trong
+  // bộ nhớ ảnh và không bao giờ hiện lại, làm nền bản đồ trống.
+  final _tileClient = http.Client();
+  late final _tiles = NetworkTileProvider(
+    httpClient: _tileClient,
+    abortObsoleteRequests: false,
+  );
   bool _ready = false;
   bool _hasFittedLocations = false;
   String? _tileError;
 
   List<Station> get _located =>
       widget.stations.where((e) => e.hasLocation).toList();
+
+  List<CircleMarker> _thermalZones() {
+    final located = _located;
+    final points = [
+      for (final station in located)
+        LatLng(station.mapLatitude!, station.mapLongitude!),
+    ];
+    final radii = StationMap.thermalZoneRadii(points);
+    return [
+      for (var i = 0; i < located.length; i++) ...[
+        CircleMarker(
+          point: points[i],
+          radius: radii[i],
+          useRadiusInMeter: true,
+          color: levelColor(
+            StationMap.zoneLevel(located[i]),
+          ).withValues(alpha: 0.18),
+          borderColor: levelColor(
+            StationMap.zoneLevel(located[i]),
+          ).withValues(alpha: 0.7),
+          borderStrokeWidth: 1.5,
+        ),
+        CircleMarker(
+          point: points[i],
+          radius: radii[i] * 0.4,
+          useRadiusInMeter: true,
+          color: levelColor(
+            StationMap.zoneLevel(located[i]),
+          ).withValues(alpha: 0.22),
+        ),
+      ],
+    ];
+  }
 
   void _focusSearch() {
     final point = widget.focusPoint;
@@ -204,6 +276,7 @@ class _StationMapState extends State<StationMap> {
   @override
   void dispose() {
     _controller.dispose();
+    _tileClient.close();
     super.dispose();
   }
 
@@ -235,6 +308,8 @@ class _StationMapState extends State<StationMap> {
                   FlutterMap(
                     mapController: _controller,
                     options: MapOptions(
+                      // Nền tối trong lúc ảnh vệ tinh đang tải, tránh ô xám sáng.
+                      backgroundColor: const Color(0xFF0B1622),
                       initialCenter: const LatLng(13, 109),
                       initialZoom: 5,
                       minZoom: 3,
@@ -262,7 +337,9 @@ class _StationMapState extends State<StationMap> {
                           urlTemplate:
                               'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
                           maxNativeZoom: 19,
-                          tileProvider: widget.tileProvider,
+                          tileProvider: widget.tileProvider ?? _tiles,
+                          // Hiện ô ngay khi tải xong, không chạy hiệu ứng mờ dần.
+                          tileDisplay: const TileDisplay.instantaneous(),
                           userAgentPackageName: 'com.example.he_thong_nong_buc',
                           errorTileCallback: (tile, error, stackTrace) {
                             if (mounted && _tileError == null) {
@@ -280,38 +357,7 @@ class _StationMapState extends State<StationMap> {
                         ),
                       PolylineLayer(polylines: _routeLines()),
                       if (_located.isNotEmpty)
-                        CircleLayer(
-                          circles: [
-                            for (final station in _located) ...[
-                              CircleMarker(
-                                point: LatLng(
-                                  station.mapLatitude!,
-                                  station.mapLongitude!,
-                                ),
-                                radius: 450,
-                                useRadiusInMeter: true,
-                                color: levelColor(
-                                  station.latest?.level ?? -1,
-                                ).withValues(alpha: 0.16),
-                                borderColor: levelColor(
-                                  station.latest?.level ?? -1,
-                                ).withValues(alpha: 0.48),
-                                borderStrokeWidth: 1.5,
-                              ),
-                              CircleMarker(
-                                point: LatLng(
-                                  station.mapLatitude!,
-                                  station.mapLongitude!,
-                                ),
-                                radius: 170,
-                                useRadiusInMeter: true,
-                                color: levelColor(
-                                  station.latest?.level ?? -1,
-                                ).withValues(alpha: 0.24),
-                              ),
-                            ],
-                          ],
-                        ),
+                        CircleLayer(circles: _thermalZones()),
                       if (widget.userPosition != null)
                         CircleLayer(
                           circles: [
@@ -349,8 +395,8 @@ class _StationMapState extends State<StationMap> {
                                 station.mapLatitude!,
                                 station.mapLongitude!,
                               ),
-                              width: 112,
-                              height: 110,
+                              width: 96,
+                              height: 82,
                               alignment: Alignment.topCenter,
                               child: _stationMarker(context, hw, s, station),
                             ),
@@ -590,17 +636,18 @@ class _StationMapState extends State<StationMap> {
       key: ValueKey('device-pin-${station.id}'),
       button: true,
       label:
-          'Thiết bị ${station.id}, ${station.name}, '
+          '${station.name}, '
           '${station.online ? 'đang kết nối' : 'vị trí đã lưu, mất tín hiệu'}, ${station.locationDescription}',
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => widget.onSelect(station),
         child: Column(
           children: [
+            // Nhãn gọn: chỉ mã thiết bị và nhiệt độ; chi tiết xem khi bấm vào.
             Container(
-              height: 70,
-              width: 112,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              height: 42,
+              width: 96,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               decoration: BoxDecoration(
                 color: hw.cardSurface,
                 borderRadius: BorderRadius.circular(13),
@@ -621,9 +668,10 @@ class _StationMapState extends State<StationMap> {
                 ],
               ),
               child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Text(
-                    station.id,
+                    station.code,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -633,37 +681,15 @@ class _StationMapState extends State<StationMap> {
                     ),
                   ),
                   Text(
-                    station.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 10, color: hw.muted),
-                  ),
-                  Text(
-                    station.locationSource == 'lbs'
-                        ? (s.isVi ? 'LBS · Ước lượng' : 'LBS · Approx')
-                        : s.locationSourceLabel(station.locationSource),
+                    station.online
+                        ? measurement(station.latest?.temperature)
+                        : (s.isVi ? 'Mất tín hiệu' : 'Offline'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 9,
-                      fontWeight: FontWeight.w600,
-                      color: hw.caution,
-                    ),
-                  ),
-                  Text(
-                    station.isLastKnown
-                        ? (s.isVi ? 'Vị trí gần nhất' : 'Last known')
-                        : station.online
-                        ? measurement(station.latest?.heatIndex)
-                        : (s.isVi
-                              ? 'Mất tín hiệu · Vị trí đã lưu'
-                              : 'Offline · Saved fix'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 9,
-                      fontWeight: FontWeight.w700,
-                      color: station.online ? pinColor : hw.offline,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: activePin ? pinColor : hw.offline,
                     ),
                   ),
                 ],

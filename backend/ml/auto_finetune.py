@@ -54,23 +54,34 @@ def main():
     parser.add_argument("--epochs", type=int, default=40, help="Số epoch tối đa (mặc định: 40).")
     parser.add_argument("--lr", type=float, default=3e-4, help="Learning rate khi fine-tune (mặc định: 3e-4).")
     parser.add_argument("--force", action="store_true", help="Ép chạy fine-tune ngay bất kể chu kỳ.")
+    parser.add_argument("--always-replace", action="store_true",
+                        help="Luôn thay mô hình, kể cả khi mô hình mới kém hơn (mặc định chỉ thay khi tốt hơn).")
     args = parser.parse_args()
 
     due, reason = should_finetune(interval_days=args.interval_days)
-    print(f"[Auto Fine-tune] Kiểm tra chu kỳ: {reason}")
+    print(f"[Auto Fine-tune] {datetime.now(LOCAL_TZ):%d/%m/%Y %H:%M} Kiểm tra chu kỳ: {reason}")
     if not due and not args.force:
         print("[Auto Fine-tune] Bỏ qua lần này. Dùng --force nếu muốn chạy ngay.")
         return
 
-    report = train_and_evaluate(
-        source=args.source,
-        device_id=args.device_id,
-        csv_path=args.csv_path,
-        epochs=args.epochs,
-        batch_size=16,
-        fine_tune=True,
-        learning_rate=args.lr,
-    )
+    try:
+        report = train_and_evaluate(
+            source=args.source,
+            device_id=args.device_id,
+            csv_path=args.csv_path,
+            epochs=args.epochs,
+            batch_size=16,
+            fine_tune=True,
+            learning_rate=args.lr,
+            keep_only_if_better=not args.always_replace,
+        )
+    except ValueError as err:
+        # Thiếu dữ liệu (vd. ESP32 chưa chạy liên tục đủ 17 giờ): bỏ qua, lần sau thử lại.
+        print(f"[Auto Fine-tune] Chưa huấn luyện được: {err}")
+        return
+    if report.get("kept_previous"):
+        print("[Auto Fine-tune] Giữ mô hình đang dùng vì mô hình mới không tốt hơn.")
+        return
     overall = (report.get("metrics") or {}).get("overall") or {}
     print(
         f"[Auto Fine-tune] Hoàn tất! MAE={overall.get('mae')} °C | "

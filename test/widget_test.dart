@@ -128,7 +128,7 @@ void phoneSize(WidgetTester tester, Size size) {
 }
 
 Future<void> showStationList(WidgetTester tester) async {
-  await tester.tap(find.text('Điểm đo').last);
+  await tester.tap(find.text('Bản đồ').last);
   await tester.pumpAndSettle();
 }
 
@@ -174,8 +174,9 @@ void main() {
     final devices = [station('LIVE', 'Trạm cập nhật trực tiếp')];
     final api = fixtureApi(devices: devices);
     addTearDown(api.close);
-    await tester.pumpWidget(MyApp(api: api, requireAuth: false, loadMapTiles: false));
+    await tester.pumpWidget(MyApp(api: api, loadMapTiles: false));
     await tester.pumpAndSettle();
+    await showStationList(tester);
     await tester.tap(find.byKey(const ValueKey('device-pin-LIVE')));
     await tester.pumpAndSettle();
     expect(find.text('Xem chi tiết'), findsOneWidget);
@@ -194,8 +195,9 @@ void main() {
       final devices = <Map<String, Object?>>[];
       final api = fixtureApi(devices: devices);
       addTearDown(api.close);
-      await tester.pumpWidget(MyApp(api: api, requireAuth: false, loadMapTiles: false));
+      await tester.pumpWidget(MyApp(api: api, loadMapTiles: false));
       await tester.pumpAndSettle();
+      await showStationList(tester);
       final pending = station('AUTO_GPS', 'AUTO_GPS', hasReading: false)
         ..['latitude'] = null
         ..['longitude'] = null
@@ -249,8 +251,8 @@ void main() {
       await tester.pump(const Duration(seconds: 15));
       await tester.pumpAndSettle();
       expect(pin, findsOneWidget);
+      // Nhãn trên bản đồ chỉ còn mã thiết bị và nhiệt độ; nguồn vị trí xem ở danh sách/chi tiết.
       expect(find.textContaining('Vị trí gần nhất'), findsWidgets);
-      expect(find.text('GPS ATGM336H'), findsWidgets);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
@@ -263,15 +265,16 @@ void main() {
       final api = fixtureApi();
       addTearDown(api.close);
       await tester.pumpWidget(
-        MyApp(api: api, requireAuth: false, autoRefresh: false, loadMapTiles: false),
+        MyApp(api: api, autoRefresh: false, loadMapTiles: false),
       );
       await tester.pumpAndSettle();
       await showStationList(tester);
       expect(find.text('HeatWatch'), findsWidgets);
       expect(find.byType(NavigationBar), findsOneWidget);
-      expect(find.text('Điểm đo'), findsWidgets);
+      expect(find.text('Thời tiết'), findsWidgets);
       expect(find.text('Bản đồ'), findsWidgets);
       expect(find.text('Cảnh báo'), findsWidgets);
+      expect(find.text('Cài đặt'), findsWidgets);
       expect(tester.takeException(), isNull);
     });
   }
@@ -285,10 +288,17 @@ void main() {
     );
     addTearDown(api.close);
     await tester.pumpWidget(
-      MyApp(api: api, requireAuth: false, autoRefresh: false, loadMapTiles: false),
+      MyApp(api: api, autoRefresh: false, loadMapTiles: false),
     );
     await tester.pumpAndSettle();
     await showStationList(tester);
+    expect(find.text('0.0 °C'), findsNothing);
+    expect(find.text('0.0 %'), findsNothing);
+    final stationRow = find.textContaining('Điểm đo mới').first;
+    await tester.ensureVisible(stationRow);
+    await tester.pumpAndSettle();
+    await tester.tap(stationRow);
+    await tester.pumpAndSettle();
     expect(find.text('0.0 °C'), findsNothing);
     expect(find.text('0.0 %'), findsNothing);
     expect(find.text('Chưa có dữ liệu'), findsWidgets);
@@ -308,8 +318,10 @@ void main() {
     );
     addTearDown(api.close);
     await tester.pumpWidget(
-      MyApp(api: api, requireAuth: false, autoRefresh: false, loadMapTiles: false),
+      MyApp(api: api, autoRefresh: false, loadMapTiles: false),
     );
+    await tester.pump();
+    await tester.tap(find.text('Bản đồ').last);
     await tester.pump();
     expect(find.byType(CircularProgressIndicator), findsWidgets);
     response.complete(respond([]));
@@ -332,17 +344,20 @@ void main() {
       );
       addTearDown(api.close);
       await tester.pumpWidget(
-        MyApp(api: api, requireAuth: false, autoRefresh: false, loadMapTiles: false),
+        MyApp(api: api, autoRefresh: false, loadMapTiles: false),
       );
       await tester.pumpAndSettle();
       await showStationList(tester);
-      await tester.ensureVisible(find.byType(TextField));
-      await tester.enterText(find.byType(TextField), 'ESP32_02');
+      final searchField = find.widgetWithIcon(TextField, Icons.search);
+      await tester.ensureVisible(searchField);
+      await tester.enterText(searchField, 'ESP32_02');
       tester.testTextInput.hide();
       await tester.pumpAndSettle();
-      expect(find.text('Trạm Bình Dương'), findsNothing);
-      await tester.ensureVisible(find.text('Trạm Thủ Đức'));
-      await tester.tap(find.text('Trạm Thủ Đức'));
+      expect(find.textContaining('Trạm Bình Dương'), findsNothing);
+      requests.clear();
+      final targetStation = find.textContaining('Trạm Thủ Đức').first;
+      await tester.ensureVisible(targetStation);
+      await tester.tap(targetStation);
       await tester.pumpAndSettle();
       expect(find.text('Dự báo 5 giờ tới'), findsOneWidget);
       expect(find.text('Lịch sử đo'), findsOneWidget);
@@ -371,9 +386,10 @@ void main() {
     final api = fixtureApi();
     addTearDown(api.close);
     await tester.pumpWidget(
-      MyApp(api: api, requireAuth: false, autoRefresh: false, loadMapTiles: false),
+      MyApp(api: api, autoRefresh: false, loadMapTiles: false),
     );
     await tester.pumpAndSettle();
+    await showStationList(tester);
     expect(
       tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
       1,
@@ -395,9 +411,10 @@ void main() {
     final api = fixtureApi(devices: [saved], requests: requests);
     addTearDown(api.close);
     await tester.pumpWidget(
-      MyApp(api: api, requireAuth: false, autoRefresh: false, loadMapTiles: false),
+      MyApp(api: api, autoRefresh: false, loadMapTiles: false),
     );
     await tester.pumpAndSettle();
+    await showStationList(tester);
 
     final pin = find.byKey(const ValueKey('device-pin-ESP32_OFFLINE'));
     expect(pin, findsOneWidget);
@@ -440,10 +457,10 @@ void main() {
       final api = fixtureApi(devices: [lbs]);
       addTearDown(api.close);
       await tester.pumpWidget(
-        MyApp(api: api, requireAuth: false, autoRefresh: false, loadMapTiles: false),
+        MyApp(api: api, autoRefresh: false, loadMapTiles: false),
       );
       await tester.pumpAndSettle();
-      expect(find.text('LBS · Ước lượng'), findsWidgets);
+      await showStationList(tester);
       final pin = find.byKey(const ValueKey('device-pin-ESP32_LBS'));
       await tester.ensureVisible(pin);
       await tester.tap(pin);
@@ -479,9 +496,10 @@ void main() {
     final api = fixtureApi(devices: [unknown]);
     addTearDown(api.close);
     await tester.pumpWidget(
-      MyApp(api: api, requireAuth: false, autoRefresh: false, loadMapTiles: false),
+      MyApp(api: api, autoRefresh: false, loadMapTiles: false),
     );
     await tester.pumpAndSettle();
+    await showStationList(tester);
     expect(find.byKey(const ValueKey('device-pin-ESP32_NO_GPS')), findsNothing);
     expect(find.textContaining('chưa có tọa độ'), findsWidgets);
     expect(tester.takeException(), isNull);
@@ -573,7 +591,7 @@ void main() {
     );
     addTearDown(api.close);
     await tester.pumpWidget(
-      MyApp(api: api, requireAuth: false, autoRefresh: false, loadMapTiles: false),
+      MyApp(api: api, autoRefresh: false, loadMapTiles: false),
     );
     await tester.pumpAndSettle();
     expect(find.textContaining('MySQL chưa sẵn sàng'), findsWidgets);
@@ -581,7 +599,8 @@ void main() {
     await tester.tap(find.text('Thử lại').first);
     await tester.pumpAndSettle();
     expect(find.textContaining('MySQL chưa sẵn sàng'), findsNothing);
-    expect(find.text('Trạm Bình Dương'), findsWidgets);
+    await showStationList(tester);
+    expect(find.textContaining('Trạm Bình Dương'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
 }

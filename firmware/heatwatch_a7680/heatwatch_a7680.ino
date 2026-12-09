@@ -26,6 +26,8 @@ const bool RAIN_REQUIRE_DO = true;
 // Cam bien UV GUVA-S12SD
 #define UV_PIN 39
 const int UV_NOISE_FLOOR_MV = 50;
+// ADC ESP32 suy hao 6dB: dau vao ~0V van doc ra ~142 mV (dao dong 0). Khong phai tia UV that.
+const int UV_ADC_FLOOR_MV = 160;
 const int UV_MAX_VALID_MV = 1200;
 
 // Cam bien bui Sharp GP2Y1010AU0F (da do kiem tren mach that 12/2026):
@@ -60,6 +62,10 @@ const char* MQTT_HOST = "broker.emqx.io";
 const int MQTT_PORT = 1883;
 const char* MQTT_CLIENT_ID = "HeatIndexESP32_Tien01";
 const char* MQTT_TOPIC = "iot/heatindex/tien01/data";
+// Broker rieng co tai khoan: dien ca hai (giong MQTT_USERNAME/MQTT_PASSWORD trong backend/.env).
+// De trong = ket noi khong mat khau nhu broker cong cong.
+const char* MQTT_USER = "";
+const char* MQTT_PASS = "";
 
 const char* MOBILE_APN = "";
 const int PDP_CID = 1;
@@ -105,6 +111,7 @@ float heatIndex = 0;
 float uvIndex = 0;
 int uvMilliVolts = 0;
 int uvSpreadMv = 0;
+bool uvAtFloor = false;
 int rainAO = 4095;
 int rainSpread = 0;
 bool rainDoLow = false;
@@ -459,6 +466,9 @@ bool connectMQTT() {
   if (!reply.ok || reply.error) return false;
   command = String("AT+CMQTTCONNECT=0,\"tcp://") + MQTT_HOST + ":" +
       MQTT_PORT + "\",60,1";
+  if (strlen(MQTT_USER) > 0) {
+    command += String(",\"") + MQTT_USER + "\",\"" + MQTT_PASS + "\"";
+  }
   unsigned long lossesBeforeConnect = mqttLossCount;
   reply = sendAT(command, 15000, "+CMQTTCONNECT:");
   mqttOK = clientCodeSuccess(reply, "+CMQTTCONNECT:") &&
@@ -537,7 +547,8 @@ bool publishMQTT() {
   payload += String(",\"uv\":{\"ok\":") + (uvHealthy ? "true" : "false")
       + ",\"index\":" + jsonFloat(uvIndex, 1)
       + ",\"mv\":" + String(uvMilliVolts)
-      + ",\"spread_mv\":" + String(uvSpreadMv) + "}";
+      + ",\"spread_mv\":" + String(uvSpreadMv)
+      + ",\"floor\":" + String(uvAtFloor ? "true" : "false") + "}";
   payload += String(",\"rain\":{\"ok\":") + (rainHealthy ? "true" : "false")
       + ",\"raining\":" + (rainDetected ? "true" : "false")
       + ",\"ao\":" + String(rainAO)
@@ -664,7 +675,9 @@ void readSensors() {
     else uvFiltered += 0.25f * (uvStats.median - uvFiltered);
   }
   uvMilliVolts = (uvFiltered < 0) ? 0 : (int)uvFiltered;
-  if (uvMilliVolts < UV_NOISE_FLOOR_MV) {
+  // Cham san ADC (dao dong 0): chan UV ~0V -> dem/bi che/mat nguon, khong doi thanh UV ~1.4
+  uvAtFloor = uvSampleValid && uvStats.spread == 0 && uvMilliVolts <= UV_ADC_FLOOR_MV;
+  if (uvAtFloor || uvMilliVolts < UV_NOISE_FLOOR_MV) {
     uvIndex = 0.0f;
   } else {
     uvIndex = roundf((uvMilliVolts / 100.0f) * 10.0f) / 10.0f;
@@ -714,8 +727,8 @@ void readSensors() {
   // Xung LED phai lam Vo cao hon nen (LED tat); ~0 mV khi xung = ho day Vo / LED khong nhay.
   // >= ~3100 mV la cham dinh thang do ADC (bui/khoi rat day hoac thieu cau chia ap).
   dustSpread = dustMax - dustMin;
-  // Da test thuc te: khong khi sach Vo ~0 V, co bui/khoi thi so nhay len -> luon bao OK.
-  dustHealthy = true;
+  // Khong khi sach Vo ~0.1-0.9V -> OK; bao loi neu ADC cham dinh bao hoa (>=3150mV) hoac nhieu manh (>1200mV).
+  dustHealthy = (dustRaw < 3150) && (dustSpread <= 1200);
   // Dien ap Vo cua cam bien (quy doi qua cau chia ap)
   dustVoltage = (dustRaw / 1000.0f) / DUST_DIVIDER_RATIO;
   dustDensity = max(0.0f, (dustVoltage - DUST_ZERO_VOLTAGE) * DUST_SENSITIVITY);

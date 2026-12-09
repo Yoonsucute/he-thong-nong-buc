@@ -9,7 +9,6 @@ import '../l10n/app_strings.dart';
 import '../models/sensor.dart';
 import '../models/weather.dart';
 import '../services/api_service.dart';
-import '../services/auth_controller.dart';
 import '../services/user_location_service.dart';
 import '../theme/app_theme.dart';
 import 'dashboard_widgets.dart';
@@ -33,7 +32,7 @@ class WeatherPanel extends StatefulWidget {
   final VoidCallback? onLocationCleared;
 
   @override
-  State<WeatherPanel> createState() => _WeatherPanelState();
+  State<WeatherPanel> createState() => WeatherPanelState();
 }
 
 class _SavedPlace {
@@ -67,7 +66,7 @@ class _SavedPlace {
   );
 }
 
-class _WeatherPanelState extends State<WeatherPanel> {
+class WeatherPanelState extends State<WeatherPanel> {
   static const _city = LatLng(10.78, 106.70);
   static const _recentPlacesKey = 'heatwatch_recent_weather_places_v1';
   Timer? _timer;
@@ -79,33 +78,8 @@ class _WeatherPanelState extends State<WeatherPanel> {
   int _forecastRevision = 0;
   Map<String, dynamic>? _env;
 
-  /// Chế độ cảnh báo theo tuổi (bật trong Cài đặt, mặc định tắt).
-  bool _ageMode = false;
-
-  /// Tuổi của chính người dùng (từ năm sinh trong tài khoản).
-  int? _selfAge;
-
-  /// Xem hộ người khác: người dùng tự nhập tuổi, chỉ xem tạm, không lưu vào tài khoản.
-  bool _forOther = false;
-  int? _otherAge;
-  String? _otherAgeError;
-  final _otherAgeCtrl = TextEditingController();
-
-  /// Tuổi gửi lên máy chủ; null = cảnh báo chuẩn.
-  int? get _alertAge => _ageMode ? (_otherAge ?? _selfAge) : null;
-
-  void _readAccountAge(AuthController? auth) {
-    final user = auth?.currentUser;
-    _ageMode = user?.ageAlertsEnabled ?? false;
-    _selfAge = user?.age;
-    if (!_ageMode) {
-      _forOther = false;
-      _otherAge = null;
-      _otherAgeError = null;
-    }
-  }
-
   int _envRevision = 0;
+  String? _envKey;
   UserPosition? _user;
   final _searchCtrl = TextEditingController();
   bool _searching = false;
@@ -143,6 +117,14 @@ class _WeatherPanelState extends State<WeatherPanel> {
         widget.stations.firstOrNull;
   }
 
+  /// Số đo trạm chỉ coi là "hiện tại" khi trạm đang kết nối (máy chủ báo
+  /// `is_online` theo lần gửi gần nhất). Trạm mất kết nối thì dùng Open-Meteo,
+  /// số đo cũ chỉ hiện khi không có gì khác và ghi rõ là số cũ.
+  Reading? get _freshReading {
+    final station = _station;
+    return station != null && station.online ? station.latest : null;
+  }
+
   LatLng get _point {
     if (_selectedPlace != null) return _selectedPlace!.point;
     final location = _station?.location;
@@ -157,7 +139,8 @@ class _WeatherPanelState extends State<WeatherPanel> {
     if (_user != null) return s.yourArea;
     final station = _station;
     if (station == null || !station.hasLocation) return s.defaultCity;
-    final isRawCode = station.name.toUpperCase().startsWith('ESP32');
+    // Trạm chưa đặt tên riêng ("Trạm 01"): ghi khu vực, không ghi tên trạm.
+    final isRawCode = station.name == station.code;
     if (station.online) {
       return isRawCode
           ? (s.isVi ? 'Khu vực hiện tại' : 'Current area')
@@ -167,18 +150,8 @@ class _WeatherPanelState extends State<WeatherPanel> {
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // Theo dõi tài khoản: gạt công tắc tuổi/đổi năm sinh -> tải lại cảnh báo.
-    final before = _alertAge;
-    _readAccountAge(AuthScope.maybeOf(context));
-    if (before != _alertAge && _env != null) unawaited(_loadEnvironment());
-  }
-
-  @override
   void initState() {
     super.initState();
-    _readAccountAge(AuthScope.read(context));
     unawaited(_restoreRecentPlaces());
     unawaited(_load());
     unawaited(_loadForecast());
@@ -192,23 +165,17 @@ class _WeatherPanelState extends State<WeatherPanel> {
     }
   }
 
-  /// Địa điểm gần đây lưu riêng theo từng tài khoản (trong MySQL qua máy chủ).
-  /// Không có tài khoản (chế độ chạy thử) thì lưu tạm trên máy.
+  /// Địa điểm gần đây lưu trên máy của người dùng (app không cần đăng nhập).
   Future<void> _restoreRecentPlaces() async {
-    final auth = AuthScope.read(context);
     List<dynamic>? decoded;
-    if (auth?.currentUser != null) {
-      decoded = auth!.currentUser!.recentPlaces;
-    } else {
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        final raw = prefs.getString(_recentPlacesKey);
-        if (raw != null && raw.isNotEmpty) {
-          final value = jsonDecode(raw);
-          if (value is List) decoded = value;
-        }
-      } catch (_) {}
-    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_recentPlacesKey);
+      if (raw != null && raw.isNotEmpty) {
+        final value = jsonDecode(raw);
+        if (value is List) decoded = value;
+      }
+    } catch (_) {}
     if (decoded == null) return;
     final items = <_SavedPlace>[];
     for (final entry in decoded) {
@@ -226,18 +193,13 @@ class _WeatherPanelState extends State<WeatherPanel> {
 
   Future<void> _saveRecentPlaces(List<_SavedPlace> places) async {
     final encoded = places.map((p) => p.toJson()).toList();
-    final auth = AuthScope.read(context);
-    if (auth?.currentUser != null) {
-      await auth!.saveRecentPlaces(encoded);
-      return;
-    }
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_recentPlacesKey, jsonEncode(encoded));
     } catch (_) {}
   }
 
-  Future<void> _searchAddress(AppStrings s) async {
+  Future<void> _searchAddress(AppStrings s, {bool autoPick = false}) async {
     final query = _searchCtrl.text.trim();
     if (query.length < 3) {
       setState(() {
@@ -281,7 +243,7 @@ class _WeatherPanelState extends State<WeatherPanel> {
         });
         return;
       }
-      if (matches.length == 1) {
+      if (matches.length == 1 || autoPick) {
         setState(() => _searching = false);
         _selectPlace(matches.first);
         return;
@@ -297,6 +259,61 @@ class _WeatherPanelState extends State<WeatherPanel> {
         _searchError = '$error';
       });
     }
+  }
+
+  /// Trợ lý giọng nói: xem thời tiết ở [place] (tự chọn kết quả khớp nhất),
+  /// hoặc ở chỗ người dùng khi [place] rỗng. Trả về lỗi nếu không tìm thấy.
+  /// Xong thì chờ tải thời tiết xong để trợ lý đọc được kết quả ([voiceSummary]).
+  Future<String?> showWeatherFor(String place) async {
+    if (place.trim().isEmpty) {
+      final failedText = AppStrings.of(context).locationUnavailable;
+      await _useLocation();
+      if (_locationFailed) return failedText;
+    } else {
+      _searchCtrl.text = place.trim();
+      await _searchAddress(AppStrings.of(context), autoPick: true);
+      if (_searchError != null) return _searchError;
+    }
+    final deadline = DateTime.now().add(ApiService.openMeteoTimeout);
+    while (mounted && _busy && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    if (!mounted) return null;
+    // Lần tải mới cho câu hỏi này lỗi hoặc chưa xong: báo lỗi, không đọc số
+    // cũ đang hiện trên màn hình.
+    if (_error != null) return _error;
+    if (_busy || _data == null) {
+      return AppStrings.of(context).isVi
+          ? 'Máy chủ phản hồi quá lâu. Vui lòng thử lại sau ít phút.'
+          : 'The server took too long. Please try again in a moment.';
+    }
+    return null;
+  }
+
+  /// Câu tóm tắt thời tiết đang hiện, để trợ lý đọc lên; null nếu chưa có số.
+  String? voiceSummary({required bool english}) {
+    final current = _data?.current;
+    final reading = _freshReading;
+    final temperature = reading?.temperature ?? current?.temperature;
+    if (temperature == null) return null;
+    return weatherSpeech(
+      // Đọc tên ngắn ("Huế"), không đọc cả tỉnh, nước.
+      place: _selectedPlace?.label.split(',').first.trim(),
+      temperature: temperature,
+      humidity: reading?.humidity ?? current?.humidity,
+      heatIndex:
+          reading?.heatIndex ??
+          computeHeatIndex(current?.temperature, current?.humidity),
+      rainChance: current?.rainProbability,
+      description: english
+          ? null
+          : skyNow(current, reading, english: false).description,
+      // Giờ của số liệu: trạm ESP32 vừa đo, hoặc giờ hiện tại của mô hình.
+      at: reading != null
+          ? displayTime(reading.createdAt, date: false)
+          : current?.time,
+      english: english,
+    );
   }
 
   void _selectPlace(_SavedPlace place) {
@@ -317,7 +334,7 @@ class _WeatherPanelState extends State<WeatherPanel> {
     widget.onLocationSelected?.call(place.point, place.shortLabel);
     unawaited(_load(force: true));
     unawaited(_loadForecast(force: true));
-    unawaited(_loadEnvironment());
+    unawaited(_loadEnvironment(fresh: true));
   }
 
   void _removeRecentPlace(_SavedPlace place) {
@@ -354,16 +371,26 @@ class _WeatherPanelState extends State<WeatherPanel> {
     }
   }
 
-  Future<void> _loadEnvironment() async {
+  /// [fresh]: người dùng vừa hỏi hoặc chọn nơi, lấy số mới từ máy chủ.
+  Future<void> _loadEnvironment({bool fresh = false}) async {
     final revision = ++_envRevision;
+    final point = _point;
+    final key =
+        '${point.latitude.toStringAsFixed(2)},${point.longitude.toStringAsFixed(2)}';
+    // Đổi nơi xem: bỏ số liệu môi trường của nơi cũ ngay, không để nó nằm
+    // dưới tên nơi mới khi tải lỗi.
+    if (key != _envKey && _env != null) setState(() => _env = null);
     try {
       final env = await widget.api.environment(
-        _point,
-        age: _alertAge,
-        heatIndex: _station?.latest?.heatIndex,
+        point,
+        heatIndex: _freshReading?.heatIndex,
+        fresh: fresh,
       );
       if (mounted && revision == _envRevision) {
-        setState(() => _env = env);
+        setState(() {
+          _env = env;
+          _envKey = key;
+        });
       }
     } catch (_) {
       // Giữ im lặng nếu backend hoặc mạng chưa hỗ trợ /api/environment.
@@ -374,7 +401,6 @@ class _WeatherPanelState extends State<WeatherPanel> {
   void dispose() {
     _timer?.cancel();
     _searchCtrl.dispose();
-    _otherAgeCtrl.dispose();
     super.dispose();
   }
 
@@ -421,7 +447,8 @@ class _WeatherPanelState extends State<WeatherPanel> {
       _error = null;
     });
     try {
-      final data = await widget.api.weather(point);
+      // Bấm làm mới, chọn nơi, hỏi trợ lý: lấy số mới, không dùng số đã lưu.
+      final data = await widget.api.weather(point, fresh: force);
       if (mounted && revision == _revision) setState(() => _data = data);
     } catch (error) {
       if (mounted && revision == _revision) setState(() => _error = '$error');
@@ -449,7 +476,7 @@ class _WeatherPanelState extends State<WeatherPanel> {
     widget.onLocationCleared?.call();
     await _load(force: true);
     unawaited(_loadForecast(force: true));
-    unawaited(_loadEnvironment());
+    unawaited(_loadEnvironment(fresh: true));
   }
 
   @override
@@ -457,7 +484,9 @@ class _WeatherPanelState extends State<WeatherPanel> {
     final s = AppStrings.of(context);
     final hw = HeatWatchColors.of(context);
     final data = _data;
-    final espReading = _station?.latest;
+    final espReading = _freshReading;
+    // Chưa có Open-Meteo mà trạm chỉ có số cũ: vẫn hiện nhưng ghi rõ là số cũ.
+    final shownReading = espReading ?? (data == null ? _station?.latest : null);
     final locationLabel = _locationLabel(s);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -478,9 +507,9 @@ class _WeatherPanelState extends State<WeatherPanel> {
                 Text(
                   espReading != null
                       ? (s.isVi
-                            ? 'Số đo trực tiếp từ ESP32 · Mưa & môi trường từ Open-Meteo'
-                            : 'Live ESP32 sensor · Rain & environment from Open-Meteo')
-                      : s.weatherHeader,
+                            ? 'Số đo trực tiếp từ trạm · Mưa & môi trường từ ${_data?.source ?? 'Open-Meteo'}'
+                            : 'Live station sensor · Rain & environment from ${_data?.source ?? 'Open-Meteo'}')
+                      : s.weatherHeaderFrom(_data?.source ?? 'Open-Meteo'),
                   style: TextStyle(fontSize: 13, color: hw.muted),
                 ),
               ],
@@ -647,6 +676,8 @@ class _WeatherPanelState extends State<WeatherPanel> {
                   : () {
                       setState(() => _user = null);
                       unawaited(_load());
+                      unawaited(_loadForecast());
+                      unawaited(_loadEnvironment());
                     },
               icon: Icon(
                 _user == null ? Icons.my_location : Icons.sensors,
@@ -670,6 +701,45 @@ class _WeatherPanelState extends State<WeatherPanel> {
               icon: const Icon(Icons.refresh, size: 18),
               label: Text(s.refreshWeather),
             ),
+            if (widget.stations.length > 1 &&
+                _selectedPlace == null &&
+                _user == null)
+              DropdownButtonHideUnderline(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    color: hw.cardSurface,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: hw.cardBorder),
+                  ),
+                  child: DropdownButton<String>(
+                    value: _station?.id,
+                    isDense: true,
+                    borderRadius: BorderRadius.circular(14),
+                    items: [
+                      for (final st in widget.stations)
+                        DropdownMenuItem<String>(
+                          value: st.id,
+                          child: Text(
+                            st.name,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: hw.ink,
+                            ),
+                          ),
+                        ),
+                    ],
+                    onChanged: (nextId) {
+                      if (nextId == null || nextId == _station?.id) return;
+                      setState(() => _stationId = nextId);
+                      unawaited(_load(force: true));
+                      unawaited(_loadForecast(force: true));
+                      unawaited(_loadEnvironment());
+                    },
+                  ),
+                ),
+              ),
           ],
         ),
         const SizedBox(height: 12),
@@ -688,7 +758,7 @@ class _WeatherPanelState extends State<WeatherPanel> {
               onRetry: () => _load(force: true),
             ),
           ),
-        if (data == null && espReading == null)
+        if (data == null && shownReading == null)
           _forecastCard(context, hw, s)
         else
           LayoutBuilder(
@@ -697,8 +767,9 @@ class _WeatherPanelState extends State<WeatherPanel> {
                 hw,
                 s,
                 data?.current,
-                espReading,
+                shownReading,
                 locationLabel,
+                stale: espReading == null,
               );
               final hourly = _forecastCard(context, hw, s);
               if (constraints.maxWidth < 680) {
@@ -730,16 +801,24 @@ class _WeatherPanelState extends State<WeatherPanel> {
     AppStrings s,
     CurrentWeather? current,
     Reading? espReading,
-    String locationLabel,
-  ) {
+    String locationLabel, {
+    bool stale = false,
+  }) {
     final temp = espReading?.temperature ?? current?.temperature;
     final humidity = espReading?.humidity ?? current?.humidity;
-    final heatIndex = espReading?.heatIndex;
-    final iconCode = current?.icon ?? '';
-    final description = current?.description.isNotEmpty == true
-        ? current!.description
-        : '';
-    final updatedText = espReading != null
+    final heatIndex =
+        espReading?.heatIndex ??
+        computeHeatIndex(current?.temperature, current?.humidity);
+    final oldReading = stale && espReading != null;
+    final sky = skyNow(current, espReading, english: !s.isVi);
+    final iconCode = sky.icon;
+    final description = sky.description;
+    final updatedText = oldReading
+        ? s.staleReadingAt(
+            _station?.name ?? '',
+            displayTime(espReading.createdAt),
+          )
+        : espReading != null
         ? (s.isVi
               ? 'Cập nhật lúc ${displayTime(espReading.createdAt, date: false)}'
               : 'Updated ${displayTime(espReading.createdAt, date: false)}')
@@ -761,9 +840,13 @@ class _WeatherPanelState extends State<WeatherPanel> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        s.currentLabel.toUpperCase(),
-                        style: const TextStyle(
-                          color: Color(0xFFCDE5FF),
+                        (oldReading ? s.staleReadingLabel : s.currentLabel)
+                            .toUpperCase(),
+                        key: const ValueKey('weather-current-label'),
+                        style: TextStyle(
+                          color: oldReading
+                              ? const Color(0xFFFDE68A)
+                              : const Color(0xFFCDE5FF),
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
                           letterSpacing: 1,
@@ -1061,217 +1144,6 @@ class _WeatherPanelState extends State<WeatherPanel> {
     );
   }
 
-  static String _groupForAge(int age, bool isVi) {
-    if (age < 18) return isVi ? 'dưới 18' : 'under 18';
-    if (age <= 35) return '18–35';
-    if (age <= 50) return '36–50';
-    if (age <= 60) return '51–60';
-    return isVi ? 'trên 60' : 'over 60';
-  }
-
-  void _selectForMe() {
-    if (!_forOther) return;
-    setState(() {
-      _forOther = false;
-      _otherAge = null;
-      _otherAgeError = null;
-    });
-    unawaited(_loadEnvironment());
-  }
-
-  void _applyOtherAge(AppStrings s) {
-    final age = int.tryParse(_otherAgeCtrl.text.trim());
-    if (age == null || age < 1 || age > 120) {
-      setState(
-        () => _otherAgeError = s.isVi
-            ? 'Nhập tuổi hợp lệ từ 1 đến 120.'
-            : 'Enter a valid age (1–120).',
-      );
-      return;
-    }
-    FocusScope.of(context).unfocus();
-    setState(() {
-      _otherAgeError = null;
-      _otherAge = age;
-    });
-    unawaited(_loadEnvironment());
-  }
-
-  Widget _ageModeTab(
-    HeatWatchColors hw, {
-    required String label,
-    required IconData icon,
-    required bool selected,
-    required VoidCallback onTap,
-  }) => Expanded(
-    child: InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
-        decoration: BoxDecoration(
-          gradient: selected
-              ? LinearGradient(colors: [hw.blue, hw.turquoise])
-              : null,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 15, color: selected ? Colors.white : hw.ink),
-            const SizedBox(width: 5),
-            Flexible(
-              child: Text(
-                label,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: selected ? Colors.white : hw.ink,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
-
-  /// Khu vực chọn đối tượng cảnh báo trong khung "Môi trường & Cảnh báo cá nhân hóa".
-  Widget _ageTargetSection(
-    HeatWatchColors hw,
-    AppStrings s,
-    Map<String, dynamic> thresholds,
-  ) {
-    final String status;
-    if (_forOther) {
-      status = _otherAge == null
-          ? (s.isVi
-                ? 'Nhập tuổi người cần xem rồi bấm Xem.'
-                : 'Enter their age, then tap View.')
-          : (s.isVi
-                ? 'Đang cảnh báo cho người $_otherAge tuổi (nhóm ${_groupForAge(_otherAge!, true)})'
-                : 'Alerts for a $_otherAge-year-old (${_groupForAge(_otherAge!, false)})');
-    } else if (_selfAge == null) {
-      status = s.isVi
-          ? 'Chưa có năm sinh: thêm trong Cài đặt › Sửa hồ sơ (đang dùng cảnh báo chuẩn).'
-          : 'No birth year yet: add it in Settings › Edit (standard alerts).';
-    } else {
-      status = s.isVi
-          ? 'Đang cảnh báo cho bạn: $_selfAge tuổi (nhóm ${_groupForAge(_selfAge!, true)})'
-          : 'Alerts for you: $_selfAge (${_groupForAge(_selfAge!, false)})';
-    }
-    final showLimits =
-        _alertAge != null &&
-        !(_forOther && _otherAge == null) &&
-        thresholds['caution'] is num &&
-        thresholds['danger'] is num;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          s.isVi ? 'CẢNH BÁO CHO AI?' : 'ALERTS FOR',
-          style: TextStyle(
-            fontSize: 10.5,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 0.8,
-            color: hw.muted,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Container(
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: hw.subtleSurface,
-            borderRadius: BorderRadius.circular(13),
-            border: Border.all(color: hw.cardBorder),
-          ),
-          child: Row(
-            children: [
-              _ageModeTab(
-                hw,
-                label: s.isVi ? 'Cho tôi' : 'For me',
-                icon: Icons.person_rounded,
-                selected: !_forOther,
-                onTap: _selectForMe,
-              ),
-              _ageModeTab(
-                hw,
-                label: s.isVi ? 'Xem hộ người khác' : 'Someone else',
-                icon: Icons.family_restroom_rounded,
-                selected: _forOther,
-                onTap: () => setState(() => _forOther = true),
-              ),
-            ],
-          ),
-        ),
-        if (_forOther) ...[
-          const SizedBox(height: 10),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _otherAgeCtrl,
-                  keyboardType: TextInputType.number,
-                  maxLength: 3,
-                  textInputAction: TextInputAction.done,
-                  onSubmitted: (_) => _applyOtherAge(s),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    counterText: '',
-                    labelText: s.isVi ? 'Nhập tuổi' : 'Age',
-                    hintText: s.isVi ? 'vd: 70' : 'e.g. 70',
-                    prefixIcon: const Icon(Icons.cake_outlined, size: 20),
-                    errorText: _otherAgeError,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              SizedBox(
-                height: 48,
-                child: FilledButton(
-                  onPressed: () => _applyOtherAge(s),
-                  child: Text(s.isVi ? 'Xem' : 'View'),
-                ),
-              ),
-            ],
-          ),
-        ],
-        const SizedBox(height: 8),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Text(
-                status,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                  color: hw.muted,
-                ),
-              ),
-            ),
-            if (showLimits) ...[
-              const SizedBox(width: 8),
-              Text(
-                s.isVi
-                    ? 'Ngưỡng: ${(thresholds['caution'] as num).toStringAsFixed(1)}° / ${(thresholds['danger'] as num).toStringAsFixed(0)}°C'
-                    : 'Limits: ${(thresholds['caution'] as num).toStringAsFixed(1)}° / ${(thresholds['danger'] as num).toStringAsFixed(0)}°C',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: hw.muted,
-                ),
-              ),
-            ],
-          ],
-        ),
-      ],
-    );
-  }
-
   Widget _environmentAdvisoryCard(
     BuildContext context,
     HeatWatchColors hw,
@@ -1283,19 +1155,27 @@ class _WeatherPanelState extends State<WeatherPanel> {
         ? Map<String, dynamic>.from(env['uv'] as Map)
         : const <String, dynamic>{};
     final uvLevel = uvMap['level']?.toString() ?? 'unknown';
-    final uvLabel = uvMap['label']?.toString() ?? '—';
+    // Máy chủ chỉ viết nhãn tiếng Việt: tiếng Anh thì dịch theo mức.
+    final uvLabel = s.isVi
+        ? uvMap['label']?.toString() ?? '—'
+        : englishUvLabel(uvLevel);
 
     final pm25 = env['pm2_5'];
     final airMap = env['air_quality'] is Map
         ? Map<String, dynamic>.from(env['air_quality'] as Map)
         : const <String, dynamic>{};
     final airLevel = airMap['level']?.toString() ?? 'unknown';
-    final airLabel = airMap['label']?.toString() ?? '—';
+    final airLabel = s.isVi
+        ? airMap['label']?.toString() ?? '—'
+        : englishAirLabel(airLevel);
 
     final rainMm = env['rain_mm'];
     final rainProb = env['rain_probability'];
-    final isRainingNow =
-        (rainMm is num && rainMm > 0.1) || env['is_raining'] == true;
+    // Cảm biến mưa của trạm gần đó là số đo thật: có nó thì theo nó, không
+    // để lượng mưa mô hình (Open-Meteo) nói "có mưa" khi trạm thấy khô.
+    final isRainingNow = env['rain_source'] == 'esp32'
+        ? env['is_raining'] == true
+        : (rainMm is num && rainMm > 0.1) || env['is_raining'] == true;
     final rainBadgeText = isRainingNow
         ? (s.isVi ? 'Đang mưa tại chỗ' : 'Raining now')
         : (s.isVi
@@ -1308,10 +1188,18 @@ class _WeatherPanelState extends State<WeatherPanel> {
         ? Map<String, dynamic>.from(env['advisory'] as Map)
         : const <String, dynamic>{};
     final overallLevel = advisory['overall_level']?.toString() ?? 'normal';
-    final thresholds = advisory['heat_thresholds'] is Map
-        ? Map<String, dynamic>.from(advisory['heat_thresholds'] as Map)
-        : const <String, dynamic>{};
-    final recs = (advisory['recommendations'] is List)
+    final recs = !s.isVi
+        ? englishAdvice(
+            uvIndex: uv is num ? uv : null,
+            uvLevel: uvLevel,
+            heatIndex: env['heat_index'] is num
+                ? env['heat_index'] as num
+                : null,
+            pm25: pm25 is num ? pm25 : null,
+            airLevel: airLevel,
+            raining: advisory['is_raining'] == true,
+          )
+        : (advisory['recommendations'] is List)
         ? (advisory['recommendations'] as List).map((e) => '$e').toList()
         : const <String>[];
 
@@ -1334,10 +1222,28 @@ class _WeatherPanelState extends State<WeatherPanel> {
       _ => s.isVi ? 'Ổn định' : 'Safe',
     };
 
+    // UV/mưa đo tại trạm ESP32 gần đó (≤ 2 km) được ưu tiên hơn Open-Meteo.
+    final sensor = env['sensor'] is Map
+        ? Map<String, dynamic>.from(env['sensor'] as Map)
+        : null;
+    final uvFromStation = env['uv_source'] == 'esp32';
+    final rainFromStation = env['rain_source'] == 'esp32';
+    final sensorNote = sensor == null || !(uvFromStation || rainFromStation)
+        ? null
+        : s.isVi
+        ? '${uvFromStation && rainFromStation ? 'UV và mưa' : (uvFromStation ? 'UV' : 'Mưa')} '
+              'đo tại ${stationLabel('${sensor['station_name'] ?? sensor['station_id']}')} '
+              '(cách ${sensor['distance_km']} km); còn lại theo Open-Meteo.'
+        : '${uvFromStation && rainFromStation ? 'UV and rain' : (uvFromStation ? 'UV' : 'Rain')} '
+              'measured at ${stationLabel('${sensor['station_name'] ?? sensor['station_id']}')} '
+              '(${sensor['distance_km']} km away); the rest from Open-Meteo.';
+
     final uvTile = _envStatusTile(
       hw,
       icon: Icons.wb_sunny_rounded,
-      title: 'CHỈ SỐ UV',
+      title: uvFromStation
+          ? (s.isVi ? 'UV TẠI TRẠM' : 'STATION UV')
+          : (s.isVi ? 'CHỈ SỐ UV' : 'UV INDEX'),
       value: uv == null ? '—' : (uv as num).toStringAsFixed(1),
       badge: uvLabel,
       accent: levelColor(uvLevel),
@@ -1345,7 +1251,7 @@ class _WeatherPanelState extends State<WeatherPanel> {
     final pmTile = _envStatusTile(
       hw,
       icon: Icons.air_rounded,
-      title: 'BỤI MỊN PM2.5',
+      title: s.isVi ? 'BỤI MỊN PM2.5' : 'PM2.5 DUST',
       value: pm25 == null ? '—' : '${(pm25 as num).toStringAsFixed(1)} µg/m³',
       badge: airLabel,
       accent: levelColor(airLevel),
@@ -1353,7 +1259,9 @@ class _WeatherPanelState extends State<WeatherPanel> {
     final rainTile = _envStatusTile(
       hw,
       icon: isRainingNow ? Icons.umbrella_rounded : Icons.water_drop_rounded,
-      title: s.isVi ? 'MƯA TẠI CHỖ' : 'LOCAL RAIN',
+      title: rainFromStation
+          ? (s.isVi ? 'MƯA TẠI TRẠM' : 'STATION RAIN')
+          : (s.isVi ? 'MƯA TẠI CHỖ' : 'LOCAL RAIN'),
       value: isRainingNow
           ? (s.isVi ? 'Có mưa' : 'Raining')
           : (s.isVi ? 'Không mưa' : 'No rain'),
@@ -1390,8 +1298,8 @@ class _WeatherPanelState extends State<WeatherPanel> {
                   children: [
                     Text(
                       s.isVi
-                          ? 'Môi trường & Cảnh báo cá nhân hóa'
-                          : 'Environment & Personal Advisory',
+                          ? 'Môi trường & Cảnh báo sức khỏe'
+                          : 'Environment & Health Advisory',
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: 2),
@@ -1461,9 +1369,22 @@ class _WeatherPanelState extends State<WeatherPanel> {
               );
             },
           ),
+          if (sensorNote != null) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Icon(Icons.sensors_rounded, size: 14, color: hw.muted),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    sensorNote,
+                    style: TextStyle(fontSize: 11.5, color: hw.muted),
+                  ),
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: 16),
-          // Chỉ hiện khi người dùng đã bật "Cảnh báo theo độ tuổi" trong Cài đặt.
-          if (_ageMode) _ageTargetSection(hw, s, thresholds),
           // Khung khuyến nghị sức khỏe sạch đẹp
           if (recs.isNotEmpty) ...[
             const SizedBox(height: 12),
@@ -1609,4 +1530,157 @@ class _WeatherPanelState extends State<WeatherPanel> {
     'snow' => Icons.ac_unit,
     _ => Icons.help_outline,
   };
+}
+
+/// Câu đọc thời tiết: nhiệt độ, độ ẩm, chỉ số nóng bức, khả năng mưa và lời
+/// khuyên ngắn. [place] null là chỗ người dùng đang đứng.
+/// Trời đang thế nào: theo Open-Meteo/MET Norway, nhưng cảm biến mưa của trạm
+/// ESP32 gần đó (≤ 3 km, đang kết nối) là số đo thật nên được ưu tiên.
+({String icon, String description}) skyNow(
+  CurrentWeather? current,
+  Reading? station, {
+  required bool english,
+}) {
+  final icon = current?.icon ?? '';
+  final description = current?.description ?? '';
+  final modelRain = icon == 'rain' || icon == 'storm';
+  final sensorRain = station?.rainDetected;
+  if (sensorRain == false && icon == 'rain') {
+    return (
+      icon: 'cloudy',
+      description: english
+          ? 'Cloudy, no rain at the nearby station'
+          : 'Nhiều mây, trạm đo gần đó không thấy mưa',
+    );
+  }
+  if (sensorRain == true && !modelRain) {
+    return (
+      icon: 'rain',
+      description: english
+          ? 'Raining at the nearby station'
+          : 'Đang mưa (trạm đo gần đó)',
+    );
+  }
+  return (icon: icon, description: description);
+}
+
+String weatherSpeech({
+  String? place,
+  required double temperature,
+  double? humidity,
+  double? heatIndex,
+  double? rainChance,
+  String? description,
+  String? at,
+  bool english = false,
+}) {
+  String n(double value) => value.round().toString();
+  final parts = <String>[];
+  final advice = <String>[];
+  if (english) {
+    parts.add(
+      '${place == null || place.isEmpty ? 'Where you are' : 'In $place'} '
+      "it's ${n(temperature)} degrees now",
+    );
+    if (humidity != null) parts.add('humidity ${n(humidity)}%');
+    if (heatIndex != null) parts.add('heat index ${n(heatIndex)} degrees');
+    var text = '${parts.join(', ')}.';
+    if (rainChance != null) text += ' Chance of rain ${n(rainChance)}%.';
+    if (at != null && at.isNotEmpty) text += ' Measured at $at.';
+    if (heatIndex != null && heatIndex >= 38) {
+      advice.add('Dangerous heat, avoid going out at midday.');
+    } else if (heatIndex != null && heatIndex >= 32) {
+      advice.add('Drink plenty of water.');
+    }
+    if (rainChance != null && rainChance >= 50) advice.add('Bring a raincoat.');
+    return [text, ...advice].join(' ');
+  }
+  final head = place == null || place.isEmpty ? 'Chỗ bạn' : 'Ở $place';
+  final sky = description == null || description.trim().isEmpty
+      ? ''
+      : '${description.trim()[0].toLowerCase()}${description.trim().substring(1)}, ';
+  parts.add('$head bây giờ $sky${n(temperature)} độ');
+  if (humidity != null) parts.add('độ ẩm ${n(humidity)}%');
+  if (heatIndex != null) parts.add('chỉ số nóng bức ${n(heatIndex)} độ');
+  var text = '${parts.join(', ')}.';
+  if (rainChance != null) text += ' Khả năng mưa ${n(rainChance)}%.';
+  if (at != null && at.isNotEmpty) text += ' Số liệu lúc $at.';
+  if (heatIndex != null && heatIndex >= 38) {
+    advice.add('Nóng nguy hiểm, hạn chế ra ngoài buổi trưa.');
+  } else if (heatIndex != null && heatIndex >= 32) {
+    advice.add('Nhớ uống đủ nước.');
+  }
+  if (rainChance != null && rainChance >= 50) advice.add('Nhớ mang áo mưa.');
+  return [text, ...advice].join(' ');
+}
+
+/// Nhãn UV tiếng Anh theo mức máy chủ trả về.
+String englishUvLabel(String level) => switch (level) {
+  'low' => 'Low UV',
+  'moderate' => 'Moderate UV',
+  'high' => 'High UV',
+  'very_high' => 'Very high UV',
+  'extreme' => 'Extreme UV',
+  _ => 'No UV data',
+};
+
+/// Nhãn bụi mịn PM2.5 tiếng Anh theo mức máy chủ trả về.
+String englishAirLabel(String level) => switch (level) {
+  'good' => 'Good air',
+  'moderate' => 'Moderate PM2.5',
+  'sensitive' => 'Poor for sensitive groups',
+  'unhealthy' => 'Unhealthy PM2.5',
+  'hazardous' => 'Hazardous PM2.5',
+  _ => 'No PM2.5 data',
+};
+
+/// Lời khuyên sức khỏe tiếng Anh, cùng ý với câu tiếng Việt của máy chủ
+/// (`health_advisory` trong backend/alerts_notifier.py).
+List<String> englishAdvice({
+  num? uvIndex,
+  required String uvLevel,
+  num? heatIndex,
+  num? pm25,
+  required String airLevel,
+  required bool raining,
+}) {
+  final out = <String>[];
+  final uvText = uvIndex == null ? '' : ' (${uvIndex.toStringAsFixed(1)})';
+  final uvAdvice = switch (uvLevel) {
+    'low' => 'safe, no special protection needed.',
+    'moderate' => 'wear sunglasses and a hat when riding.',
+    'high' => 'wear sun-protective clothes and SPF 30+ sunscreen.',
+    'very_high' => 'limit sun exposure from 10 am to 3 pm, cover up well.',
+    'extreme' => 'avoid strong sun; sunburn can happen very quickly.',
+    _ => null,
+  };
+  if (uvAdvice != null) out.add('${englishUvLabel(uvLevel)}$uvText: $uvAdvice');
+  if (heatIndex != null) {
+    final hi = heatIndex.toStringAsFixed(1);
+    out.add(
+      heatIndex >= 38
+          ? 'Dangerous heat (HI $hi °C): avoid long sun exposure, drink water regularly and pick a cooler route.'
+          : heatIndex >= 32
+          ? 'Hot weather (HI $hi °C): drink enough water and wear sun-protective clothes when riding.'
+          : 'Safe temperature (HI $hi °C).',
+    );
+  }
+  final airAdvice = switch (airLevel) {
+    'moderate' => 'wear a regular mask when riding.',
+    'sensitive' => 'wear a PM2.5 filter mask (N95/KF94).',
+    'unhealthy' => 'a PM2.5 filter mask is a must; avoid long rides.',
+    'hazardous' => 'stay indoors as much as possible.',
+    _ => null,
+  };
+  if (airAdvice != null && pm25 != null) {
+    out.add(
+      '${englishAirLabel(airLevel)} (${pm25.toStringAsFixed(1)} µg/m³): $airAdvice',
+    );
+  }
+  if (raining) {
+    out.add(
+      'Rain or a high chance of rain: bring a raincoat and slow down when riding.',
+    );
+  }
+  return out;
 }

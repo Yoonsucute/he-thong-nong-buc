@@ -48,3 +48,6 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+# Giọng đọc Piper (~63 MB): tải bằng python backend/download_voice.py
+backend/voices/
+voice_samples/

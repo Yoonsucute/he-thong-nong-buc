@@ -13,20 +13,26 @@ from flask import Flask, Response, jsonify, render_template, request, stream_wit
 from flask_cors import CORS
 import pymysql
 try:
+    from .cloud_voice import bp as voice_api, start_warm_up as start_voice_warm_up
     from .admin_auth import admin_required, init_admin_auth
-    from .alerts_notifier import dispatch_alert_async, personalize_advisory
-    from . import email_otp
-    from .email_otp import email_otp_api, load_env_file
-    from .user_accounts import email_registered, init_user_accounts, reset_password_for
+    from .alerts_notifier import dispatch_alert_async, health_advisory
+    from .env_file import load_env_file
+    from .notify_links import bp as notify_api, start_bots as start_notify_bots
     from .rain_routes import http_json, init_rain_routes
+    from .virtual_devices import is_virtual
+    from .station_names import display_name as station_display_name
+    from .voice_assistant import bp as assistant_api
     from .weather import weather_api
 except ImportError:
+    from cloud_voice import bp as voice_api, start_warm_up as start_voice_warm_up
     from admin_auth import admin_required, init_admin_auth
-    from alerts_notifier import dispatch_alert_async, personalize_advisory
-    import email_otp
-    from email_otp import email_otp_api, load_env_file
-    from user_accounts import email_registered, init_user_accounts, reset_password_for
+    from alerts_notifier import dispatch_alert_async, health_advisory
+    from env_file import load_env_file
+    from notify_links import bp as notify_api, start_bots as start_notify_bots
     from rain_routes import http_json, init_rain_routes
+    from virtual_devices import is_virtual
+    from station_names import display_name as station_display_name
+    from voice_assistant import bp as assistant_api
     from weather import weather_api
 load_env_file()
 try:
@@ -35,9 +41,12 @@ except ImportError:
     from ml.ml_service import calculate_heat_index, run_lstm_forecast, ForecastUnavailable
 
 app = Flask(__name__, instance_path=str(Path(__file__).resolve().parent / "instance"))
+app.config["TEMPLATES_AUTO_RELOAD"] = True
 init_admin_auth(app)
 app.register_blueprint(weather_api)
-app.register_blueprint(email_otp_api)
+app.register_blueprint(assistant_api)
+app.register_blueprint(voice_api)
+app.register_blueprint(notify_api)
 app.logger.setLevel(os.getenv("LOG_LEVEL", "INFO"))
 app.json.ensure_ascii = False
 CORS(app, resources={r"/api/*": {"origins": os.getenv("CORS_ORIGINS", "*").split(",")}})
@@ -52,15 +61,18 @@ DB_CONFIG = {
 MQTT_BROKER = os.getenv("MQTT_BROKER", "broker.emqx.io")
 MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
 MQTT_TOPIC = os.getenv("MQTT_TOPIC", "iot/heatindex/tien01/data")
+# Broker riêng có tài khoản (tùy chọn). MQTT_TLS=1 thì mã hóa (thường cổng 8883); MQTT_CA_CERTS = tệp CA nếu tự cấp.
+MQTT_USERNAME = os.getenv("MQTT_USERNAME", "").strip()
+MQTT_PASSWORD = os.getenv("MQTT_PASSWORD", "")
+MQTT_TLS = os.getenv("MQTT_TLS", "0").lower() in ("1", "true", "yes")
+MQTT_CA_CERTS = os.getenv("MQTT_CA_CERTS", "").strip() or None
 ONLINE_SECONDS = int(os.getenv("DEVICE_ONLINE_SECONDS", "120"))
-# Tai khoan app Flutter: moi tai khoan mot luong du lieu rieng trong MySQL.
-init_user_accounts(app, DB_CONFIG)
-email_otp.account_exists = email_registered
-email_otp.apply_password_reset = reset_password_for
 LOCATION_MAX_AGE_SECONDS = 600
 LOCATION_SOURCES = ("manual", "lbs", "gnss", "gps", "unknown")
 GPS_SOURCES = ("gps", "atgm336h", "gps_atgm336h", "atgm336h_gps")
 GPS_METADATA = {"gps_valid": "BOOLEAN NULL", "satellites": "TINYINT UNSIGNED NULL"}
+# Số đo môi trường thật từ cảm biến UV GUVA-S12SD, mưa LM393 và bụi Sharp GP2Y1010.
+ENV_SENSOR_COLUMNS = {"uv_index": "DOUBLE NULL", "rain_detected": "BOOLEAN NULL", "dust_ug_m3": "DOUBLE NULL"}
 _schema_ready = False
 _schema_lock = threading.Lock()
 _alert_subscribers = set()
@@ -119,6 +131,7 @@ def ensure_schema(connection):
                 latitude DOUBLE NULL, longitude DOUBLE NULL,
                 location_source VARCHAR(16) NULL DEFAULT 'unknown', location_updated_at DATETIME NULL,
                 gps_valid BOOLEAN NULL, satellites TINYINT UNSIGNED NULL,
+                uv_index DOUBLE NULL, rain_detected BOOLEAN NULL, dust_ug_m3 DOUBLE NULL,
                 created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 INDEX idx_sensor_device_time (device_id, created_at, id)) CHARACTER SET utf8mb4""")
             cursor.execute("""CREATE TABLE IF NOT EXISTS devices (
@@ -148,6 +161,8 @@ def ensure_schema(connection):
                 if "location_updated_at" not in fields:
                     cursor.execute(f"ALTER TABLE {table} ADD COLUMN location_updated_at DATETIME NULL")
                 metadata = GPS_METADATA | ({"gps_reported_at": "DATETIME NULL"} if table == "devices" else {})
+                if table == "sensor_logs":
+                    metadata = metadata | ENV_SENSOR_COLUMNS
                 for column, definition in metadata.items():
                     if column not in fields:
                         cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
@@ -241,6 +256,8 @@ def reading_json(row):
         result[key] = float(result[key]) if result.get(key) is not None else None
     if result["heat_index"] is None and result["temperature"] is not None and result["humidity"] is not None:
         result["heat_index"] = calculate_heat_index(result["temperature"], result["humidity"])
+    if result.get("rain_detected") is not None:
+        result["rain_detected"] = bool(result["rain_detected"])
     result["created_at"] = iso_datetime(row.get("created_at"))
     result.update(location_json(row))
     result.update(gps_json(row))
@@ -391,6 +408,7 @@ def extract_hardware_diagnostics(data):
             "index": _clean_number(u.get("index"), 0, 30),
             "mv": _clean_int(u.get("mv"), 0, 5000),
             "spread_mv": _clean_int(u.get("spread_mv"), 0, 5000),
+            "at_adc_floor": uv_at_adc_floor(raw_hw),
         }
 
     if isinstance(raw_hw.get("rain"), dict):
@@ -423,6 +441,34 @@ def extract_hardware_diagnostics(data):
         "lte": _clean_text(data.get("lte"), 16),
         "components": components,
     }
+
+
+UV_ADC_FLOOR_MV = 160
+
+
+def uv_at_adc_floor(hw):
+    """ADC ESP32 (suy hao 6 dB) trả ~142 mV cố định, dao động 0 khi chân UV ≈ 0 V.
+    Firmware cũ đổi mức sàn này thành UV ~1,4 dù cảm biến không nhận tia UV nào (bị che, mất nguồn),
+    nên coi là không đo được và để /api/environment dùng Open-Meteo."""
+    part = hw.get("uv") if isinstance(hw.get("uv"), dict) else {}
+    mv, spread = _clean_int(part.get("mv"), 0, 5000), _clean_int(part.get("spread_mv"), 0, 5000)
+    return part.get("floor") is True or (mv is not None and spread == 0 and mv <= UV_ADC_FLOOR_MV)
+
+
+def environment_readings(data):
+    """UV, mưa, bụi từ ESP32; bỏ giá trị của cảm biến tự báo lỗi (hw.<tên>.ok = false)."""
+    hw = data.get("hw") if isinstance(data.get("hw"), dict) else {}
+
+    def healthy(name):
+        part = hw.get(name)
+        return not (isinstance(part, dict) and part.get("ok") is False)
+
+    dust_part = hw.get("dust") if isinstance(hw.get("dust"), dict) else {}
+    uv = _clean_number(data.get("uv_index"), 0, 30) if healthy("uv") and not uv_at_adc_floor(hw) else None
+    rain = _clean_bool(data.get("rain_detected")) if healthy("rain") else None
+    raw_dust = data.get("dust_ug_m3_estimate", dust_part.get("ug_m3"))
+    dust = _clean_number(raw_dust, 0, 5000) if healthy("dust") else None
+    return uv, rain, dust
 
 
 def hardware_json(row):
@@ -465,6 +511,7 @@ def load_devices():
                                  local_datetime(row.get("gps_reported_at")),
                                  local_datetime(row.get("diagnostics_updated_at")))), default=None)
         output.append({"device_id": row["device_id"], "name": row["name"], "enabled": bool(row["enabled"]),
+                       "is_virtual": is_virtual(row["device_id"]),
                        **location_json(row, now),
                        **gps_json(row),
                        "location_pending": bool(row.get("location_pending", False)),
@@ -786,7 +833,6 @@ def get_ai_forecast():
         request.args.get("allow_imputation") == "1"
         or os.getenv("FORECAST_IMPUTATION", "0") == "1"
     )
-    age_param = request.args.get("age")
     with database() as connection, connection.cursor() as cursor:
         if not device_id:
             cursor.execute("SELECT device_id FROM sensor_logs ORDER BY id DESC LIMIT 1")
@@ -823,8 +869,7 @@ def get_ai_forecast():
         imputed_hours=imputed_hours,
         data_source="sensor+open_meteo_imputation" if imputed_hours > 0 else "sensor",
     )
-    if age_param is not None:
-        payload["advisory"] = personalize_advisory(heat_index=max(predictions), age=age_param)
+    payload["advisory"] = health_advisory(heat_index=max(predictions))
     return jsonify(**payload)
 
 
@@ -975,39 +1020,49 @@ def on_message(client, userdata, msg):
                     (device_id, json.dumps(diagnostics, ensure_ascii=False), received_at_db),
                 )
             alert_event = None
+            reading_event = None
             if has_reading:
                 hi = calculate_heat_index(temperature, humidity)
+                uv_index, rain_detected, dust_ug_m3 = environment_readings(data)
                 cursor.execute("""INSERT INTO sensor_logs
-                (device_id,temperature,humidity,heat_index,latitude,longitude,created_at,location_source,location_updated_at,gps_valid,satellites)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (device_id,temperature,humidity,heat_index,latitude,longitude,created_at,location_source,location_updated_at,gps_valid,satellites,
+                 uv_index,rain_detected,dust_ug_m3)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                                (device_id, temperature, humidity, hi, latitude, longitude,
-                                received_at_db, source, fixed_at, gps_valid, satellites if is_gps else None))
+                                received_at_db, source, fixed_at, gps_valid, satellites if is_gps else None,
+                                uv_index, rain_detected, dust_ug_m3))
+                reading_event = reading_json({
+                    "id": cursor.lastrowid,
+                    "device_id": device_id,
+                    "device_name": station_display_name(device.get("name") if device else None, device_id),
+                    "temperature": temperature,
+                    "humidity": humidity,
+                    "heat_index": hi,
+                    "latitude": latitude,
+                    "longitude": longitude,
+                    "location_source": source,
+                    "location_updated_at": fixed_at,
+                    "gps_valid": gps_valid,
+                    "satellites": satellites if is_gps else None,
+                    "uv_index": uv_index,
+                    "rain_detected": rain_detected,
+                    "dust_ug_m3": dust_ug_m3,
+                    "created_at": received_at_db,
+                })
                 if hi >= 32:
-                    alert_event = reading_json({
-                        "id": cursor.lastrowid,
-                        "device_id": device_id,
-                        "device_name": (device.get("name") if device else None) or device_id,
-                        "temperature": temperature,
-                        "humidity": humidity,
-                        "heat_index": hi,
-                        "latitude": latitude,
-                        "longitude": longitude,
-                        "location_source": source,
-                        "location_updated_at": fixed_at,
-                        "gps_valid": gps_valid,
-                        "satellites": satellites if is_gps else None,
-                        "created_at": received_at_db,
-                    })
+                    alert_event = reading_event
             connection.commit()
             if alert_event is not None:
                 publish_realtime_alert(alert_event)
-                dispatch_alert_async(device_id, alert_event)
             else:
                 # Mọi bản tin khác: báo cho giao diện tải lại số đo & chẩn đoán phần cứng ngay.
                 publish_realtime_event("reading", {
                     "device_id": device_id,
                     "received_at": received_at.isoformat(timespec="seconds"),
                 })
+            if reading_event is not None and not is_virtual(device_id):
+                # không gửi Telegram/Zalo cho trạm ảo; tự kiểm tra ngưỡng HI>=38 / UV>=8 / Bụi>=55.5 bên trong.
+                dispatch_alert_async(device_id, reading_event)
             app.logger.info("MQTT saved device=%s location=%s pending=%s received_at=%s",
                             device_id, source, pending, received_at.isoformat())
     except (ValueError, TypeError, AttributeError, ApiError, pymysql.MySQLError):
@@ -1023,14 +1078,76 @@ def start_mqtt():
         mqtt_client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
         mqtt_client.on_connect = on_connect
         mqtt_client.on_message = on_message
+        if MQTT_USERNAME:
+            mqtt_client.username_pw_set(MQTT_USERNAME, MQTT_PASSWORD or None)
+        if MQTT_TLS:
+            mqtt_client.tls_set(ca_certs=MQTT_CA_CERTS)
         mqtt_client.connect_async(MQTT_BROKER, MQTT_PORT, 60)
         mqtt_client.loop_start()
     except (ImportError, OSError):
         app.logger.exception("MQTT chưa sẵn sàng; REST API vẫn hoạt động")
+
+def start_virtual_devices():
+    """VIRTUAL_DEVICES=1: chạy 8 trạm ảo rải quanh trạm thật (xa nhất 1,2 km) trong luồng nền."""
+    if os.getenv("VIRTUAL_DEVICES", "0").lower() not in ("1", "true", "yes"):
+        return None
+    import sys
+    try:
+        from . import virtual_devices
+    except ImportError:
+        import virtual_devices
+    api = sys.modules[__name__]
+
+    def env_number(name, default, minimum, maximum, cast=float):
+        # Giá trị sai trong .env không được làm Flask dừng; dùng mặc định và báo log.
+        raw = os.getenv(name, "").strip()
+        if not raw:
+            return default
+        try:
+            value = cast(float(raw)) if cast is int else cast(raw)
+            if not math.isfinite(value):
+                raise ValueError
+        except ValueError:
+            app.logger.warning("%s=%r không hợp lệ, dùng mặc định %s.", name, raw, default)
+            return default
+        clamped = min(maximum, max(minimum, value))
+        if clamped != value:
+            app.logger.warning("%s=%s ngoài khoảng %s–%s, dùng %s.", name, raw, minimum, maximum, clamped)
+        return clamped
+
+    center = None
+    if os.getenv("VIRTUAL_CENTER", "").strip():
+        try:
+            lat, lon = (float(part) for part in os.getenv("VIRTUAL_CENTER").split(","))
+            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                raise ValueError
+            center = (lat, lon)
+        except ValueError:
+            app.logger.warning("VIRTUAL_CENTER=%r phải có dạng LAT,LON; bỏ qua, đặt quanh trạm thật.",
+                               os.getenv("VIRTUAL_CENTER"))
+    anchor_id = (os.getenv("VIRTUAL_AROUND") or "").strip() or None
+    if anchor_id and virtual_devices.is_virtual(anchor_id):
+        app.logger.warning("VIRTUAL_AROUND=%s là trạm ảo; bỏ qua, dùng trạm thật gần nhất.", anchor_id)
+        anchor_id = None
+    stop = threading.Event()
+    thread = threading.Thread(
+        target=virtual_devices.run_forever, name="virtual-devices", daemon=True,
+        kwargs=dict(api=api, stop_event=stop,
+                    interval=env_number("VIRTUAL_INTERVAL", 30, 5, 100, int),
+                    radius_m=env_number("VIRTUAL_RADIUS_M", 1200.0, 100.0, 5000.0),
+                    anchor_id=anchor_id,
+                    center=center, logger=app.logger))
+    thread.start()
+    app.logger.info("Đã bật 8 trạm ảo quanh trạm thật (VIRTUAL_DEVICES=1)")
+    return stop
+
 
 init_rain_routes(app, load_devices, route_station_forecast)
 
 
 if __name__ == "__main__":
     start_mqtt()
+    start_virtual_devices()
+    start_notify_bots(app.logger)
+    start_voice_warm_up(app.logger)
     app.run(host="0.0.0.0", port=int(os.getenv("PORT", "5000")), debug=os.getenv("FLASK_DEBUG", "0")=="1", use_reloader=False, threaded=True)

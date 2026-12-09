@@ -34,6 +34,20 @@ String relativeUpdate(DateTime? value, {DateTime? now}) {
 }
 
 // Ngưỡng thống nhất với cấu hình cảnh báo của máy chủ đồ án.
+final _boardCode = RegExp(r'^ESP32[\s_-]*0*(\d+)$', caseSensitive: false);
+final _virtualCode = RegExp(r'^VIRTUAL[\s_-]*0*(\d+)$', caseSensitive: false);
+
+/// Tên hiển thị của trạm đo: không hiện mã mạch "ESP32_01" mà ghi "Trạm 01"
+/// ("VIRTUAL_02" → "Trạm ảo 02"). Tên người quản trị đặt riêng thì giữ nguyên.
+String stationLabel(String nameOrId) {
+  final text = nameOrId.trim();
+  final board = _boardCode.firstMatch(text);
+  if (board != null) return 'Trạm ${board.group(1)!.padLeft(2, '0')}';
+  final virtual = _virtualCode.firstMatch(text);
+  if (virtual != null) return 'Trạm ảo ${virtual.group(1)!.padLeft(2, '0')}';
+  return text;
+}
+
 int warningLevel(double? heatIndex) =>
     heatIndex == null ? -1 : (heatIndex >= 38 ? 2 : (heatIndex >= 32 ? 1 : 0));
 
@@ -62,10 +76,21 @@ class Reading {
       longitude = number(json['longitude']),
       createdAt = parseTime(json['created_at']),
       locationSource = '${json['location_source'] ?? 'unknown'}',
-      locationUpdatedAt = parseTime(json['location_updated_at']);
+      locationUpdatedAt = parseTime(json['location_updated_at']),
+      uvIndex = number(json['uv_index']),
+      rainDetected = json['rain_detected'] is bool
+          ? json['rain_detected'] as bool
+          : null,
+      dust = number(json['dust_ug_m3']);
 
   final String deviceId;
   final double? temperature, humidity, heatIndex, latitude, longitude;
+
+  /// Số đo thật từ cảm biến UV, mưa, bụi của ESP32 (null nếu chưa có/lỗi).
+  final double? uvIndex, dust;
+  final bool? rainDetected;
+  bool get hasEnvironmentSensors =>
+      uvIndex != null || rainDetected != null || dust != null;
   final DateTime? createdAt;
   final String locationSource;
   final DateTime? locationUpdatedAt;
@@ -75,11 +100,12 @@ class Reading {
 class Station {
   Station.fromJson(Map<String, dynamic> json)
     : id = '${json['device_id'] ?? ''}',
-      name = '${json['name'] ?? json['device_id'] ?? 'Điểm đo'}',
+      name = stationLabel('${json['name'] ?? json['device_id'] ?? 'Điểm đo'}'),
       latitude = number(json['latitude']),
       longitude = number(json['longitude']),
       online = json['is_online'] == true,
       enabled = json['enabled'] != false && json['enabled'] != 0,
+      isVirtual = json['is_virtual'] == true,
       lastSeen = parseTime(json['last_seen']),
       _locationSource = '${json['location_source'] ?? 'unknown'}',
       locationPending = json['location_pending'] == true,
@@ -91,9 +117,17 @@ class Station {
           ? Reading.fromJson(Map<String, dynamic>.from(json['latest'] as Map))
           : null;
 
+  /// [id]: mã thiết bị (ESP32_01) để gọi máy chủ; [name]: tên hiển thị
+  /// ("Trạm 01"), không bao giờ là mã mạch.
   final String id, name;
+
+  /// Mã thiết bị viết cho người đọc ("Trạm 01").
+  String get code => stationLabel(id);
   final double? latitude, longitude;
   final bool online, enabled;
+
+  /// Trạm ảo thử nghiệm (trạm 11..18): không gửi thông báo nền.
+  final bool isVirtual;
   final DateTime? lastSeen;
   final String _locationSource;
   final bool locationPending;

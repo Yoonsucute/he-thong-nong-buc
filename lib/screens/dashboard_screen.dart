@@ -5,15 +5,25 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../l10n/app_strings.dart';
+import '../models/assistant.dart';
 import '../models/rain_route.dart';
 import '../models/sensor.dart';
 import '../services/api_service.dart';
+import '../services/background_alerts.dart';
+import '../services/navigation.dart';
+import '../services/notify_links.dart';
 import '../services/user_location_service.dart';
+import '../services/voice_io.dart';
 import '../theme/app_theme.dart';
+import '../widgets/assistant_avatar.dart';
 import '../widgets/dashboard_widgets.dart';
+import '../widgets/navigation_banner.dart';
+import '../widgets/notify_consent.dart';
 import '../widgets/rain_route_panel.dart';
+import '../services/wake_word.dart';
 import '../widgets/settings_panel.dart';
 import '../widgets/station_map.dart';
+import '../widgets/voice_assistant.dart';
 import '../widgets/weather_panel.dart';
 import 'station_detail_screen.dart';
 
@@ -26,10 +36,27 @@ class DashboardScreen extends StatefulWidget {
     this.autoRefresh = true,
     this.loadMapTiles = true,
     this.mapTileProvider,
+    this.voice,
+    this.navigationPositions,
+    this.askNotifyOnStart = true,
+    this.wakeWord = false,
   });
   final ApiService? api;
   final bool autoRefresh, loadMapTiles;
   final TileProvider? mapTileProvider;
+
+  /// Micro và giọng đọc của trợ lý; mặc định dùng của thiết bị.
+  final VoiceIO? voice;
+
+  /// Tọa độ liên tục khi dẫn đường; mặc định hỏi GPS mỗi 3 giây.
+  final Stream<UserPosition> Function()? navigationPositions;
+
+  /// Hỏi nhận cảnh báo qua Telegram/Zalo khi mở app (tắt trong một số test).
+  final bool askNotifyOnStart;
+
+  /// Nghe câu gọi "Xin chào HeatWatch" khi app đang mở (app thật bật, test
+  /// mặc định tắt).
+  final bool wakeWord;
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
@@ -59,17 +86,90 @@ class _DashboardScreenState extends State<DashboardScreen>
   RainPlan? _rainPlan;
   String? _selectedRouteId;
   final _routeMapKey = GlobalKey();
+  // Trợ lý giọng nói điều khiển hai khung này qua key; đổi máy chủ thì tạo key mới.
+  var _routePanelKey = GlobalKey<RainRoutePanelState>();
+  var _weatherPanelKey = GlobalKey<WeatherPanelState>();
+  VoiceIO get _voice => widget.voice ?? DeviceVoiceIO.instance;
   bool _locating = false;
+
+  // Trò chuyện với trợ lý và dẫn đường từng bước.
+  final _conversation = AssistantConversation();
+  bool _assistantOpen = false;
+
+  /// Trò chuyện liên tục ở khung nhỏ: trợ lý làm lệnh xong (mở thời tiết, tìm
+  /// đường…) thì thu nhỏ lại để người dùng xem màn hình, vẫn nghe tiếp; chỉ
+  /// còn nút X nhỏ ở giữa dưới cùng, bấm X mới tắt trợ lý.
+  bool _live = false;
+  int _liveRun = 0;
+  _LivePhase _livePhase = _LivePhase.listening;
+  String _liveText = '';
+  bool _liveListening = false;
+
+  /// App vừa đọc chen vào lúc micro đang nghe (lời dẫn đường…): bỏ chữ của
+  /// lượt nghe đó, kẻo micro nghe lẫn giọng của chính app.
+  bool _liveEcho = false;
+  Timer? _liveRest;
+  Completer<void>? _liveRestDone;
+
+  /// Đếm [assistantIdleClose] người dùng im lặng ở khung nhỏ; hết giờ thì tắt
+  /// trợ lý (câu gọi "Xin chào HeatWatch" nghe lại).
+  Timer? _liveIdle;
+
+  /// Câu app đang đọc (câu mới nhất), để chờ đọc xong rồi mới nghe.
+  Future<void> _speechDone = Future.value();
+
+  /// Tiếng người dùng nói với trợ lý lần gần nhất (null: chưa nói). Lời dẫn
+  /// đường và câu hỏi tiếp theo dùng tiếng này, không theo ngôn ngữ của app.
+  bool? _spokenEnglish;
+  AppStrings get _speech => _spokenEnglish == null
+      ? AppStrings.of(context)
+      : AppStrings(_spokenEnglish! ? AppLanguage.en : AppLanguage.vi);
+
+  /// Câu gọi "Xin chào HeatWatch": người dùng bật/tắt trong Cài đặt.
+  WakeWordListener? _wake;
+  bool _wakeEnabled = false;
+  bool get _wakeAllowed => widget.wakeWord;
+  WakeListenState _wakeState = WakeListenState.idle;
+  NavigationSession? _nav;
+  NavUpdate? _navUpdate;
+  StreamSubscription<UserPosition>? _navSub;
+  bool _rerouting = false;
+
+  /// Đang nhận GPS từ dẫn đường nền (Android/iOS), có thông báo "Đang dẫn đường".
+  bool _tracking = false;
+  String? _lastNotice;
+  DateTime? _lastReroute;
+  final _navBannerKey = GlobalKey();
+
+  /// Đi sai liên tục thì cách nhau ít nhất chừng này mới tìm lại đường.
+  static const _rerouteCooldown = Duration(seconds: 20);
 
   @override
   void initState() {
     super.initState();
     _api = widget.api ?? ApiService();
+    // Trình duyệt không có giọng tiếng Việt thì máy chủ đọc thay.
+    DeviceVoiceIO.instance.cloudVoiceUrl = (text, language) =>
+        _api.voiceUrl(text, language);
     _ownsApi = widget.api == null;
     WidgetsBinding.instance.addObserver(this);
     _load();
+    if (widget.api == null) unawaited(_restoreServerUrl());
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_locate(automatic: true));
+      if (!mounted) return;
+      // Như lúc cài app: xin quyền vị trí trước, xong rồi mới hỏi nhận
+      // cảnh báo qua Zalo/Telegram để hai hộp không chồng lên nhau.
+      // Xong hai hộp đó mới bật nghe câu gọi trợ lý (trình duyệt hỏi quyền
+      // micro), để các hộp xin quyền không chồng lên nhau.
+      unawaited(() async {
+        try {
+          await _locate(automatic: true);
+        } catch (_) {
+          // Máy không lấy được vị trí: vẫn hỏi tiếp các bước sau.
+        }
+        if (mounted) await _askNotifyChannels();
+        if (mounted) await _loadWakeWord();
+      }());
     });
     if (widget.autoRefresh) {
       _timer = Timer.periodic(const Duration(seconds: 15), (_) {
@@ -110,38 +210,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       _alerts = [reading, ...filtered].take(100).toList();
       _alertError = null;
     });
-    final s = AppStrings.of(context);
-    final isDanger = reading.level == 2;
-    final hiText = reading.heatIndex != null
-        ? '${reading.heatIndex!.toStringAsFixed(1)}°C'
-        : '—';
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: isDanger
-              ? const Color(0xFFDC2626)
-              : const Color(0xFFD97706),
-          duration: const Duration(seconds: 6),
-          content: Text(
-            s.isVi
-                ? '${isDanger ? "⚠ Nguy hiểm" : "△ Cảnh báo nóng"} · ${reading.deviceId}: $hiText'
-                : '${isDanger ? "⚠ Danger" : "△ Heat Advisory"} · ${reading.deviceId}: $hiText',
-            style: const TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          action: SnackBarAction(
-            label: s.isVi ? 'Xem' : 'View',
-            textColor: Colors.white,
-            onPressed: () {
-              if (mounted) setState(() => _tab = 2);
-            },
-          ),
-        ),
-      );
+    // Không bật thanh thông báo; cảnh báo mới chỉ được thêm vào tab Cảnh báo.
     unawaited(_load());
   }
 
@@ -151,6 +220,12 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (_active) {
       _load();
       if (widget.autoRefresh) _connectAlertStream();
+      _resumeWake();
+    } else {
+      // App ẩn thì tắt khung trò chuyện nhỏ và thôi nghe câu gọi (micro không
+      // chạy ngầm).
+      if (_live) unawaited(_stopLive(resumeWake: false, quiet: false));
+      unawaited(_pauseWake());
     }
   }
 
@@ -159,8 +234,15 @@ class _DashboardScreenState extends State<DashboardScreen>
     _revision++;
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
+    _liveIdle?.cancel();
     _sseRetryTimer?.cancel();
     _alertSub?.cancel();
+    _navSub?.cancel();
+    _wake?.dispose();
+    _liveRun++;
+    _endLiveRest();
+    if (_tracking) unawaited(_locations.stopTracking());
+    _conversation.dispose();
     _stationsSignal.dispose();
     _searchController.dispose();
     if (_ownsApi) _api.close();
@@ -196,6 +278,34 @@ class _DashboardScreenState extends State<DashboardScreen>
       _loading = false;
       _refreshing = false;
     });
+  }
+
+  /// Hỏi một lần: có muốn nhận cảnh báo qua Telegram/Zalo không. Máy chủ chưa
+  /// cài bot nào thì chưa hỏi (để khi cài xong sẽ hỏi).
+  Future<void> _askNotifyChannels() async {
+    if (!widget.askNotifyOnStart) return;
+    try {
+      if (await NotifyPrefs.asked()) return;
+      final client = await NotifyPrefs.clientId();
+      final channels = await _api.notifyChannels(client);
+      final open = [
+        for (final c in channels)
+          if (c.available) c,
+      ];
+      if (open.isEmpty || !mounted) return;
+      await NotifyPrefs.markAsked();
+      if (open.any((c) => c.linked) || !mounted) return;
+      final choice = await showNotifyConsent(context, open);
+      if (choice == null || !mounted) return;
+      await connectNotifyChannel(
+        context,
+        api: _api,
+        client: client,
+        channel: open.firstWhere((c) => c.id == choice),
+      );
+    } catch (_) {
+      // Máy chủ cũ chưa có API này hoặc mất mạng: lần mở sau hỏi lại.
+    }
   }
 
   Future<UserPosition?> _locate({bool automatic = false}) async {
@@ -269,6 +379,24 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
     // Dialog route finishes its closing animation after the future resolves.
     if (!mounted || newUrl == null || newUrl == _api.baseUrl) return;
+    // Lưu lại để lần mở sau và tác vụ thông báo nền dùng đúng máy chủ.
+    unawaited(BackgroundAlerts.saveServerUrl(newUrl).catchError((Object _) {}));
+    await _switchServer(newUrl);
+  }
+
+  /// Địa chỉ máy chủ đã lưu trên máy (nếu có) thay cho địa chỉ mặc định.
+  Future<void> _restoreServerUrl() async {
+    String? saved;
+    try {
+      saved = await BackgroundAlerts.savedServerUrl();
+    } catch (_) {
+      return; // Không đọc được bộ nhớ máy: giữ địa chỉ mặc định.
+    }
+    if (!mounted || saved == null || saved == _api.baseUrl) return;
+    await _switchServer(saved);
+  }
+
+  Future<void> _switchServer(String newUrl) async {
     _revision++;
     if (_ownsApi) _api.close();
     setState(() {
@@ -283,8 +411,800 @@ class _DashboardScreenState extends State<DashboardScreen>
       _refreshing = false;
       _rainPlan = null;
       _selectedRouteId = null;
+      _stopNavigationState();
+      _routePanelKey = GlobalKey<RainRoutePanelState>();
+      _weatherPanelKey = GlobalKey<WeatherPanelState>();
     });
     await _load();
+  }
+
+  Map<String, dynamic> _assistantContext() => {
+    'tab': const ['weather', 'map', 'alerts', 'settings'][_tab],
+    if (_conversation.awaiting.isNotEmpty) 'awaiting': _conversation.awaiting,
+    'trip': ?_conversation.trip,
+    'history': _conversation.history(),
+    if (_nav != null)
+      'nav': _navContext()
+    else if (_routePanelKey.currentState?.selectedRoute case final route?)
+      'route': {
+        'destination': _routePanelKey.currentState!.destinationLabel,
+        'distance_km': route.distanceKm,
+        'duration_min': route.durationSeconds / 60,
+        'peak_rain': ?route.peakRain,
+        'peak_heat': ?route.peakHeat,
+      },
+    if (_userPosition != null)
+      'location':
+          '${_userPosition!.point.latitude.toStringAsFixed(4)},'
+          '${_userPosition!.point.longitude.toStringAsFixed(4)}',
+    'stations': [
+      for (final station in _stations.take(12))
+        {
+          'id': station.id,
+          'online': station.online,
+          'temperature': ?station.latest?.temperature,
+          'humidity': ?station.latest?.humidity,
+          'heat_index': ?station.latest?.heatIndex,
+          'distance_km': ?_distanceKm(station),
+        },
+    ],
+  };
+
+  /// Khoảng cách từ người dùng tới trạm, để trợ lý đọc số của trạm gần nhất.
+  double? _distanceKm(Station station) {
+    final user = _userPosition?.point, loc = station.location;
+    if (user == null || loc == null) return null;
+    final km = const Distance().as(
+      LengthUnit.Meter,
+      user,
+      LatLng(loc.latitude, loc.longitude),
+    );
+    return double.parse((km / 1000).toStringAsFixed(2));
+  }
+
+  Map<String, dynamic> _navContext() {
+    final update = _navUpdate, session = _nav!;
+    final step = update?.nextStep;
+    return {
+      'active': true,
+      'destination': session.destination,
+      'remaining_km': (update?.remainingM ?? session.totalM) / 1000,
+      'remaining_min':
+          (update?.remainingSeconds ?? session.route.durationSeconds) / 60,
+      if (step != null) 'next': step.text,
+      'next_m': ?update?.toNextM,
+      'rain_ahead': ?update?.rainAhead,
+      'heat_ahead': ?update?.heatAhead,
+      'off_route': update?.status == NavStatus.offRoute,
+    };
+  }
+
+  Future<void> _loadWakeWord() async {
+    if (!_wakeAllowed) return;
+    final enabled = await WakeWordPrefs.enabled();
+    if (!mounted) return;
+    setState(() => _wakeEnabled = enabled);
+    _resumeWake();
+  }
+
+  WakeWordListener _speechWake() {
+    final wake = WakeWordListener(voice: _voice, onWake: _onWakeWord);
+    wake.state.addListener(() {
+      if (mounted) setState(() => _wakeState = wake.state.value);
+    });
+    return wake;
+  }
+
+  /// Bật lại nghe câu gọi nếu được phép, app đang mở và trợ lý đang tắt.
+  void _resumeWake() {
+    if (!mounted || !_wakeAllowed || !_wakeEnabled || !_active) return;
+    if (_assistantOpen || _live) return;
+    (_wake ??= _speechWake()).start();
+  }
+
+  Future<void> _pauseWake() async {
+    await _wake?.stop();
+  }
+
+  Future<void> _setWakeWord(bool enabled) async {
+    setState(() => _wakeEnabled = enabled);
+    await WakeWordPrefs.setEnabled(enabled);
+    if (enabled) {
+      _resumeWake();
+    } else {
+      await _pauseWake();
+    }
+  }
+
+  /// "Thử lại" khi micro bị chặn: hỏi quyền micro lại và nghe tiếp.
+  void _retryWake() {
+    setState(() => _wakeState = WakeListenState.listening);
+    unawaited(() async {
+      await _wake?.stop();
+      _resumeWake();
+    }());
+  }
+
+  /// Nghe được "Xin chào HeatWatch": trợ lý tự bật lên. Nói kèm câu hỏi thì
+  /// trả lời luôn, chỉ gọi thì chào ngắn rồi nghe.
+  void _onWakeWord(String rest) {
+    if (!mounted || _assistantOpen) return;
+    unawaited(_openVoiceAssistant(wakeQuestion: rest));
+  }
+
+  /// Mở trợ lý. [wakeQuestion]: mở bằng câu gọi "Xin chào HeatWatch"; là
+  /// phần nói sau câu gọi (rỗng nếu chỉ gọi).
+  Future<void> _openVoiceAssistant({String? wakeQuestion}) async {
+    if (_assistantOpen) return;
+    // Đang trò chuyện ở khung nhỏ: mở khung lớn (xem lại cả cuộc trò chuyện).
+    if (_live) await _stopLive(resumeWake: false, quiet: false);
+    _assistantOpen = true;
+    // Micro dành cho trợ lý: thôi nghe câu gọi.
+    await _pauseWake();
+    await _voice.stopSpeaking();
+    if (!mounted) return;
+    _conversation.refresh();
+    // Bấm nút thì trợ lý chủ động nói trước: chào, hoặc nhắc lại câu hỏi đang
+    // chờ.
+    // Chào bằng tiếng người dùng vừa nói (lần đầu: theo ngôn ngữ của app).
+    final s = _speech;
+    String? greeting, reminder, question;
+    if (wakeQuestion != null) {
+      if (wakeQuestion.isEmpty) {
+        greeting = s.assistantWakeReply;
+      } else {
+        question = wakeQuestion;
+      }
+    } else {
+      final pending = _conversation.awaiting.isNotEmpty
+          ? _conversation.turns.lastWhere(
+              (t) => !t.fromUser,
+              orElse: () => const ChatTurn.assistant(''),
+            )
+          : null;
+      if (pending != null && pending.text.isNotEmpty) {
+        reminder = pending.text;
+      } else if (_nav != null) {
+        greeting = s.assistantGreetingNav(_nav!.destination);
+      } else if (_conversation.turns.isEmpty) {
+        greeting = s.assistantGreeting(DateTime.now());
+      } else {
+        greeting = s.assistantAgain;
+      }
+    }
+    final command = await showVoiceAssistant(
+      context,
+      voice: _voice,
+      conversation: _conversation,
+      greeting: greeting,
+      reminder: reminder,
+      question: question,
+      calledByVoice: wakeQuestion != null,
+      ask: (text) => _api.assistant(text, context: _assistantContext()),
+    );
+    _assistantOpen = false;
+    if (command == null || !mounted) {
+      _resumeWake();
+      return;
+    }
+    // Làm lệnh rồi trò chuyện tiếp ở khung nhỏ: người dùng thấy màn hình và
+    // nói tiếp luôn, không phải bấm trợ lý lại.
+    _enterLive(command.reply);
+    final spoken = command.reply.isEmpty
+        ? Future<void>.value()
+        : _say(command.reply);
+    await _runAssistantCommand(command);
+    await spoken;
+    _runLive();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Trò chuyện liên tục ở khung nhỏ
+  // ---------------------------------------------------------------------------
+
+  /// Mọi câu app đọc đi qua đây. Đang nghe ở khung nhỏ thì tắt micro trước
+  /// (không nghe lẫn giọng app); chữ hiện ở khung nhỏ.
+  Future<void> _say(String text) {
+    if (_live && mounted) {
+      // App đang nói: đếm lại giờ im lặng sau khi nói xong.
+      _stopLiveIdle();
+      if (_liveListening) {
+        _liveEcho = true;
+        unawaited(_voice.stopListening());
+      }
+      setState(() {
+        _liveText = text;
+        _livePhase = _LivePhase.speaking;
+      });
+    }
+    final spoken = _voice.speak(text);
+    _speechDone = spoken;
+    return spoken;
+  }
+
+  /// Chờ app đọc xong mọi câu (kể cả câu vừa chen vào).
+  Future<void> _quiet() async {
+    Future<void> current;
+    do {
+      current = _speechDone;
+      await current;
+    } while (!identical(current, _speechDone));
+  }
+
+  bool _liveOn(int run) =>
+      mounted && _live && run == _liveRun && !_assistantOpen;
+
+  /// Bật khung nhỏ (chưa nghe): câu hỏi tiếp theo của lệnh đang làm (ví dụ
+  /// "Bắt đầu dẫn đường không?") cũng ở khung nhỏ.
+  void _enterLive([String text = '']) {
+    if (!mounted) return;
+    if (!_live) _liveRun++;
+    setState(() {
+      _live = true;
+      _liveText = text;
+      _livePhase = _LivePhase.speaking;
+    });
+  }
+
+  /// Nghe liên tục tới khi người dùng bấm X.
+  void _runLive() {
+    if (!_live || !mounted) return;
+    unawaited(_liveLoop(_liveRun));
+  }
+
+  /// Bấm X (hoặc app ẩn): tắt trợ lý, thôi nghe; [quiet]: thôi đọc luôn.
+  Future<void> _stopLive({bool resumeWake = true, bool quiet = true}) async {
+    if (!_live) return;
+    _liveRun++;
+    _endLiveRest();
+    _stopLiveIdle();
+    if (mounted) {
+      setState(() {
+        _live = false;
+        _liveText = '';
+      });
+    }
+    _liveListening = false;
+    await _voice.stopListening();
+    if (quiet) await _voice.stopSpeaking();
+    if (resumeWake) _resumeWake();
+  }
+
+  Future<void> _liveLoop(int run) async {
+    var errors = 0;
+    while (_liveOn(run)) {
+      await _quiet();
+      if (!_liveOn(run)) return;
+      if (_livePhase != _LivePhase.listening) {
+        setState(() => _livePhase = _LivePhase.listening);
+      }
+      // Bắt đầu đếm giờ im lặng (lượt im lặng trước đó không đếm lại).
+      _liveIdle ??= Timer(assistantIdleClose, () {
+        _liveIdle = null;
+        if (_liveOn(run) && _livePhase == _LivePhase.listening) {
+          unawaited(_stopLive());
+        }
+      });
+      final began = DateTime.now();
+      final heard = await _liveHear(run);
+      if (!_liveOn(run)) return;
+      if (heard != null && heard.trim().isNotEmpty) _stopLiveIdle();
+      if (heard == null) {
+        // Micro hỏng hoặc bị chặn: thử lại vài lần rồi thôi, không lặp mãi.
+        errors++;
+        if (errors >= 3) {
+          await _stopLive();
+          if (mounted) _reportProblem(AppStrings.of(context).voiceMicBlocked);
+          return;
+        }
+        await _restLive(const Duration(seconds: 1));
+        continue;
+      }
+      errors = 0;
+      if (heard.trim().isEmpty) {
+        // Im lặng: nghe tiếp, không làm phiền. Lượt kết thúc quá nhanh (máy
+        // báo xong ngay) thì nghỉ một chút để không quay vòng liên tục.
+        if (DateTime.now().difference(began) < const Duration(seconds: 1)) {
+          await _restLive(const Duration(milliseconds: 600));
+        }
+        continue;
+      }
+      // Đang trò chuyện mà vẫn gọi "Xin chào HeatWatch": chỉ gọi thì đáp lời,
+      // có câu hỏi kèm theo thì hỏi phần sau câu gọi.
+      final rest = matchWakePhrase(heard);
+      if (rest != null && rest.isEmpty) {
+        await _say(_speech.assistantWakeReply);
+        continue;
+      }
+      await _liveAsk((rest ?? heard).trim(), run);
+    }
+  }
+
+  /// Một lượt nghe. Trả về chữ nghe được ('' nếu im lặng hoặc bị bỏ vì app
+  /// vừa đọc chen vào), null nếu micro lỗi.
+  Future<String?> _liveHear(int run) async {
+    final turn = Completer<String?>();
+    _liveEcho = false;
+    _liveListening = true;
+    final started = await _voice.listen(
+      onWords: (words, done) {
+        if (run != _liveRun || turn.isCompleted) return;
+        if (done) {
+          turn.complete(words);
+        } else if (words.trim().isNotEmpty && mounted) {
+          // Người dùng đang nói: thôi đếm giờ im lặng.
+          _stopLiveIdle();
+          setState(() => _liveText = words);
+        }
+      },
+      onError: (_) {
+        if (!turn.isCompleted) turn.complete(null);
+      },
+    );
+    if (!started) {
+      _liveListening = false;
+      if (_liveOn(run)) {
+        await _stopLive();
+        if (mounted) _reportProblem(AppStrings.of(context).voiceUnavailable);
+      }
+      return '';
+    }
+    final words = await turn.future;
+    _liveListening = false;
+    return _liveEcho ? '' : words;
+  }
+
+  Future<void> _liveAsk(String text, int run) async {
+    _conversation.addUser(text);
+    setState(() {
+      _liveText = text;
+      _livePhase = _LivePhase.thinking;
+    });
+    final AssistantCommand command;
+    try {
+      command = await _api.assistant(text, context: _assistantContext());
+    } catch (error) {
+      if (!_liveOn(run)) return;
+      await _say('$error');
+      return;
+    }
+    if (!_liveOn(run)) return;
+    _conversation.addAssistant(
+      command.reply,
+      awaiting: command.awaiting,
+      trip: command.pendingTrip,
+    );
+    final spoken = command.reply.isEmpty
+        ? Future<void>.value()
+        : _say(command.reply);
+    if (!command.isConversation) await _runAssistantCommand(command);
+    await spoken;
+  }
+
+  /// Nghỉ giữa hai lượt nghe; tắt trợ lý thì thôi nghỉ ngay.
+  Future<void> _restLive(Duration duration) {
+    _endLiveRest();
+    final done = _liveRestDone = Completer<void>();
+    _liveRest = Timer(duration, () {
+      if (!done.isCompleted) done.complete();
+    });
+    return done.future;
+  }
+
+  void _stopLiveIdle() {
+    _liveIdle?.cancel();
+    _liveIdle = null;
+  }
+
+  void _endLiveRest() {
+    _liveRest?.cancel();
+    _liveRest = null;
+    final done = _liveRestDone;
+    if (done != null && !done.isCompleted) done.complete();
+  }
+
+  /// Trợ lý hỏi một câu (đọc lên rồi mở khung để nghe câu trả lời).
+  Future<void> _askFollowUp(
+    String question,
+    String awaiting, {
+    Map<String, String>? trip,
+  }) async {
+    _conversation.addAssistant(question, awaiting: awaiting, trip: trip);
+    if (_assistantOpen) return;
+    // Hỏi ở khung nhỏ: người dùng vẫn thấy tuyến đường trên màn hình, chỉ
+    // cần nói câu trả lời.
+    final wasLive = _live;
+    _enterLive(question);
+    await _say(question);
+    if (!wasLive) _runLive();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Dẫn đường từng bước
+  // ---------------------------------------------------------------------------
+
+  Stream<UserPosition> _pollPositions() async* {
+    var warned = false;
+    while (mounted && _nav != null) {
+      final outcome = await _locations.locate();
+      if (!mounted || _nav == null) return;
+      if (outcome.position != null) yield outcome.position!;
+      // Bị chặn quyền vị trí: báo một lần bằng giọng, không chờ im lặng mãi.
+      if (outcome.position == null &&
+          !warned &&
+          outcome.status.startsWith('permission_denied')) {
+        warned = true;
+        _reportProblem(_speech.locationUnavailable);
+      }
+      await Future<void>.delayed(const Duration(seconds: 3));
+    }
+  }
+
+  /// Bắt đầu dẫn đường theo [route] (mặc định tuyến đang chọn).
+  void _startNavigation([RainRoute? route]) {
+    final s = _speech;
+    final panel = _routePanelKey.currentState;
+    final chosen = route ?? panel?.selectedRoute ?? _rainPlan?.primary;
+    if (chosen == null || !NavigationSession.canNavigate(chosen)) {
+      _reportProblem(s.navNoRoute);
+      return;
+    }
+    _beginSession(chosen, panel?.destinationLabel ?? '');
+  }
+
+  void _beginSession(
+    RainRoute route,
+    String destination, {
+    bool rerouted = false,
+    UserPosition? firstFix,
+  }) {
+    final s = _speech;
+    setState(() {
+      _nav = NavigationSession(
+        route,
+        destination: destination,
+        vietnamese: s.isVi,
+        rerouted: rerouted,
+      );
+      _navUpdate = null;
+      _tab = 1;
+      _selectedRouteId = route.id;
+    });
+    _conversation.clearAwaiting();
+    // Cuộn lên thanh dẫn đường (trang có thể đang ở khung tìm đường).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final banner = _navBannerKey.currentContext;
+      if (banner != null && banner.mounted) {
+        unawaited(
+          Scrollable.ensureVisible(
+            banner,
+            duration: const Duration(milliseconds: 300),
+          ),
+        );
+      }
+    });
+    if (firstFix != null) _onNavFix(firstFix);
+    // Tìm lại đường thì giữ luồng GPS đang chạy: app có thể đang ở nền, lúc đó
+    // Android không cho bật lại dịch vụ dẫn đường.
+    if (_navSub != null) return;
+    final positions = widget.navigationPositions ?? _livePositions;
+    _navSub = positions().listen(
+      _onNavFix,
+      onError: (Object _) {
+        // Dẫn đường nền lỗi (mất quyền…): chuyển sang hỏi vị trí 3 giây/lần.
+        if (_nav == null || !_tracking) return;
+        _tracking = false;
+        unawaited(_navSub?.cancel());
+        unawaited(_locations.stopTracking());
+        _navSub = _pollPositions().listen(_onNavFix);
+      },
+    );
+  }
+
+  /// GPS khi dẫn đường: dịch vụ nền nếu máy hỗ trợ (vẫn chạy khi tắt màn
+  /// hình), không thì hỏi vị trí 3 giây/lần.
+  Stream<UserPosition> _livePositions() async* {
+    final session = _nav;
+    if (session == null) return;
+    final s = AppStrings.of(context);
+    final started = await _locations.startTracking(
+      s.navNotificationTitle(session.destination),
+      s.navWaitingGps,
+    );
+    if (!mounted || _nav == null) {
+      if (started) unawaited(_locations.stopTracking());
+      return;
+    }
+    if (started) {
+      _tracking = true;
+      _lastNotice = null;
+      yield* _locations.trackedPositions();
+    } else {
+      yield* _pollPositions();
+    }
+  }
+
+  /// Dòng chữ trên thông báo dẫn đường nền.
+  String _navNotice(NavUpdate update, AppStrings s) {
+    final step = update.nextStep;
+    final head = _rerouting
+        ? s.navRerouting
+        : switch (update.status) {
+            NavStatus.offRoute => s.navOffRoute,
+            NavStatus.wrongWay => s.navWrongWay,
+            NavStatus.weakSignal => s.navWeakGps,
+            NavStatus.arrived => s.navArrivedAt(_nav?.destination ?? ''),
+            NavStatus.onRoute =>
+              step == null
+                  ? s.navKeepGoing
+                  : '${update.toNextM == null ? '' : '${s.navDistance(update.toNextM!)} · '}'
+                        '${s.isVi || step.textEn.isEmpty ? step.text : step.textEn}',
+          };
+    return '$head\n${s.navRemaining(update.remainingM, update.remainingSeconds)}';
+  }
+
+  void _onNavFix(UserPosition fix) {
+    final session = _nav;
+    if (session == null || !mounted) return;
+    final update = session.update(fix);
+    setState(() {
+      _navUpdate = update;
+      _userPosition = fix;
+    });
+    if (_tracking) {
+      final s = AppStrings.of(context);
+      final notice = _navNotice(update, s);
+      if (notice != _lastNotice) {
+        _lastNotice = notice;
+        unawaited(
+          _locations.updateTracking(
+            s.navNotificationTitle(session.destination),
+            notice,
+          ),
+        );
+      }
+    }
+    // Đang trò chuyện thì không chen giọng đọc, thanh dẫn đường vẫn cập nhật.
+    if (update.announcements.isNotEmpty && !_assistantOpen) {
+      unawaited(_say(update.announcements.join(' ')));
+    }
+    if (update.arrived) {
+      final s = AppStrings.of(context);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(s.navArrivedAt(session.destination))),
+        );
+      _stopNavigation(speak: false);
+      return;
+    }
+    if (update.needsReroute) unawaited(_reroute(fix));
+  }
+
+  void _stopNavigationState() {
+    _navSub?.cancel();
+    _navSub = null;
+    if (_tracking) unawaited(_locations.stopTracking());
+    _tracking = false;
+    _lastNotice = null;
+    _nav = null;
+    _navUpdate = null;
+    _rerouting = false;
+  }
+
+  void _stopNavigation({bool speak = true}) {
+    if (_nav == null) return;
+    setState(_stopNavigationState);
+    if (speak) unawaited(_voice.stopSpeaking());
+  }
+
+  /// Đi sai đường: tìm lại tuyến từ [fix] tới cùng nơi đến rồi dẫn tiếp.
+  /// [manual]: người dùng bảo "tìm đường khác" — bỏ qua thời gian chờ và
+  /// ưu tiên tuyến khác hẳn tuyến đang đi.
+  Future<void> _reroute(UserPosition fix, {bool manual = false}) async {
+    if (_rerouting) return;
+    final now = DateTime.now();
+    if (!manual &&
+        _lastReroute != null &&
+        now.difference(_lastReroute!) < _rerouteCooldown) {
+      return;
+    }
+    final old = _nav;
+    final destination =
+        old?.destination ?? _routePanelKey.currentState?.destinationLabel ?? '';
+    setState(() {
+      _rerouting = true;
+      _lastReroute = now;
+    });
+    final panel = await _onTab(1, _routePanelKey);
+    final result = panel == null
+        ? (plan: null, problem: null)
+        : await panel.rerouteFrom(fix);
+    if (!mounted) return;
+    setState(() => _rerouting = false);
+    final plan = result.plan;
+    if (plan == null) {
+      _reportProblem(result.problem);
+      return;
+    }
+    var route = plan.primary;
+    if (manual && old != null) {
+      // Chọn tuyến trùng ít nhất với tuyến đang đi.
+      final ranked = [...plan.routes]
+        ..sort(
+          (a, b) => NavigationSession.overlap(
+            a,
+            old.route,
+          ).compareTo(NavigationSession.overlap(b, old.route)),
+        );
+      route = ranked.first;
+      if (NavigationSession.overlap(route, old.route) > .9) {
+        _reportProblem(_speech.navNoAlternative);
+      }
+      panel?.selectRoute(route);
+    }
+    if (old != null || _nav != null) {
+      _beginSession(route, destination, rerouted: true, firstFix: fix);
+    } else {
+      await _askFollowUp(_speech.navAskStart(route), 'confirm_nav');
+    }
+  }
+
+  /// "Tìm đường khác" khi chưa dẫn đường: đổi sang tuyến khác trong kết quả.
+  Future<void> _alternativeRoute() async {
+    final s = _speech;
+    final panel = await _onTab(1, _routePanelKey);
+    final plan = panel?.plan, current = panel?.selectedRoute;
+    if (panel == null || plan == null || current == null) {
+      _reportProblem(s.navNoRoute);
+      return;
+    }
+    final others = plan.routes.where((r) => r.id != current.id).toList()
+      ..sort(
+        (a, b) => NavigationSession.overlap(
+          a,
+          current,
+        ).compareTo(NavigationSession.overlap(b, current)),
+      );
+    if (others.isEmpty ||
+        NavigationSession.overlap(others.first, current) > .9) {
+      _reportProblem(s.navNoAlternative);
+      return;
+    }
+    panel.selectRoute(others.first);
+    await _askFollowUp(
+      '${s.navAlternative(others.first)} ${s.isVi ? 'Bạn muốn bắt đầu dẫn đường không?' : 'Start navigation?'}',
+      'confirm_nav',
+    );
+  }
+
+  /// Chuyển tab rồi chờ khung mới dựng xong để gọi vào nó.
+  Future<T?> _onTab<T extends State>(int tab, GlobalKey<T> key) async {
+    if (_tab != tab) setState(() => _tab = tab);
+    for (var i = 0; i < 10 && key.currentState == null; i++) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return null;
+    }
+    return key.currentState;
+  }
+
+  /// Lệnh giọng nói không làm được: hiện và đọc lý do.
+  void _reportProblem(String? problem, {bool english = false}) {
+    if (problem == null || problem.isEmpty || !mounted) return;
+    // Người dùng nói tiếng Anh: báo lỗi bằng tiếng Anh.
+    if (english) problem = problemInEnglish(problem);
+    // Lưu cả câu báo lỗi vào cuộc trò chuyện: mở lại khung vẫn thấy.
+    _conversation.addAssistant(problem);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(problem)));
+    unawaited(_say(problem));
+  }
+
+  Future<void> _runAssistantCommand(AssistantCommand command) async {
+    // Trả lời bằng tiếng người dùng vừa nói, không theo ngôn ngữ của app.
+    final english = looksEnglish(command.reply);
+    _spokenEnglish = english;
+    final speech = _speech;
+    switch (command.action) {
+      case AssistantAction.rainRoute:
+        final panel = await _onTab(1, _routePanelKey);
+        if (panel == null) return;
+        final panelContext = _routePanelKey.currentContext;
+        if (panelContext != null && panelContext.mounted) {
+          unawaited(
+            Scrollable.ensureVisible(
+              panelContext,
+              duration: const Duration(milliseconds: 300),
+              alignment: .05,
+            ),
+          );
+        }
+        // Trợ lý tự chọn giờ khởi hành người dùng nói rồi tự tìm đường:
+        // người dùng không phải bấm gì thêm.
+        final departure = command.departureFrom(DateTime.now());
+        final problem = await panel.planByVoice(
+          origin: command.origin,
+          destination: command.destination,
+          departure: departure,
+        );
+        if (!mounted) return;
+        if (problem != null && panel.missingOrigin) {
+          // Không lấy được GPS: hỏi người dùng đang ở đâu, nhớ nơi đến và giờ
+          // đi, người dùng chỉ cần nói tên nơi là tìm đường tiếp.
+          await _askFollowUp(
+            speech.assistantAskOrigin(command.destination),
+            'origin',
+            trip: {
+              'origin': '',
+              'destination': command.destination,
+              'depart_minutes': '${command.departMinutes}',
+            },
+          );
+        } else if (problem != null) {
+          _reportProblem(problem, english: english);
+        } else if (panel.selectedRoute case final route?) {
+          if (_nav != null) _stopNavigation(speak: false);
+          final s = speech;
+          if (departure == null) {
+            // Tìm được tuyến: tóm tắt rồi hỏi có dẫn đường không.
+            await _askFollowUp(s.navAskStart(route), 'confirm_nav');
+          } else {
+            // Đi sau: tóm tắt tuyến theo dự báo lúc khởi hành, đến giờ mới dẫn đường.
+            final summary = s.navScheduled(route, departure);
+            _conversation.addAssistant(summary);
+            await _say(summary);
+          }
+        }
+      case AssistantAction.weatherAt:
+        final panel = await _onTab(0, _weatherPanelKey);
+        final problem = await panel?.showWeatherFor(command.place);
+        if (!mounted || panel == null) return;
+        if (problem != null) {
+          _reportProblem(problem, english: english);
+          return;
+        }
+        // Đọc luôn kết quả: người dùng không phải nhìn màn hình.
+        final summary = panel.voiceSummary(english: english);
+        if (summary != null) {
+          _conversation.addAssistant(summary);
+          await _say(summary);
+        }
+      case AssistantAction.openTab:
+        final index = const {
+          'weather': 0,
+          'map': 1,
+          'alerts': 2,
+          'settings': 3,
+        }[command.tab];
+        if (index != null) setState(() => _tab = index);
+      case AssistantAction.locateMe:
+        setState(() => _tab = 1);
+        final fix = await _locate();
+        // Hỏi bằng giọng thì báo bằng giọng khi không định vị được.
+        if (fix == null && mounted && _locationOutcome?.position == null) {
+          _reportProblem(speech.locationUnavailable);
+        }
+      case AssistantAction.answer:
+        break;
+      case AssistantAction.navStart:
+        if (_nav == null) _startNavigation();
+      case AssistantAction.navStop:
+        _stopNavigation(speak: false);
+      case AssistantAction.reroute:
+        if (_nav != null) {
+          final fix = _navUpdate?.position ?? _userPosition ?? await _locate();
+          if (fix == null) {
+            if (mounted) {
+              _reportProblem(speech.locationUnavailable);
+            }
+            return;
+          }
+          await _reroute(fix, manual: true);
+        } else {
+          await _alternativeRoute();
+        }
+    }
   }
 
   Future<void> _openStation(Station station) async {
@@ -398,129 +1318,144 @@ class _DashboardScreenState extends State<DashboardScreen>
         child: SafeArea(
           child: Column(
             children: [
-              if (_refreshing && !_loading)
-                const LinearProgressIndicator(minHeight: 2),
+              SizedBox(
+                height: 2,
+                child: _refreshing && !_loading
+                    ? const LinearProgressIndicator(minHeight: 2)
+                    : null,
+              ),
               Expanded(
                 child: RefreshIndicator(
                   onRefresh: _load,
-                  child: ListView(
+                  child: SingleChildScrollView(
+                    // Mỗi tab có thanh cuộn riêng: chuyển tab là mở tab mới từ
+                    // đầu trang, không theo vị trí cuộn của tab cũ.
+                    key: ValueKey('tab-$_tab'),
                     physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
-                    children: [
-                      Center(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 1000),
-                          child: AnimatedSwitcher(
-                            duration: disableAnimations
-                                ? Duration.zero
-                                : const Duration(milliseconds: 220),
-                            switchInCurve: Curves.easeOutCubic,
-                            child: Column(
-                              key: ValueKey(_tab),
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                if (_tab != 0) ...[
-                                  Text(
-                                    s.headingForTab(_tab),
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .headlineMedium
-                                        ?.copyWith(fontSize: 26),
+                    // Chừa chỗ dưới cùng cho nút trợ lý nổi (56 + lề 16) để
+                    // nút không che nội dung cuối trang (thẻ tuyến đường).
+                    padding: const EdgeInsets.fromLTRB(18, 12, 18, 96),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 1000),
+                        child: AnimatedSwitcher(
+                          duration: disableAnimations
+                              ? Duration.zero
+                              : const Duration(milliseconds: 220),
+                          switchInCurve: Curves.easeOutCubic,
+                          child: Column(
+                            key: ValueKey(_tab),
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              // Tab Thời tiết và Cài đặt không có tiêu đề trang.
+                              if (_tab != 0 && _tab != 3) ...[
+                                Text(
+                                  s.headingForTab(_tab),
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .headlineMedium
+                                      ?.copyWith(fontSize: 26),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  s.subtitleForTab(_tab),
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: hw.muted,
                                   ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    s.subtitleForTab(_tab),
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      color: hw.muted,
-                                    ),
+                                ),
+                                const SizedBox(height: 18),
+                              ],
+                              if (_error != null &&
+                                  _tab != 3 &&
+                                  (_tab != 0 || _stations.isEmpty))
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 14),
+                                  child: MessageCard(
+                                    title: s.serverConnectFailedTitle,
+                                    message: _error!,
+                                    onRetry: _load,
                                   ),
-                                  const SizedBox(height: 18),
-                                ],
-                                if (_tab == 0)
-                                  WeatherPanel(
-                                    key: ValueKey(_api.baseUrl),
-                                    api: _api,
-                                    stations: _stations,
-                                    onLocate: () async =>
-                                        _userPosition ?? await _locate(),
-                                    autoRefresh: widget.autoRefresh,
-                                    onLocationSelected: (point, label) {
-                                      setState(() {
-                                        _searchedPoint = point;
-                                        _searchedLabel = label;
-                                      });
-                                    },
-                                    onLocationCleared: () {
-                                      setState(() {
-                                        _searchedPoint = null;
-                                        _searchedLabel = null;
-                                      });
-                                    },
-                                  )
-                                else if (_tab == 3)
-                                  SettingsPanel(
-                                    serverUrl: _api.baseUrl,
-                                    onOpenServerSettings: _settings,
-                                  )
-                                else if (_tab == 1)
-                                  _mapSummary(hw, s, online, hot)
-                                else
-                                  _summary(hw, s, online, hot),
-                                if (_syncedAt != null && _tab != 3 && _tab != 0)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 10),
-                                    child: Row(
-                                      children: [
-                                        Icon(
-                                          Icons.sync,
-                                          size: 13,
-                                          color: hw.muted,
-                                        ),
-                                        const SizedBox(width: 5),
-                                        Expanded(
-                                          child: Text(
-                                            s.syncedLabel(
-                                              _syncedAt,
-                                              _error != null,
-                                            ),
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              color: hw.muted,
-                                            ),
+                                ),
+                              if (_tab == 0)
+                                WeatherPanel(
+                                  key: _weatherPanelKey,
+                                  api: _api,
+                                  stations: _stations,
+                                  onLocate: () async =>
+                                      _userPosition ?? await _locate(),
+                                  autoRefresh: widget.autoRefresh,
+                                  onLocationSelected: (point, label) {
+                                    setState(() {
+                                      _searchedPoint = point;
+                                      _searchedLabel = label;
+                                    });
+                                  },
+                                  onLocationCleared: () {
+                                    setState(() {
+                                      _searchedPoint = null;
+                                      _searchedLabel = null;
+                                    });
+                                  },
+                                )
+                              else if (_tab == 3)
+                                SettingsPanel(
+                                  serverUrl: _api.baseUrl,
+                                  onOpenServerSettings: _settings,
+                                  api: _api,
+                                  wakeWord: _wakeAllowed ? _wakeEnabled : null,
+                                  onWakeWordChanged: _setWakeWord,
+                                  wakeState: _wakeState,
+                                  onRetryWake: _retryWake,
+                                )
+                              else if (_tab == 1)
+                                _mapSummary(hw, s, online, hot)
+                              else
+                                _summary(hw, s, online, hot),
+                              if (_syncedAt != null && _tab != 3 && _tab != 0)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 10),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons.sync,
+                                        size: 13,
+                                        color: hw.muted,
+                                      ),
+                                      const SizedBox(width: 5),
+                                      Expanded(
+                                        child: Text(
+                                          s.syncedLabel(
+                                            _syncedAt,
+                                            _error != null,
+                                          ),
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: hw.muted,
                                           ),
                                         ),
-                                      ],
-                                    ),
+                                      ),
+                                    ],
                                   ),
-                                if (_error != null && _tab != 3 && _tab != 0)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 14),
-                                    child: MessageCard(
-                                      title: s.serverConnectFailedTitle,
-                                      message: _error!,
-                                      onRetry: _load,
-                                    ),
+                                ),
+                              if (_tab == 0 || _tab == 3)
+                                const SizedBox.shrink()
+                              else if (_loading)
+                                const Padding(
+                                  padding: EdgeInsets.all(48),
+                                  child: Center(
+                                    child: CircularProgressIndicator(),
                                   ),
-                                if (_tab == 0 || _tab == 3)
-                                  const SizedBox.shrink()
-                                else if (_loading)
-                                  const Padding(
-                                    padding: EdgeInsets.all(48),
-                                    child: Center(
-                                      child: CircularProgressIndicator(),
-                                    ),
-                                  )
-                                else if (_tab == 1)
-                                  ..._mapContent(hw, s)
-                                else
-                                  ..._alertContent(hw, s),
-                              ],
-                            ),
+                                )
+                              else if (_tab == 1)
+                                ..._mapContent(hw, s)
+                              else
+                                ..._alertContent(hw, s),
+                            ],
                           ),
                         ),
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -528,6 +1463,36 @@ class _DashboardScreenState extends State<DashboardScreen>
           ),
         ),
       ),
+      floatingActionButtonLocation: _live
+          ? FloatingActionButtonLocation.centerFloat
+          : FloatingActionButtonLocation.endFloat,
+      floatingActionButton: _live
+          ? _LiveBar(
+              phase: _livePhase,
+              text: _liveText,
+              strings: s,
+              onOpen: _openVoiceAssistant,
+              onClose: () => unawaited(_stopLive()),
+            )
+          : FloatingActionButton(
+              key: const ValueKey('voice-assistant'),
+              tooltip: _wakeEnabled && _wakeState == WakeListenState.blocked
+                  ? s.wakeBlocked
+                  : s.voiceTooltip,
+              onPressed: _openVoiceAssistant,
+              shape: const CircleBorder(),
+              backgroundColor: Colors.transparent,
+              foregroundColor: Colors.white,
+              elevation: 6,
+              // Câu gọi bị chặn micro: dấu micro gạch trên nút trợ lý.
+              child: Badge(
+                key: const ValueKey('wake-blocked-badge'),
+                isLabelVisible:
+                    _wakeEnabled && _wakeState == WakeListenState.blocked,
+                label: const Icon(Icons.mic_off, size: 10, color: Colors.white),
+                child: const AssistantAvatar(showMic: true),
+              ),
+            ),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
           border: Border(top: BorderSide(color: hw.cardBorder)),
@@ -683,227 +1648,58 @@ class _DashboardScreenState extends State<DashboardScreen>
         ],
       );
 
-  List<Widget> _stationList(HeatWatchColors hw, AppStrings s) {
-    final filtered = _stations.where((e) {
-      final matchesQuery = '${e.name} ${e.id}'.toLowerCase().contains(
-        _query.toLowerCase(),
-      );
-      final matchesFilter = switch (_filter) {
-        _StationFilter.all => true,
-        _StationFilter.online => e.online,
-        _StationFilter.warning => (e.latest?.level ?? -1) > 0,
-      };
-      return matchesQuery && matchesFilter;
-    }).toList();
-    return [
-      SectionTitle(s.stationListTitle, subtitle: s.stationListSubtitle),
-      TextField(
-        controller: _searchController,
-        onChanged: (value) => setState(() => _query = value),
-        decoration: InputDecoration(
-          prefixIcon: const Icon(Icons.search),
-          labelText: s.searchStationsLabel,
-          suffixIcon: _query.isNotEmpty
-              ? IconButton(
-                  onPressed: () {
-                    _searchController.clear();
-                    setState(() => _query = '');
-                  },
-                  icon: const Icon(Icons.close, size: 18),
-                )
-              : null,
-        ),
-      ),
-      const SizedBox(height: 10),
-      Wrap(
-        spacing: 8,
-        runSpacing: 6,
-        children: [
-          ChoiceChip(
-            label: Text(s.filterAll),
-            selected: _filter == _StationFilter.all,
-            onSelected: (_) => setState(() => _filter = _StationFilter.all),
-          ),
-          ChoiceChip(
-            label: Text(s.filterOnline),
-            selected: _filter == _StationFilter.online,
-            onSelected: (_) => setState(() => _filter = _StationFilter.online),
-          ),
-          ChoiceChip(
-            label: Text(s.filterWarning),
-            selected: _filter == _StationFilter.warning,
-            onSelected: (_) => setState(() => _filter = _StationFilter.warning),
-          ),
-        ],
-      ),
-      const SizedBox(height: 14),
-      if (filtered.isEmpty)
-        MessageCard(
-          title: _stations.isEmpty ? s.noStationsTitle : s.noSearchResultsTitle,
-          message: _stations.isEmpty
-              ? s.noStationsMessage
-              : s.noSearchResultsMessage,
-        ),
-      for (final station in filtered)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: _stationCard(hw, s, station),
-        ),
-    ];
-  }
-
-  Widget _stationCard(HeatWatchColors hw, AppStrings s, Station station) {
-    final level = station.latest?.level ?? -1;
-    final accent = adaptiveLevelColor(context, level);
-    return Container(
-      decoration: elevatedCardDecoration(hw, radius: 20),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => _openStation(station),
-        child: Container(
-          decoration: BoxDecoration(
-            border: Border(left: BorderSide(color: accent, width: 4)),
-          ),
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: hw.turquoise.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(Icons.sensors, color: hw.turquoise, size: 22),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          station.name,
-                          style: Theme.of(context).textTheme.titleMedium,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          station.id,
-                          style: TextStyle(fontSize: 12, color: hw.muted),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(Icons.chevron_right, color: hw.muted),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 10,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        s.heatIndexLabel,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: hw.muted,
-                        ),
-                      ),
-                      Text(
-                        measurement(station.latest?.heatIndex),
-                        style: TextStyle(
-                          color: hw.ink,
-                          fontSize: 34,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -1,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ],
-                  ),
-                  StatusBadge(level: level),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  _miniPill(
-                    hw,
-                    Icons.thermostat,
-                    '${s.temperatureLabel} ${measurement(station.latest?.temperature)}',
-                    const Color(0xFFF59E0B),
-                  ),
-                  _miniPill(
-                    hw,
-                    Icons.water_drop_outlined,
-                    '${s.humidityLabel} ${measurement(station.latest?.humidity, '%')}',
-                    hw.turquoise,
-                  ),
-                ],
-              ),
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 10),
-                child: Divider(height: 1),
-              ),
-              Wrap(
-                spacing: 12,
-                runSpacing: 6,
-                children: [
-                  Text(
-                    station.online
-                        ? '● ${s.stationOnline}'
-                        : '● ${s.stationOfflineSignal}',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: station.online ? hw.safe : hw.muted,
-                    ),
-                  ),
-                  Text(
-                    s.relativeUpdateText(
-                      station.latest?.createdAt ?? station.lastSeen,
-                    ),
-                    style: TextStyle(fontSize: 11, color: hw.muted),
-                  ),
-                ],
-              ),
-              if (station.hasLocation)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    '${station.mapLatitude!.toStringAsFixed(4)}, ${station.mapLongitude!.toStringAsFixed(4)}',
-                    style: TextStyle(fontSize: 11, color: hw.muted),
-                  ),
-                ),
-              Padding(
-                padding: const EdgeInsets.only(top: 5),
-                child: Text(
-                  s.stationLocationDescription(station),
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: station.locationSource == 'lbs'
-                        ? hw.caution
-                        : hw.blue,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+  /// Lọc danh sách điểm đo theo tên/mã thiết bị và trạng thái.
+  List<Station> _filteredStations() => _stations.where((e) {
+    final matchesQuery = '${e.name} ${e.id}'.toLowerCase().contains(
+      _query.trim().toLowerCase(),
     );
-  }
+    final matchesFilter = switch (_filter) {
+      _StationFilter.all => true,
+      _StationFilter.online => e.online,
+      _StationFilter.warning => (e.latest?.level ?? -1) > 0,
+    };
+    return matchesQuery && matchesFilter;
+  }).toList();
+
+  /// Ô tìm điểm đo theo tên hoặc mã thiết bị và bộ lọc trạng thái.
+  List<Widget> _stationSearch(AppStrings s) => [
+    TextField(
+      controller: _searchController,
+      onChanged: (value) => setState(() => _query = value),
+      decoration: InputDecoration(
+        prefixIcon: const Icon(Icons.search),
+        labelText: s.searchStationsLabel,
+        suffixIcon: _query.isNotEmpty
+            ? IconButton(
+                tooltip: s.isVi ? 'Xóa tìm kiếm' : 'Clear search',
+                onPressed: () {
+                  _searchController.clear();
+                  setState(() => _query = '');
+                },
+                icon: const Icon(Icons.close, size: 18),
+              )
+            : null,
+      ),
+    ),
+    const SizedBox(height: 10),
+    Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      children: [
+        for (final (filter, label) in [
+          (_StationFilter.all, s.filterAll),
+          (_StationFilter.online, s.filterOnline),
+          (_StationFilter.warning, s.filterWarning),
+        ])
+          ChoiceChip(
+            label: Text(label),
+            selected: _filter == filter,
+            onSelected: (_) => setState(() => _filter = filter),
+          ),
+      ],
+    ),
+    const SizedBox(height: 12),
+  ];
 
   Widget _miniPill(
     HeatWatchColors hw,
@@ -935,6 +1731,19 @@ class _DashboardScreenState extends State<DashboardScreen>
   );
 
   List<Widget> _mapContent(HeatWatchColors hw, AppStrings s) => [
+    if (_nav != null)
+      NavigationBanner(
+        key: _navBannerKey,
+        destination: _nav!.destination,
+        update: _navUpdate,
+        rerouting: _rerouting,
+        fallbackRoute: _nav!.route,
+        onStop: _stopNavigation,
+        onReroute: () async {
+          final fix = _navUpdate?.position ?? _userPosition ?? await _locate();
+          if (fix != null && mounted) await _reroute(fix, manual: true);
+        },
+      ),
     const SizedBox(height: 12),
     StationMap(
       key: _routeMapKey,
@@ -983,7 +1792,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       ),
     const SizedBox(height: 12),
     RainRoutePanel(
-      key: ValueKey(_api.baseUrl),
+      key: _routePanelKey,
       api: _api,
       defaultOrigin: _userPosition,
       onPlan: (plan) => setState(() {
@@ -1004,6 +1813,7 @@ class _DashboardScreenState extends State<DashboardScreen>
         }
       },
       onUseLocation: () async => _userPosition ?? await _locate(),
+      onStartNavigation: _startNavigation,
     ),
     Padding(
       padding: const EdgeInsets.only(top: 10),
@@ -1017,8 +1827,16 @@ class _DashboardScreenState extends State<DashboardScreen>
       MessageCard(
         title: s.noStationsOnMapTitle,
         message: s.noStationsOnMapSubtitle,
-      ),
-    for (final station in _stations)
+      )
+    else ...[
+      ..._stationSearch(s),
+      if (_filteredStations().isEmpty)
+        MessageCard(
+          title: s.noSearchResultsTitle,
+          message: s.noSearchResultsMessage,
+        ),
+    ],
+    for (final station in _filteredStations())
       Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: Container(
@@ -1039,11 +1857,11 @@ class _DashboardScreenState extends State<DashboardScreen>
               ),
             ),
             title: Text(
-              station.id,
+              station.name,
               style: TextStyle(fontWeight: FontWeight.w700, color: hw.ink),
             ),
             subtitle: Text(
-              '${station.name}\n${s.stationLocationDescription(station)}\n${measurement(station.latest?.heatIndex)} · '
+              '${station.code != station.name ? '${station.code}\n' : ''}${s.stationLocationDescription(station)}\n${s.heatIndexLabel} ${measurement(station.latest?.heatIndex)} · '
               '${station.hasLocation ? (station.online ? s.stationConnected : s.stationLostSignal) : s.stationAwaitingCoords}',
               style: TextStyle(fontSize: 12, color: hw.muted),
             ),
@@ -1200,6 +2018,114 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   String _stationName(String id) {
     final match = _stations.where((e) => e.id == id);
-    return match.isEmpty ? id : match.first.name;
+    return match.isEmpty ? stationLabel(id) : match.first.name;
+  }
+}
+
+enum _LivePhase { listening, thinking, speaking }
+
+/// Khung trò chuyện thu nhỏ ở giữa dưới cùng: một dòng chữ (đang nghe gì,
+/// trợ lý vừa nói gì; chạm để mở cả cuộc trò chuyện) và nút X tắt trợ lý.
+/// Vòng sáng quanh nút X sáng lên khi đang nghe (không nhấp nháy liên tục,
+/// đỡ tốn pin).
+class _LiveBar extends StatelessWidget {
+  const _LiveBar({
+    required this.phase,
+    required this.text,
+    required this.strings,
+    required this.onOpen,
+    required this.onClose,
+  });
+
+  final _LivePhase phase;
+  final String text;
+  final AppStrings strings;
+  final VoidCallback onOpen;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final hw = HeatWatchColors.of(context);
+    final s = strings;
+    final listening = phase == _LivePhase.listening;
+    // Đang nghe: vẫn giữ câu trợ lý vừa nói (đọc lại được), thêm dòng nhỏ
+    // "Đang nghe…".
+    final caption = switch (phase) {
+      _LivePhase.listening => text.isNotEmpty ? text : s.liveListening,
+      _LivePhase.thinking => text.isNotEmpty ? text : s.voiceThinkingShort,
+      _LivePhase.speaking => text,
+    };
+    final hint = listening && text.isNotEmpty ? s.liveListening : null;
+    return Column(
+      key: const ValueKey('live-assistant'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (caption.isNotEmpty)
+          GestureDetector(
+            key: const ValueKey('live-caption'),
+            onTap: onOpen,
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 340),
+              margin: const EdgeInsets.symmetric(horizontal: 24),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: .72),
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const AssistantAvatar(size: 22),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          caption,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                          ),
+                        ),
+                        if (hint != null)
+                          Text(
+                            hint,
+                            key: const ValueKey('live-hint'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: hw.turquoise, fontSize: 11),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        const SizedBox(height: 10),
+        AnimatedContainer(
+          duration: const Duration(milliseconds: 250),
+          padding: EdgeInsets.all(listening ? 5 : 3),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: hw.turquoise.withValues(alpha: listening ? .55 : .2),
+          ),
+          child: Material(
+            color: Colors.black.withValues(alpha: .75),
+            shape: const CircleBorder(),
+            child: IconButton(
+              key: const ValueKey('live-close'),
+              tooltip: s.liveClose,
+              onPressed: onClose,
+              icon: const Icon(Icons.close, color: Colors.white),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }

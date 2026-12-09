@@ -4,7 +4,8 @@ from unittest.mock import patch
 
 from .app import app
 from .rain_routes import RouteError
-from .weather import normalize_weather
+from . import rain_routes
+from .weather import normalize_met, normalize_weather
 
 
 def upstream_weather():
@@ -25,6 +26,111 @@ def upstream_weather():
             "is_day": [0, 0, 0],
         },
     }
+
+
+def met_weather(start, hours=14, symbol="rainshowers_day"):
+    """Bản tin MET Norway: một mốc mỗi giờ từ giờ UTC [start]."""
+    def entry(i):
+        return {
+            "time": datetime.fromtimestamp(start + i * 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "data": {
+                "instant": {"details": {"air_temperature": 30.0 + i / 10, "relative_humidity": 70.0,
+                                        "ultraviolet_index_clear_sky": 6.5}},
+                "next_1_hours": {"summary": {"symbol_code": symbol if i == 0 else "clearsky_night"},
+                                 "details": {"precipitation_amount": 1.2 if i == 0 else 0.0}},
+            },
+        }
+    return {"geometry": {"coordinates": [106.65, 11.02, 20]},
+            "properties": {"timeseries": [entry(i) for i in range(hours)]}}
+
+
+class MetNorwayFallbackTests(unittest.TestCase):
+    """Open-Meteo không phản hồi thì lấy thời tiết MET Norway (người dùng gặp 08/12/2026)."""
+
+    def fetch(self, open_meteo_fails=True, met_fails=False):
+        calls = []
+        hour = int(datetime.now(timezone.utc).timestamp()) // 3600 * 3600
+
+        def fake(url, *, params=None, provider=None, ttl=600, **kwargs):
+            calls.append((provider, rain_routes._seconds_left()))
+            if provider == "conditions":
+                if open_meteo_fails:
+                    raise RouteError("timeout", 503)
+                return upstream_weather()
+            if provider == "met_norway":
+                if met_fails:
+                    raise RouteError("timeout", 503)
+                self.assertEqual(params, {"lat": "11.02", "lon": "106.65"})
+                return met_weather(hour)
+            raise RouteError("air quality down", 503)
+        return fake, calls
+
+    def test_weather_falls_back_to_met_norway(self):
+        fake, calls = self.fetch()
+        with patch("backend.weather.http_json", side_effect=fake):
+            response = app.test_client().get("/api/weather?point=11.0213,106.6512")
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertEqual(data["source"], "MET Norway")
+        self.assertEqual(data["current"]["temperature"], 30.0)
+        self.assertEqual(data["current"]["humidity"], 70.0)
+        self.assertEqual(data["current"]["icon"], "rain")
+        self.assertEqual(data["current"]["description"], "Mưa rào")
+        self.assertTrue(data["current"]["time"].endswith("+07:00"))
+        self.assertIsNone(data["current"]["rain_probability"])
+        self.assertEqual(len(data["hourly"]), 12)
+        self.assertEqual(data["hourly"][0]["icon"], "night")
+        # Mỗi nguồn có hạn chót riêng, cộng lại vẫn dưới 30 giây app chờ.
+        self.assertEqual([p for p, _ in calls], ["conditions", "met_norway"])
+        self.assertLessEqual(calls[0][1], 13)
+        self.assertLessEqual(calls[1][1], 12)
+
+    def test_asking_now_skips_the_ten_minute_cache(self):
+        ttls = {}
+
+        def fake(url, *, params=None, provider=None, ttl=600, **kwargs):
+            ttls.setdefault(provider, []).append(ttl)
+            return upstream_weather() if provider == "conditions" else {"current": {}}
+        with patch("backend.weather.http_json", side_effect=fake),                 patch("backend.weather.nearby_sensor", return_value=None):
+            client = app.test_client()
+            client.get("/api/weather?point=11.02,106.65")
+            client.get("/api/weather?point=11.02,106.65&fresh=1")
+            client.get("/api/environment?point=11.02,106.65&fresh=1")
+        self.assertEqual(ttls["conditions"], [600, 60, 60])
+        self.assertEqual(ttls["air_quality"], [60])
+
+    def test_open_meteo_working_does_not_call_met_norway(self):
+        fake, calls = self.fetch(open_meteo_fails=False)
+        with patch("backend.weather.http_json", side_effect=fake):
+            data = app.test_client().get("/api/weather?point=11.02,106.65").get_json()
+        self.assertEqual(data["source"], "Open-Meteo")
+        self.assertEqual([p for p, _ in calls], ["conditions"])
+
+    def test_both_sources_down_is_a_clear_503(self):
+        fake, _ = self.fetch(met_fails=True)
+        with patch("backend.weather.http_json", side_effect=fake):
+            response = app.test_client().get("/api/weather?point=11.02,106.65")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.get_json()["code"], "weather_unavailable")
+
+    def test_environment_uses_met_norway_too(self):
+        fake, _ = self.fetch()
+        with patch("backend.weather.http_json", side_effect=fake),                 patch("backend.weather.nearby_sensor", return_value=None):
+            response = app.test_client().get("/api/environment?point=11.02,106.65")
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertEqual(data["source"], "MET Norway")
+        self.assertEqual(data["temperature"], 30.0)
+        self.assertEqual(data["uv_index"], 6.5)
+        self.assertEqual(data["uv_source"], "met_norway")
+
+    def test_stale_or_future_met_forecast_is_rejected(self):
+        hour = 1_800_000_000 // 3600 * 3600
+        with self.assertRaises(ValueError):
+            normalize_met(met_weather(hour - 10 * 3600, hours=4), 106.65, now=hour)
+        # Bản tin bắt đầu ngay giờ tới: dùng mốc đầu làm hiện tại.
+        data = normalize_met(met_weather(hour + 1800, hours=4), 106.65, now=hour)
+        self.assertEqual(data["current"]["temperature"], 30.0)
 
 
 class WeatherTests(unittest.TestCase):
@@ -69,6 +175,22 @@ class WeatherTests(unittest.TestCase):
         self.assertEqual(result.status_code, 503)
         self.assertEqual(result.get_json()["code"], "weather_unavailable")
 
+    def test_trace_drizzle_is_called_cloudy_not_mua_phun(self):
+        # Người dùng báo 08/12 13:00 ở Bình Dương: Open-Meteo mã 51, mưa 0,05 mm,
+        # app hiện "Mưa phùn nhẹ" trong khi trời không mưa.
+        upstream = upstream_weather()
+        upstream["current"].update({"weather_code": 51, "is_day": 1, "rain": 0.03, "precipitation": 0.05})
+        current = normalize_weather(upstream)["current"]
+        self.assertEqual(current["icon"], "cloudy")
+        self.assertEqual(current["description"], "Nhiều mây, có thể mưa rất nhỏ")
+        self.assertEqual(current["rain_mm"], 0.05)
+        # Có mưa thật (≥ 0,1 mm) thì gọi là mưa rất nhỏ, không còn chữ "phùn".
+        upstream["current"]["precipitation"] = 0.4
+        current = normalize_weather(upstream)["current"]
+        self.assertEqual((current["icon"], current["description"]), ("rain", "Mưa rất nhỏ"))
+        from .weather import CONDITIONS
+        self.assertFalse([d for _, d in CONDITIONS.values() if "phùn" in d])
+
     def test_missing_nearest_hour_does_not_borrow_later_rain_probability(self):
         upstream = upstream_weather()
         upstream["hourly"]["time"][1] = None
@@ -76,7 +198,7 @@ class WeatherTests(unittest.TestCase):
         self.assertIsNone(data["current"]["rain_probability"])
         self.assertNotIn("rain_until", data["current"])
 
-    def test_environment_endpoint_returns_uv_pm25_and_age_18_60_advisory(self):
+    def test_environment_endpoint_returns_uv_pm25_and_general_advisory(self):
         def fake_fetch(url, *, params=None, provider=None, ttl=600, **kwargs):
             if provider == "air_quality":
                 return {"current": {"pm2_5": 42.5, "pm10": 68.0, "us_aqi": 118, "uv_index": 8.4}}
@@ -87,38 +209,74 @@ class WeatherTests(unittest.TestCase):
             payload["current"]["rain"] = 0.0
             return payload
 
-        with patch("backend.weather.http_json", side_effect=fake_fetch):
+        with patch("backend.weather.http_json", side_effect=fake_fetch),                 patch("backend.weather.nearby_sensor", return_value=None):
             res = app.test_client().get("/api/environment?point=10.9756,106.6817&age=55")
         self.assertEqual(res.status_code, 200)
         data = res.get_json()
         self.assertEqual(data["uv_index"], 8.4)
         self.assertEqual(data["pm2_5"], 42.5)
-        self.assertEqual(data["advisory"]["age_group"], "51-60")
-        self.assertEqual(data["advisory"]["age_range"], "18-60")
-        self.assertTrue(data["advisory"]["recommendations"])
+        self.assertNotIn("age_group", data["advisory"])
+        self.assertEqual(data["advisory"]["overall_level"], "danger")
+        self.assertTrue(data["advisory"]["recommendations"][0].startswith("UV Rất cao"))
+        self.assertEqual(data["uv_source"], "open_meteo")
+
+    def test_environment_prefers_fresh_nearby_esp32_uv_and_rain(self):
+        def fake_fetch(url, *, params=None, provider=None, ttl=600, **kwargs):
+            if provider == "air_quality":
+                return {"current": {"pm2_5": 10.0, "uv_index": 9.5}}
+            payload = upstream_weather()
+            payload["current"]["uv_index"] = 9.5
+            payload["current"]["rain"] = 0.0
+            return payload
+
+        now = datetime.now(timezone.utc).isoformat()
+        station = {"device_id": "ESP32_01", "name": "Trạm 1", "enabled": True, "is_online": True,
+                   "latitude": 10.976, "longitude": 106.682,
+                   "latest": {"created_at": now, "uv_index": 2.0, "rain_detected": True, "dust_ug_m3": 40.0}}
+        far = dict(station, device_id="FAR", latitude=11.5, latest=dict(station["latest"], uv_index=11.0))
+        saved = app.extensions["route_heat"]
+        app.extensions["route_heat"] = (lambda: [far, station], saved[1])
+        try:
+            with patch("backend.weather.http_json", side_effect=fake_fetch):
+                data = app.test_client().get("/api/environment?point=10.9756,106.6817").get_json()
+        finally:
+            app.extensions["route_heat"] = saved
+        self.assertEqual(data["uv_source"], "esp32")
+        self.assertEqual(data["uv_index"], 2.0)
+        self.assertEqual(data["rain_source"], "esp32")
+        self.assertTrue(data["is_raining"])
+        self.assertEqual(data["sensor"]["station_id"], "ESP32_01")
+
+    def test_http_json_supports_air_quality_and_imputation_providers(self):
+        import io
+        import json
+        from . import rain_routes
+        rain_routes._cache.clear()
+        payload_bytes = json.dumps({"current": {"pm2_5": 25.4, "pm10": 40.0, "us_aqi": 78, "uv_index": 5.0}}).encode()
+        with app.app_context(), patch("backend.rain_routes.urlopen") as mock_open:
+            mock_open.return_value.__enter__.return_value = io.BytesIO(payload_bytes)
+            aq = rain_routes.http_json("https://air-quality.test/v1", params={"lat": "10.9"}, provider="air_quality", ttl=60)
+            self.assertEqual(aq["current"]["pm2_5"], 25.4)
+            mock_open.return_value.__enter__.return_value = io.BytesIO(b'{"hourly":{"time":[],"temperature_2m":[],"relative_humidity_2m":[]}}')
+            imp = rain_routes.http_json("https://meteo.test/v1", params={"lat": "10.9"}, provider="imputation", ttl=60)
+            self.assertIn("hourly", imp)
 
 
-class AgeAdvisoryTests(unittest.TestCase):
+class GeneralAdvisoryTests(unittest.TestCase):
     def setUp(self):
-        from .alerts_notifier import personalize_advisory
-        self.advise = personalize_advisory
+        from .alerts_notifier import health_advisory
+        self.advise = health_advisory
 
-    def test_no_age_uses_standard_thresholds(self):
+    def test_standard_thresholds_for_everyone(self):
         data = self.advise(heat_index=31.0, uv_index=4.0)
-        self.assertEqual(data["age_group"], "chung")
-        self.assertFalse(data["age_mode"])
         self.assertEqual(data["heat_thresholds"], {"caution": 32.0, "danger": 38.0})
         self.assertEqual(data["overall_level"], "normal")
 
-    def test_51_60_gets_uv_advice_one_level_earlier(self):
-        standard = self.advise(uv_index=6.5, age=30)
-        older = self.advise(uv_index=6.5, age=55)
-        self.assertEqual(standard["overall_level"], "normal")
-        self.assertEqual(older["overall_level"], "caution")
-        self.assertIn("UV400", " ".join(older["recommendations"]))
-        self.assertIn("10h–15h", " ".join(older["recommendations"]))
+    def test_uv_alert_is_the_same_for_everyone(self):
+        self.assertEqual(self.advise(uv_index=6.5)["overall_level"], "normal")
+        self.assertEqual(self.advise(uv_index=9.0)["overall_level"], "caution")
+        self.assertIn("10h–15h", " ".join(self.advise(uv_index=9.0)["recommendations"]))
 
-    def test_out_of_range_ages_are_sensitive_not_clamped(self):
-        self.assertEqual(self.advise(age=16)["age_group"], "duoi-18")
-        self.assertEqual(self.advise(age=65)["age_group"], "tren-60")
-        self.assertIn("ngoài độ tuổi 18–60", self.advise(age=65)["recommendations"][0])
+    def test_age_argument_no_longer_accepted(self):
+        with self.assertRaises(TypeError):
+            self.advise(uv_index=9.0, age=55)

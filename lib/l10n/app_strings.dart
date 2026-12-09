@@ -126,8 +126,78 @@ class AppStrings {
       : 'Phone and server must be on the same network. Enter the Flask host IP.';
   String get serverUrlLabel => isVi ? 'Địa chỉ máy chủ' : 'Server URL';
   String get serverSessionHint => isVi
-      ? 'Địa chỉ được dùng trong phiên hiện tại. Bạn có thể đổi lại bất cứ lúc nào.'
-      : 'This address applies to the current session and can be changed anytime.';
+      ? 'Địa chỉ được lưu trên máy, dùng cả cho thông báo khi đóng app. Đổi lại bất cứ lúc nào.'
+      : 'Saved on this device and also used for alerts while the app is closed. Change it anytime.';
+  String get backgroundAlertsTitle =>
+      isVi ? 'Thông báo khi đóng app' : 'Alerts while app is closed';
+  String get backgroundAlertsSubtitle => isVi
+      ? 'Kiểm tra máy chủ 15 phút/lần, báo khi trạm thật vượt ngưỡng nóng bức.'
+      : 'Checks the server every 15 minutes and notifies when a real station is too hot.';
+
+  // Cảnh báo qua Telegram / Zalo
+  String get notifyAskTitle => isVi
+      ? 'Nhận cảnh báo qua Zalo hoặc Telegram?'
+      : 'Get alerts on Zalo or Telegram?';
+  String get notifyAskBody => isVi
+      ? 'Khi trạm đo thấy nóng bức nguy hiểm, UV rất cao hoặc bụi mịn cao, HeatWatch sẽ nhắn tin cho bạn qua ứng dụng bạn chọn, kể cả khi không mở app.'
+      : 'When a station detects dangerous heat, very high UV or high fine dust, HeatWatch messages you on the app you pick, even when HeatWatch is closed.';
+  String get notifyLater => isVi ? 'Để sau' : 'Not now';
+  String notifyVia(String name) => isVi ? 'Nhận qua $name' : 'Use $name';
+  String notifyLinkTitle(String name) =>
+      isVi ? 'Kết nối $name' : 'Connect $name';
+  String notifyStepOpen(String name, String bot, bool hasLink) {
+    if (hasLink) {
+      return isVi
+          ? 'Bấm "Mở $name", rồi bấm Bắt đầu (Start) hoặc gửi mã bên dưới cho bot.'
+          : 'Tap "Open $name", then tap Start or send the code below to the bot.';
+    }
+    final who = bot.isEmpty ? 'HeatWatch' : bot;
+    return isVi
+        ? 'Mở $name, tìm bot $who rồi gửi mã bên dưới.'
+        : 'Open $name, find the $who bot and send the code below.';
+  }
+
+  String get notifyStepCode => isVi ? 'Mã kết nối' : 'Link code';
+  String notifyOpen(String name) => isVi ? 'Mở $name' : 'Open $name';
+  String get notifyCopy => isVi ? 'Chép mã' : 'Copy code';
+  String get notifyCopied => isVi ? 'Đã chép mã.' : 'Code copied.';
+  String get notifyWaiting => isVi
+      ? 'Đang chờ bạn gửi mã cho bot…'
+      : 'Waiting for you to send the code…';
+  String notifyLinked(String name, String who) => isVi
+      ? 'Đã kết nối $name${who.isEmpty ? '' : ' ($who)'}. Bạn sẽ nhận cảnh báo qua đây.'
+      : '$name connected${who.isEmpty ? '' : ' ($who)'}. Alerts will arrive there.';
+  String get notifyExpired => isVi
+      ? 'Mã đã hết hạn hoặc không còn dùng được.'
+      : 'This code has expired.';
+  String get notifyNewCode => isVi ? 'Lấy mã mới' : 'New code';
+  String get notifyDone => isVi ? 'Xong' : 'Done';
+  String notifyCannotOpen(String name) => isVi
+      ? 'Không mở được $name trên máy này. Hãy tự mở $name và gửi mã cho bot.'
+      : 'Could not open $name here. Open it yourself and send the code to the bot.';
+  String get notifyCardTitle =>
+      isVi ? 'Cảnh báo qua Zalo / Telegram' : 'Alerts on Zalo / Telegram';
+  String get notifyNotOnServer =>
+      isVi ? 'Máy chủ chưa cài bot' : 'Not set up on the server';
+  String get notifyNotLinked => isVi ? 'Chưa kết nối' : 'Not connected';
+  String get notifyLoading =>
+      isVi ? 'Đang kiểm tra kết nối…' : 'Checking connections…';
+  String notifyLinkedAs(String who) => isVi
+      ? 'Đã kết nối${who.isEmpty ? '' : ' · $who'}'
+      : 'Connected${who.isEmpty ? '' : ' · $who'}';
+  String get notifyConnect => isVi ? 'Kết nối' : 'Connect';
+  String get notifyDisconnect => isVi ? 'Tắt' : 'Turn off';
+  String get notifySendTest => isVi ? 'Gửi tin thử' : 'Send a test';
+  String get notifyTestSent =>
+      isVi ? 'Đã gửi tin nhắn thử.' : 'Test message sent.';
+  String get notifyNoChannels => isVi
+      ? 'Máy chủ chưa cài bot Telegram hay Zalo. Người quản trị cần thêm mã bot vào backend/.env.'
+      : 'The server has no Telegram or Zalo bot yet. The admin needs to add a bot token to backend/.env.';
+
+  // Dẫn đường chạy nền
+  String navNotificationTitle(String destination) => isVi
+      ? 'Đang dẫn đường${destination.isEmpty ? '' : ' đến $destination'}'
+      : 'Navigating${destination.isEmpty ? '' : ' to $destination'}';
   String get cancel => isVi ? 'Hủy' : 'Cancel';
   String get connect => isVi ? 'Kết nối' : 'Connect';
 
@@ -150,7 +220,7 @@ class AppStrings {
     0 => isVi ? 'Thời tiết khu vực' : 'Regional Weather',
     1 => isVi ? 'Bản đồ điểm đo' : 'Station Map',
     2 => isVi ? 'Theo dõi cảnh báo' : 'Heat Alerts',
-    3 => isVi ? 'Cài đặt & Tài khoản' : 'Settings & Account',
+    3 => isVi ? 'Cài đặt' : 'Settings',
     _ => isVi ? 'Thời tiết khu vực' : 'Regional Weather',
   };
 
@@ -163,10 +233,6 @@ class AppStrings {
       isVi
           ? 'Nhật ký các lần đo vượt ngưỡng an toàn'
           : 'Log of sensor readings exceeding thresholds',
-    3 =>
-      isVi
-          ? 'Giao diện, ngôn ngữ, hồ sơ tài khoản và thông tin phiên bản'
-          : 'Appearance, language, account profile and app version',
     _ =>
       isVi
           ? 'Giám sát nóng bức · Dữ liệu từ các trạm IoT'
@@ -215,6 +281,189 @@ class AppStrings {
 
   String get locateMe => isVi ? 'Định vị tôi' : 'Locate me';
   String get locatingLabel => isVi ? 'Đang định vị' : 'Locating';
+  // Trợ lý giọng nói.
+  String get locationUnavailable => isVi
+      ? 'Chưa lấy được vị trí của bạn. Bật quyền vị trí rồi thử lại.'
+      : 'Could not get your location. Allow location access and try again.';
+
+  /// Không có GPS khi tìm đường bằng giọng nói: hỏi nơi đi thay vì dừng.
+  String assistantAskOrigin(String destination) => isVi
+      ? 'Mình chưa lấy được vị trí của bạn. Bạn đang ở đâu để mình tìm đường '
+            'đến $destination? Ví dụ: mình đang ở chợ Thủ Dầu Một.'
+      : "I can't get your location. Where are you now, so I can find a route "
+            'to $destination? For example: I am at Ben Thanh Market.';
+  String get voiceTooltip =>
+      isVi ? 'Trợ lý AI HeatWatch' : 'HeatWatch AI assistant';
+  String get assistantName =>
+      isVi ? 'Trợ lý AI HeatWatch' : 'HeatWatch AI assistant';
+  String get assistantClose => isVi ? 'Tắt trợ lý' : 'Close the assistant';
+  String get assistantAsk => isVi ? 'Hỏi HeatWatch' : 'Ask HeatWatch';
+  String get assistantWakeReply =>
+      isVi ? 'Mình đây! Bạn cần gì nào?' : 'I am here! What do you need?';
+  String get wakeWordTitle => isVi
+      ? 'Gọi trợ lý bằng câu "Xin chào HeatWatch"'
+      : 'Wake the assistant with "Hey HeatWatch"';
+  String get wakeWordSubtitle => isVi
+      ? 'Đang mở app thì nói "Xin chào HeatWatch" hoặc "hey HeatWatch" là trợ lý tự bật lên và nói chuyện, không cần bấm. Câu nói khác không làm trợ lý bật lên. Im lặng 12 giây thì trợ lý tự tắt. Chỉ nghe khi app đang mở trên màn hình.'
+      : 'While the app is open, say "Hey HeatWatch" and the assistant pops up and talks. Anything else is ignored. It turns off after 12 seconds of silence. Listens only while the app is on screen.';
+  String get wakeBlocked => isVi
+      ? 'Đang không nghe được câu gọi: máy chưa cho dùng micro hoặc không có bộ nhận giọng nói. Cho phép micro rồi bấm "Thử lại".'
+      : 'Not listening for the call: microphone not allowed or no speech recogniser. Allow the microphone, then tap Retry.';
+  String get wakeRetrying => isVi
+      ? 'Mất kết nối nhận giọng, app sẽ tự nghe lại.'
+      : 'Speech service unreachable, retrying shortly.';
+  String get wakeRetry => isVi ? 'Thử lại' : 'Retry';
+  String get assistantRole => isVi
+      ? 'Tìm đường tránh mưa, dẫn đường, xem thời tiết'
+      : 'Rain-safe routes, navigation and weather';
+
+  /// Câu chào khi mở trợ lý, theo buổi trong ngày.
+  String assistantGreeting(DateTime now) {
+    final h = now.hour;
+    if (!isVi) {
+      final part = h < 12
+          ? 'Good morning'
+          : h < 18
+          ? 'Good afternoon'
+          : 'Good evening';
+      return '$part! I am the HeatWatch AI assistant. How can I help you? '
+          'You can talk to me or type.';
+    }
+    final part = h >= 4 && h < 11
+        ? 'Chào buổi sáng'
+        : h >= 11 && h < 13
+        ? 'Chào buổi trưa'
+        : h >= 13 && h < 18
+        ? 'Chào buổi chiều'
+        : 'Chào buổi tối';
+    return '$part! Mình là trợ lý AI HeatWatch. Bạn cần mình giúp gì nào? '
+        'Bạn cứ nói hoặc gõ chữ nhé.';
+  }
+
+  String assistantGreetingNav(String destination) => isVi
+      ? 'Mình đang dẫn đường cho bạn${destination.isEmpty ? '' : ' đến $destination'}. Bạn cần gì nào?'
+      : 'I am guiding you${destination.isEmpty ? '' : ' to $destination'}. What do you need?';
+  String get assistantAgain => isVi
+      ? 'Mình đây. Bạn cần mình giúp gì thêm không?'
+      : 'I am here. Anything else I can help with?';
+  String get voiceSpeaking => isVi
+      ? 'Đang nói… bấm mic để ngắt lời'
+      : 'Speaking… tap the mic to interrupt';
+  String get voiceListening => isVi ? 'Đang nghe…' : 'Listening…';
+  String get voiceHint => isVi
+      ? 'Ví dụ: "Tìm đường tránh mưa đến chợ Bến Thành", "Thời tiết ở Đà Lạt", "Mở cảnh báo".'
+      : 'Try: "Find a rain-free route to Ben Thanh Market", "Weather in Da Lat", "Open alerts".';
+  String get voiceThinking => isVi ? 'Đang hiểu câu nói…' : 'Understanding…';
+  String get voiceTypeHint => isVi ? 'Hoặc gõ lệnh…' : 'Or type a command…';
+  String get voiceSend => isVi ? 'Gửi' : 'Send';
+  String get voiceTapToTalk => isVi ? 'Bấm mic để nói' : 'Tap the mic to speak';
+  String get voiceNotHeard =>
+      isVi ? 'Chưa nghe rõ, bạn nói lại nhé.' : "Didn't catch that, try again.";
+  String get voiceUnavailable => isVi
+      ? 'Thiết bị hoặc trình duyệt này chưa nhận được giọng nói (cần quyền micro; trên máy tính dùng Chrome hoặc Edge). Cho phép micro rồi bấm mic thử lại, hoặc gõ lệnh.'
+      : 'Speech recognition is unavailable here (needs microphone access; use Chrome or Edge on desktop). Allow the microphone and tap the mic again, or type a command.';
+  String get voiceMicBlocked => isVi
+      ? 'Micro đang bị chặn. Cho phép app hoặc trang web dùng micro rồi bấm mic lại, hoặc gõ lệnh.'
+      : 'The microphone is blocked. Allow microphone access and tap the mic again, or type a command.';
+  String get voiceListeningHint => isVi
+      ? 'Nói xong bấm "Xong" để gửi ngay, bấm X để tắt trợ lý.'
+      : 'Tap "Done" to send now, or X to close the assistant.';
+  String get voiceDone => isVi ? 'Xong' : 'Done';
+  String get voiceThinkingShort => isVi ? 'Đang hiểu…' : 'Thinking…';
+  String get voiceKeyboard => isVi ? 'Gõ chữ' : 'Type instead';
+  // Trò chuyện liên tục ở khung nhỏ (sau khi trợ lý làm lệnh).
+  String get liveClose => isVi ? 'Tắt trợ lý' : 'Close the assistant';
+  String get liveListening =>
+      isVi ? 'Đang nghe, bạn cứ nói tiếp…' : 'Listening, go ahead…';
+  // Dẫn đường từng bước.
+  String get navStart => isVi ? 'Bắt đầu dẫn đường' : 'Start navigation';
+  String get navStop => isVi ? 'Dừng' : 'Stop';
+  String get navReroute => isVi ? 'Tìm đường khác' : 'Another route';
+  String get navWaitingGps =>
+      isVi ? 'Đang chờ tín hiệu GPS…' : 'Waiting for GPS…';
+  String get navRerouting =>
+      isVi ? 'Đang tìm đường mới…' : 'Finding a new route…';
+  String get navOffRoute =>
+      isVi ? 'Bạn đang lệch khỏi tuyến' : "You're off the route";
+  String get navWrongWay => isVi
+      ? 'Bạn đang đi ngược hướng, quay đầu khi an toàn'
+      : "Wrong way, turn around when it's safe";
+  String get navWeakGps => isVi
+      ? 'GPS yếu, đang giữ vị trí cũ'
+      : 'Weak GPS, keeping your last position';
+  String get navKeepGoing =>
+      isVi ? 'Đi tiếp theo tuyến' : 'Keep following the route';
+  String get navNoRoute => isVi
+      ? 'Chưa có tuyến để dẫn đường. Hãy tìm đường trước.'
+      : 'No route to follow yet. Find a route first.';
+  String get navNoAlternative => isVi
+      ? 'Không có tuyến khác khác biệt rõ, mình giữ tuyến hiện tại.'
+      : 'There is no clearly different route, keeping this one.';
+  String navArrivedAt(String place) => place.isEmpty
+      ? (isVi ? 'Bạn đã đến nơi.' : 'You have arrived.')
+      : (isVi ? 'Bạn đã đến $place.' : 'You have arrived at $place.');
+  String navDistance(double meters) {
+    if (meters >= 1000) {
+      final km = (meters / 1000).toStringAsFixed(1);
+      return isVi ? '${km.replaceAll('.', ',')} km' : '$km km';
+    }
+    final step = meters < 300 ? 10 : 50;
+    final rounded = ((meters / step).round() * step).clamp(10, 1000);
+    return isVi ? '$rounded m' : '$rounded m';
+  }
+
+  String navRemaining(double meters, double seconds) {
+    final minutes = (seconds / 60).round().clamp(1, 100000);
+    return isVi
+        ? 'Còn ${navDistance(meters)} · $minutes phút'
+        : '${navDistance(meters)} · $minutes min left';
+  }
+
+  String navRainAhead(double percent) => isVi
+      ? 'Mưa phía trước ${percent.round()}%'
+      : 'Rain ahead ${percent.round()}%';
+
+  /// Tóm tắt tuyến vừa tìm và hỏi có bắt đầu dẫn đường không.
+  String navAskStart(RainRoute route) {
+    final km = route.distanceKm.toStringAsFixed(1);
+    final minutes = (route.durationSeconds / 60).round().clamp(1, 100000);
+    final rain = route.peakRain;
+    final rainText = rain == null
+        ? ''
+        : isVi
+        ? ' Khả năng mưa cao nhất ${rain.round()}%.'
+        : ' Highest chance of rain ${rain.round()}%.';
+    return isVi
+        ? 'Tìm được tuyến ${km.replaceAll('.', ',')} km, khoảng $minutes phút.$rainText Bạn muốn bắt đầu dẫn đường không?'
+        : 'Found a $km km route, about $minutes minutes.$rainText Start navigation?';
+  }
+
+  /// Tóm tắt tuyến cho chuyến đi sau (giờ khởi hành người dùng nói).
+  String navScheduled(RainRoute route, DateTime departure) {
+    final km = route.distanceKm.toStringAsFixed(1);
+    final minutes = (route.durationSeconds / 60).round().clamp(1, 100000);
+    final at =
+        '${departure.hour.toString().padLeft(2, '0')}:'
+        '${departure.minute.toString().padLeft(2, '0')}';
+    final rain = route.peakRain;
+    final rainText = rain == null
+        ? ''
+        : isVi
+        ? ' Lúc đó khả năng mưa cao nhất ${rain.round()}%.'
+        : ' Highest chance of rain then ${rain.round()}%.';
+    return isVi
+        ? 'Tìm được tuyến khởi hành lúc $at: ${km.replaceAll('.', ',')} km, khoảng $minutes phút.$rainText Đến giờ bạn nói "bắt đầu dẫn đường" nhé.'
+        : 'Found a route leaving at $at: $km km, about $minutes minutes.$rainText Say "start navigation" when it is time.';
+  }
+
+  String navAlternative(RainRoute route) {
+    final km = route.distanceKm.toStringAsFixed(1);
+    final minutes = (route.durationSeconds / 60).round().clamp(1, 100000);
+    return isVi
+        ? 'Đã chọn tuyến khác: ${km.replaceAll('.', ',')} km, khoảng $minutes phút.'
+        : 'Switched to another route: $km km, about $minutes minutes.';
+  }
+
   String get locatingStatus => isVi
       ? 'Đang kiểm tra quyền và lấy vị trí…'
       : 'Checking permission and fetching location…';
@@ -255,8 +504,8 @@ class AppStrings {
   String get noSearchResultsTitle =>
       isVi ? 'Không tìm thấy điểm đo' : 'No Matching Stations';
   String get noStationsMessage => isVi
-      ? 'Bật ESP32 có kết nối MQTT. Thiết bị sẽ tự xuất hiện khi gửi dữ liệu.'
-      : 'Power on an ESP32 connected to MQTT. Stations register automatically.';
+      ? 'Bật trạm đo có kết nối MQTT. Trạm sẽ tự xuất hiện khi gửi dữ liệu.'
+      : 'Power on a station connected to MQTT. Stations register automatically.';
   String get noSearchResultsMessage => isVi
       ? 'Thử tìm bằng tên hoặc mã thiết bị khác.'
       : 'Try another station name or device ID.';
@@ -268,7 +517,7 @@ class AppStrings {
   // Metrics & Status
   String get heatIndexLabel => isVi ? 'Chỉ số nóng bức' : 'Heat Index';
   String get heatIndexCardHeader =>
-      isVi ? 'Chỉ số nóng bức · ESP32' : 'Heat Index · ESP32';
+      isVi ? 'Chỉ số nóng bức · Trạm đo' : 'Heat Index · Station';
   String get temperatureLabel => isVi ? 'Nhiệt độ' : 'Temperature';
   String get humidityLabel => isVi ? 'Độ ẩm' : 'Humidity';
   String get stationOnline => isVi ? 'Đang hoạt động' : 'Online';
@@ -277,7 +526,7 @@ class AppStrings {
       isVi ? 'Chưa có tín hiệu mới' : 'No recent signal';
   String get stationLostSignal => isVi ? 'Mất tín hiệu' : 'Signal lost';
   String get stationAwaitingCoords =>
-      isVi ? 'Chờ tọa độ từ ESP32' : 'Awaiting ESP32 coordinates';
+      isVi ? 'Chờ tọa độ từ trạm' : 'Awaiting station coordinates';
   String get quickViewCachedNotice => isVi
       ? 'Đang hiển thị số đo gần nhất đã lưu.'
       : 'Showing the most recent saved reading.';
@@ -446,9 +695,11 @@ class AppStrings {
   String get statsMax => isVi ? 'Cao nhất' : 'Max';
 
   // Weather tab
-  String get weatherHeader => isVi
-      ? 'Thời tiết hiện tại từ Open-Meteo'
-      : 'Current Weather from Open-Meteo';
+  String get weatherHeader => weatherHeaderFrom('Open-Meteo');
+
+  /// [source]: nguồn máy chủ dùng ("MET Norway" khi Open-Meteo không phản hồi).
+  String weatherHeaderFrom(String source) =>
+      isVi ? 'Thời tiết hiện tại từ $source' : 'Current Weather from $source';
   String get referenceStation =>
       isVi ? 'Điểm đo tham chiếu' : 'Reference Station';
   String get weatherLocationFailed => isVi
@@ -467,6 +718,12 @@ class AppStrings {
   String get cachedWeatherNotice =>
       isVi ? 'Đang hiển thị lần tải gần nhất.' : 'Showing last loaded weather.';
   String get currentLabel => isVi ? 'Hiện tại' : 'Now';
+
+  /// Trạm mất kết nối hoặc lâu không gửi: số đo hiện ra là số cũ, không phải hiện tại.
+  String get staleReadingLabel => isVi ? 'Số đo cũ' : 'Old reading';
+  String staleReadingAt(String stationName, String when) => isVi
+      ? 'Trạm $stationName mất kết nối · số đo lúc $when'
+      : 'Station $stationName offline · measured $when';
   String get rainChance => isVi ? 'Khả năng mưa' : 'Rain chance';
   String rainChanceUntil(String time) =>
       isVi ? 'Khả năng mưa đến $time' : 'Rain chance until $time';
@@ -479,7 +736,7 @@ class AppStrings {
   String get forecastCardTitle =>
       isVi ? 'Dự báo nóng bức 5 giờ tới' : '5-Hour Heat Forecast';
   String get forecastCardSubtitle =>
-      isVi ? 'Mô hình LSTM · Số đo ESP32' : 'LSTM Model · ESP32 Telemetry';
+      isVi ? 'Mô hình LSTM · Số đo trạm' : 'LSTM Model · Station data';
   String get loadingForecast =>
       isVi ? 'Đang tải dự báo LSTM…' : 'Loading LSTM forecast…';
   String get noStationForForecast => isVi
@@ -507,7 +764,14 @@ class AppStrings {
       isVi ? 'Chọn giờ khởi hành' : 'Schedule departure';
   String get leaveNow => isVi ? 'Đi ngay' : 'Leave now';
   String get deviceTime => isVi ? 'Giờ trên thiết bị' : 'Device time';
-  String get chooseDateTime => isVi ? 'Chọn ngày giờ' : 'Pick date & time';
+  String get chooseDateTime =>
+      isVi ? 'Chọn giờ khởi hành' : 'Pick departure time';
+  String get departureWithin5h => isVi
+      ? 'Chỉ chọn được trong 5 giờ tới (dự báo LSTM có 5 giờ).'
+      : 'Within the next 5 hours only (the LSTM forecast covers 5 hours).';
+  String departureTooLate(String until) => isVi
+      ? 'Giờ khởi hành phải trong 5 giờ tới, tức là trước $until.'
+      : 'Departure must be within the next 5 hours, before $until.';
   String get findRoute => isVi ? 'Tìm đường' : 'Find route';
   String get findingRoute => isVi ? 'Đang tìm…' : 'Searching…';
   String get clearRoute => isVi ? 'Xóa tuyến' : 'Clear';
@@ -543,8 +807,8 @@ class AppStrings {
       ? 'Màu đoạn đường: xanh nguy cơ thấp, cam cảnh báo, đỏ nguy cơ cao, xám thiếu dữ liệu. Màu lấy mức cao hơn giữa nóng bức và mưa.'
       : 'Segment colors: green low risk, amber caution, red high risk, gray missing data. Color reflects the higher risk of heat or rain.';
   String get routeLegendSourceNote => isVi
-      ? 'Nguồn chỉ số nóng bức: nét liền ESP32, nét chấm LSTM thử nghiệm, nét đứt Open-Meteo. Tuyến đường từ Valhalla/OpenStreetMap; mưa từ Open-Meteo.'
-      : 'Heat sources: solid ESP32, dotted experimental LSTM, dashed Open-Meteo. Routing by Valhalla/OSM; rain by Open-Meteo.';
+      ? 'Nguồn chỉ số nóng bức: nét liền trạm đo, nét chấm LSTM thử nghiệm, nét đứt Open-Meteo. Tuyến đường từ Valhalla/OpenStreetMap; mưa từ Open-Meteo.'
+      : 'Heat sources: solid station, dotted experimental LSTM, dashed Open-Meteo. Routing by Valhalla/OSM; rain by Open-Meteo.';
 
   String routeRiskLabel(RouteRisk risk) => isVi
       ? risk.label
@@ -558,9 +822,55 @@ class AppStrings {
   String routeHeatSourceLabel(RouteHeatSource source) => isVi
       ? source.label
       : switch (source) {
-          RouteHeatSource.esp32 => 'ESP32 + SHT31',
+          RouteHeatSource.esp32 => 'Station (SHT31)',
           RouteHeatSource.lstm => 'LSTM Forecast',
           RouteHeatSource.openMeteo => 'Open-Meteo Estimate',
           RouteHeatSource.unknown => 'No source',
         };
+}
+
+/// Câu báo lỗi (thường từ máy chủ, viết tiếng Việt) khi người dùng nói tiếng
+/// Anh: đổi sang tiếng Anh để trợ lý trả lời đúng tiếng người dùng.
+String problemInEnglish(String text) {
+  const known = {
+    'Hai điểm cần cách nhau':
+        'The two places must be between 50 m and 500 km apart in a straight line.',
+    'Không tìm thấy địa chỉ':
+        'I could not find that address. Try adding the city or province.',
+    'Không tìm được tuyến':
+        'I could not find a suitable route between those two places.',
+    'Dịch vụ tìm đường hoặc thời tiết':
+        'The routing or weather service is not responding. Please try again.',
+    'Không kết nối được dịch vụ':
+        'I cannot reach the routing or weather service. Please try again.',
+    'Máy chủ phản hồi quá lâu':
+        'The server is taking too long to answer. Please try again in a moment.',
+    'Dịch vụ tìm đường đang bận':
+        'The routing service is busy. Please try again.',
+    'Đang có nhiều yêu cầu':
+        'Too many route requests right now. Please try again shortly.',
+    'Không đọc được': 'I could not read the address results. Please try again.',
+    'Giờ khởi hành':
+        'That departure time is not valid. Pick a time within the next 5 hours.',
+    'Tọa độ cần có dạng':
+        'Coordinates must be latitude, longitude within the valid range.',
+    'Chưa lấy được vị trí':
+        'I could not get your location. Please allow location access.',
+    'Không lấy được vị trí':
+        'I could not get your location. Please allow location access.',
+    'Không tải được thời tiết':
+        'I could not load the weather. Please try again.',
+  };
+  final clean = text.trim();
+  for (final entry in known.entries) {
+    if (clean.contains(entry.key)) return entry.value;
+  }
+  // Câu đã là tiếng Anh (hoặc lỗi lạ): giữ nguyên nếu không có dấu tiếng Việt.
+  final vietnamese = RegExp(
+    r'[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]',
+    caseSensitive: false,
+  );
+  return vietnamese.hasMatch(clean)
+      ? 'Sorry, I could not do that right now. Please try again.'
+      : clean;
 }

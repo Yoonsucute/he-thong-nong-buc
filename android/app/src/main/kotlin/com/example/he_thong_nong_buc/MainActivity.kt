@@ -2,6 +2,7 @@ package com.example.he_thong_nong_buc
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -21,6 +22,7 @@ import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
@@ -65,6 +67,63 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "heatwatch/system")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "openUrl" -> result.success(openUrl(call.argument<String>("url")))
+                    "startNavigation" -> result.success(
+                        startNavigation(call.argument<String>("title") ?: "HeatWatch", call.argument<String>("text") ?: ""))
+                    "updateNavigation" -> {
+                        NavigationService.instance?.update(
+                            call.argument<String>("title") ?: "HeatWatch", call.argument<String>("text") ?: "")
+                        result.success(null)
+                    }
+                    "stopNavigation" -> { stopNavigation(); result.success(null) }
+                    else -> result.notImplemented()
+                }
+            }
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "heatwatch/navigation_fixes")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                    NavigationService.listener = { location ->
+                        events.success(mapOf("latitude" to location.latitude, "longitude" to location.longitude,
+                            "accuracy" to location.accuracy.toDouble(), "timestamp" to location.time))
+                    }
+                }
+                override fun onCancel(arguments: Any?) { stopNavigation() }
+            })
+    }
+
+    /** Mở Telegram / Zalo / trình duyệt; false khi máy không có ứng dụng mở được. */
+    private fun openUrl(url: String?): Boolean {
+        if (url.isNullOrBlank() || !url.startsWith("https://")) return false
+        return try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        } catch (_: ActivityNotFoundException) { false }
+    }
+
+    /** Bật dịch vụ dẫn đường nền; gọi khi người dùng bấm bắt đầu (app đang mở). */
+    private fun startNavigation(title: String, text: String): Boolean {
+        if (!hasPermission()) return false
+        val intent = Intent(this, NavigationService::class.java)
+            .putExtra(NavigationService.EXTRA_TITLE, title)
+            .putExtra(NavigationService.EXTRA_TEXT, text)
+        return try {
+            if (NavigationService.instance != null) {
+                NavigationService.instance?.update(title, text)
+            } else if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(intent)
+            else startService(intent)
+            true
+        } catch (error: Exception) {
+            android.util.Log.w("HeatWatchNav", "Không bật được dẫn đường nền", error)
+            false
+        }
+    }
+
+    private fun stopNavigation() {
+        NavigationService.listener = null
+        stopService(Intent(this, NavigationService::class.java))
     }
 
     private fun hasPermission() = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
@@ -203,6 +262,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         if (pending != null) finish("interrupted")
+        // Đóng hẳn màn hình (không phải xoay màn hình): phiên dẫn đường trong Dart mất theo.
+        if (!isChangingConfigurations) stopNavigation()
         super.onDestroy()
     }
 }

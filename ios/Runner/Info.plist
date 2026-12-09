@@ -2,6 +2,17 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>HeatWatch dùng micro để nghe lệnh giọng nói.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>HeatWatch nhận dạng giọng nói để làm theo lệnh của bạn.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>HeatWatch dùng vị trí của bạn làm điểm đi khi tìm đường tránh mưa, xem thời tiết nơi bạn đứng và dẫn đường từng bước.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+		<string>audio</string>
+	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

@@ -17,18 +17,23 @@ class RainRoutePanel extends StatefulWidget {
     required this.onUseLocation,
     this.defaultOrigin,
     this.onRouteSelected,
+    this.onStartNavigation,
   });
   final ApiService api;
   final ValueChanged<RainPlan?> onPlan;
   final Future<UserPosition?> Function() onUseLocation;
   final UserPosition? defaultOrigin;
   final ValueChanged<RainRoute>? onRouteSelected;
+
+  /// Bấm "Bắt đầu dẫn đường" với tuyến đang chọn.
+  final ValueChanged<RainRoute>? onStartNavigation;
   @override
-  State<RainRoutePanel> createState() => _RainRoutePanelState();
+  State<RainRoutePanel> createState() => RainRoutePanelState();
 }
 
-class _RainRoutePanelState extends State<RainRoutePanel> {
+class RainRoutePanelState extends State<RainRoutePanel> {
   final _start = TextEditingController(), _end = TextEditingController();
+  final _expansion = ExpansibleController();
   LatLng? _startPoint, _endPoint;
   static const String _vehicle = 'motorcycle';
   bool _busy = false, _scheduled = false;
@@ -81,6 +86,7 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
     _revision++;
     _start.dispose();
     _end.dispose();
+    _expansion.dispose();
     super.dispose();
   }
 
@@ -92,7 +98,13 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
     widget.onPlan(null);
   }
 
-  Future<LatLng?> _point(String text, bool origin, AppStrings s) async {
+  Future<LatLng?> _point(
+    String text,
+    bool origin,
+    AppStrings s, {
+    bool autoPick = false,
+    LatLng? near,
+  }) async {
     final chosen = origin ? _startPoint : _endPoint;
     if (chosen != null) return chosen;
     final parts = text.trim().split(',');
@@ -115,7 +127,8 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
             : 'Enter an address or latitude, longitude for both points.',
       );
     }
-    final results = await widget.api.geocode(text.trim());
+    // Nhiều nơi trùng tên: máy chủ xếp nơi gần điểm đi lên đầu.
+    final results = await widget.api.geocode(text.trim(), near: near);
     if (!mounted) return null;
     if (results.isEmpty) {
       throw ApiException(
@@ -124,28 +137,31 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
             : 'Address not found. Try adding city/province or enter coordinates.',
       );
     }
-    final result = await showModalBottomSheet<Map<String, dynamic>>(
-      context: context,
-      useSafeArea: true,
-      builder: (context) => ListView(
-        shrinkWrap: true,
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(20),
-            child: Text(
-              s.chooseExactAddress,
-              style: Theme.of(context).textTheme.titleMedium,
+    // Lệnh giọng nói: lấy địa chỉ khớp nhất, không hỏi lại.
+    final result = autoPick
+        ? results.first
+        : await showModalBottomSheet<Map<String, dynamic>>(
+            context: context,
+            useSafeArea: true,
+            builder: (context) => ListView(
+              shrinkWrap: true,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Text(
+                    s.chooseExactAddress,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                for (final result in results)
+                  ListTile(
+                    leading: const Icon(Icons.place_outlined),
+                    title: Text('${result['label']}'),
+                    onTap: () => Navigator.pop(context, result),
+                  ),
+              ],
             ),
-          ),
-          for (final result in results)
-            ListTile(
-              leading: const Icon(Icons.place_outlined),
-              title: Text('${result['label']}'),
-              onTap: () => Navigator.pop(context, result),
-            ),
-        ],
-      ),
-    );
+          );
     if (result == null || !mounted) return null;
     final point = result['point'] as List;
     return LatLng((point[0] as num).toDouble(), (point[1] as num).toDouble());
@@ -163,7 +179,7 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
     });
   }
 
-  Future<void> _find(AppStrings s) async {
+  Future<void> _find(AppStrings s, {bool autoPick = false}) async {
     if (_busy) return;
     if (_scheduled && _departure == null) {
       setState(() => _message = s.selectDepartureFirst);
@@ -177,16 +193,21 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
     });
     widget.onPlan(null);
     try {
-      final start = await _point(_start.text, true, s);
+      final start = await _point(_start.text, true, s, autoPick: autoPick);
       if (!mounted || revision != _revision || start == null) return;
-      final end = await _point(_end.text, false, s);
-      if (!mounted || revision != _revision || end == null) return;
-      final plan = await widget.api.rainRoute(
-        start,
-        end,
-        _vehicle,
-        _scheduled ? _departure : null,
+      final end = await _point(
+        _end.text,
+        false,
+        s,
+        autoPick: autoPick,
+        near: start,
       );
+      if (!mounted || revision != _revision || end == null) return;
+      // Giờ đã chọn lỡ trôi qua trong lúc chờ: đi ngay.
+      final departure = _scheduled && _departure!.isAfter(DateTime.now())
+          ? _departure
+          : null;
+      final plan = await widget.api.rainRoute(start, end, _vehicle, departure);
       if (!mounted || revision != _revision) return;
       setState(() {
         _plan = plan;
@@ -204,29 +225,119 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
     }
   }
 
-  Future<void> _pickTime() async {
-    final now = DateTime.now();
-    final date = await showDatePicker(
-      context: context,
-      firstDate: now,
-      lastDate: now.add(const Duration(days: 6)),
-      initialDate: _departure ?? now,
-    );
-    if (date == null || !mounted) return;
-    final time = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.fromDateTime(_departure ?? now),
-    );
-    if (time == null || !mounted) return;
+  /// Kết quả tìm đường hiện tại (null khi chưa tìm hoặc đã xóa).
+  RainPlan? get plan => _plan;
+
+  /// Tuyến đang chọn, mặc định là tuyến phù hợp nhất.
+  RainRoute? get selectedRoute =>
+      _plan?.routeById(_selectedRouteId) ?? _plan?.primary;
+
+  /// Tên nơi đến như người dùng nhập hoặc nói.
+  String get destinationLabel => _end.text.trim();
+
+  /// Chọn một tuyến khác trong kết quả (lệnh "tìm đường khác").
+  void selectRoute(RainRoute route) {
+    if (_plan?.routeById(route.id) == null) return;
+    setState(() => _selectedRouteId = route.id);
+    widget.onRouteSelected?.call(route);
+  }
+
+  /// Đi sai đường: tìm lại tuyến từ [position] tới cùng nơi đến, không hỏi
+  /// lại địa chỉ. Trả về kết quả mới hoặc câu báo lỗi.
+  Future<({RainPlan? plan, String? problem})> rerouteFrom(
+    UserPosition position,
+  ) async {
+    final s = AppStrings.of(context);
+    if (_endPoint == null && _end.text.trim().isEmpty) {
+      return (plan: null, problem: s.navNoRoute);
+    }
     setState(() {
       _invalidate();
-      _departure = DateTime(
-        date.year,
-        date.month,
-        date.day,
-        time.hour,
-        time.minute,
-      );
+      _scheduled = false;
+      _departure = null;
+      _originOverridden = false;
+      _setLocationOrigin(position);
+    });
+    await _find(s, autoPick: true);
+    if (!mounted) return (plan: null, problem: null);
+    if (_plan != null) return (plan: _plan, problem: null);
+    return (
+      plan: null,
+      problem: _message?.isNotEmpty == true ? _message : s.navNoRoute,
+    );
+  }
+
+  /// Trợ lý giọng nói: điền điểm đi, điểm đến rồi tìm đường ngay.
+  /// [origin] rỗng nghĩa là xuất phát từ vị trí hiện tại của người dùng.
+  /// Trả về câu báo lỗi để đọc cho người dùng, hoặc null khi đã có tuyến.
+  /// [departure]: giờ khởi hành người dùng nói (trong 5 giờ tới); null = đi ngay.
+  /// Lần tìm đường bằng giọng nói gần nhất dừng vì không lấy được vị trí
+  /// (người dùng không nói nơi đi): trợ lý hỏi lại người dùng đang ở đâu.
+  bool get missingOrigin => _missingOrigin;
+  bool _missingOrigin = false;
+
+  Future<String?> planByVoice({
+    required String destination,
+    String origin = '',
+    DateTime? departure,
+  }) async {
+    final s = AppStrings.of(context);
+    // Mở khung để người dùng thấy điểm đi, điểm đến và kết quả.
+    if (!_expansion.isExpanded) _expansion.expand();
+    _missingOrigin = false;
+    setState(() {
+      _invalidate();
+      _scheduled = departure != null;
+      _departure = departure;
+      _end.text = destination.trim();
+      _endPoint = null;
+      if (origin.trim().isNotEmpty) {
+        _start.text = origin.trim();
+        _startPoint = null;
+        _originOverridden = true;
+      }
+    });
+    if (origin.trim().isEmpty &&
+        !(_startPoint != null && _start.text == 'Vị trí của tôi')) {
+      final position = await widget.onUseLocation();
+      if (!mounted) return null;
+      if (position == null) {
+        setState(() {
+          _message = s.locationUnavailable;
+          _missingOrigin = true;
+        });
+        return s.locationUnavailable;
+      }
+      setState(() {
+        _originOverridden = false;
+        _setLocationOrigin(position);
+      });
+    }
+    await _find(s, autoPick: true);
+    if (!mounted || _plan != null) return null;
+    return _message?.isNotEmpty == true ? _message : null;
+  }
+
+  /// Chọn giờ khởi hành: chỉ trong 5 giờ tới (dự báo LSTM có 5 giờ).
+  Future<void> _pickTime() async {
+    final s = AppStrings.of(context);
+    final now = DateTime.now();
+    final time = await showTimePicker(
+      context: context,
+      helpText: s.departureWithin5h,
+      initialTime: TimeOfDay.fromDateTime(
+        _departure ?? now.add(const Duration(minutes: 30)),
+      ),
+    );
+    if (time == null || !mounted) return;
+    final picked = departureFromClock(time, DateTime.now());
+    setState(() {
+      if (picked == null) {
+        _message = s.departureTooLate(departureLimitLabel(DateTime.now()));
+        return;
+      }
+      _invalidate();
+      _departure = picked;
     });
   }
 
@@ -240,6 +351,7 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
           key: const ValueKey('rain-route-panel'),
+          controller: _expansion,
           tilePadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
           leading: Container(
             width: 40,
@@ -391,6 +503,15 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
                   ),
                 ),
               ),
+            if (_scheduled)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  s.departureWithin5h,
+                  key: const ValueKey('departure-limit'),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
             const SizedBox(height: 12),
             Row(
               children: [
@@ -483,6 +604,19 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
               ),
               if (_plan!.otherRoutes.isNotEmpty)
                 _otherRoutes(hw, s, _plan!.otherRoutes),
+              if (widget.onStartNavigation != null &&
+                  selectedRoute != null) ...[
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    key: const ValueKey('start-navigation'),
+                    onPressed: () => widget.onStartNavigation!(selectedRoute!),
+                    icon: const Icon(Icons.navigation_rounded),
+                    label: Text(s.navStart),
+                  ),
+                ),
+              ],
               const SizedBox(height: 8),
               Text(
                 s.routeLegendColorNote,
@@ -718,10 +852,10 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
               const SizedBox(height: 6),
               Text(
                 s.isVi
-                    ? 'Theo thời gian tuyến: ESP32 ${_percentage(route.heatSources[RouteHeatSource.esp32], digits: 1)} · '
+                    ? 'Theo thời gian tuyến: trạm đo ${_percentage(route.heatSources[RouteHeatSource.esp32], digits: 1)} · '
                           'LSTM ${_percentage(route.heatSources[RouteHeatSource.lstm], digits: 1)} · '
                           'Open-Meteo ${_percentage(route.heatSources[RouteHeatSource.openMeteo], digits: 1)}'
-                    : 'Route share: ESP32 ${_percentage(route.heatSources[RouteHeatSource.esp32], digits: 1)} · '
+                    : 'Route share: station ${_percentage(route.heatSources[RouteHeatSource.esp32], digits: 1)} · '
                           'LSTM ${_percentage(route.heatSources[RouteHeatSource.lstm], digits: 1)} · '
                           'Open-Meteo ${_percentage(route.heatSources[RouteHeatSource.openMeteo], digits: 1)}',
                 style: TextStyle(fontSize: 11, color: hw.muted),
@@ -907,4 +1041,27 @@ class _RainRoutePanelState extends State<RainRoutePanel> {
         ),
     ],
   );
+}
+
+/// Mô hình LSTM dự báo 5 giờ tới: giờ khởi hành chỉ chọn trong khoảng này.
+const maxDepartureAhead = Duration(hours: 5);
+
+/// Giờ [time] gần nhất kể từ [now] (đã qua hôm nay thì là ngày mai), hoặc
+/// null nếu quá 5 giờ tới.
+DateTime? departureFromClock(TimeOfDay time, DateTime now) {
+  var at = DateTime(now.year, now.month, now.day, time.hour, time.minute);
+  if (at.isBefore(now.subtract(const Duration(minutes: 1)))) {
+    at = DateTime(now.year, now.month, now.day + 1, time.hour, time.minute);
+  }
+  if (at.isAfter(now.add(maxDepartureAhead + const Duration(minutes: 1)))) {
+    return null;
+  }
+  return at.isBefore(now) ? now : at;
+}
+
+/// Giờ muộn nhất chọn được, dạng HH:MM.
+String departureLimitLabel(DateTime now) {
+  final limit = now.add(maxDepartureAhead);
+  return '${limit.hour.toString().padLeft(2, '0')}:'
+      '${limit.minute.toString().padLeft(2, '0')}';
 }

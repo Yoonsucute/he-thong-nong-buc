@@ -53,7 +53,7 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: previewKey,
-        child: MyApp(api: api, requireAuth: false, autoRefresh: false, loadMapTiles: false),
+        child: MyApp(api: api, autoRefresh: false, loadMapTiles: false),
       ),
     );
     await tester.pumpAndSettle();
