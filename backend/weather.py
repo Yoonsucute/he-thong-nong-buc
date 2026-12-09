@@ -10,18 +10,18 @@ from flask import Blueprint, current_app, jsonify, request
 
 try:
     from .rain_routes import RouteError, _budget, coordinate, distance, http_json, number, route_error
-    from .alerts_notifier import classify_pm25, classify_uv, health_advisory
+    from .alerts_notifier import classify_pm25, health_advisory
     from .station_names import display_name as station_display_name
     from .ml.ml_service import calculate_heat_index
 except ImportError:
     from rain_routes import RouteError, _budget, coordinate, distance, http_json, number, route_error
-    from alerts_notifier import classify_pm25, classify_uv, health_advisory
+    from alerts_notifier import classify_pm25, health_advisory
     from station_names import display_name as station_display_name
     from ml.ml_service import calculate_heat_index
 
 weather_api = Blueprint("weather", __name__)
 weather_api.register_error_handler(RouteError, route_error)
-FIELDS = "temperature_2m,relative_humidity_2m,weather_code,is_day,uv_index,rain,precipitation"
+FIELDS = "temperature_2m,relative_humidity_2m,weather_code,is_day,rain,precipitation"
 AIR_QUALITY_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
 MET_NORWAY_URL = "https://api.met.no/weatherapi/locationforecast/2.0/complete"
 # App chờ tối đa 30 giây: Open-Meteo 13 giây, còn lại cho nguồn dự phòng.
@@ -91,7 +91,6 @@ def weather_row(time, fields, zone):
         "humidity": optional_number(fields.get("relative_humidity_2m"), 0, 100),
         "rain_probability": optional_number(fields.get("precipitation_probability"), 0, 100),
         "rain_mm": amount,
-        "uv_index": optional_number(fields.get("uv_index"), 0, 20),
         "icon": icon,
         "description": description,
     }
@@ -144,7 +143,6 @@ def normalize_met(data, longitude, hours=12, now=None):
         fields = {
             "temperature_2m": details.get("air_temperature"),
             "relative_humidity_2m": details.get("relative_humidity"),
-            "uv_index": details.get("ultraviolet_index_clear_sky"),
             "rain": (hour.get("details") or {}).get("precipitation_amount"),
             "weather_code": met_code(symbol) if symbol else None,
             "is_day": (0 if symbol.endswith("_night") else 1) if symbol else None,
@@ -212,7 +210,7 @@ def weather():
 
 
 def nearby_sensor(latitude, longitude):
-    """Số đo UV/mưa/bụi mới nhất của trạm ESP32 gần nhất (nếu có), không bao giờ ném lỗi."""
+    """Số đo mưa/bụi mới nhất của trạm ESP32 gần nhất (nếu có), không bao giờ ném lỗi."""
     loaders = current_app.extensions.get("route_heat")
     if not loaders:
         return None
@@ -227,7 +225,7 @@ def nearby_sensor(latitude, longitude):
         lat, lon = station.get("latitude"), station.get("longitude")
         if not station.get("enabled") or not station.get("is_online") or lat is None or lon is None:
             continue
-        if all(reading.get(key) is None for key in ("uv_index", "rain_detected", "dust_ug_m3")):
+        if all(reading.get(key) is None for key in ("rain_detected", "dust_ug_m3")):
             continue
         try:
             measured = datetime.fromisoformat(reading["created_at"])
@@ -240,14 +238,14 @@ def nearby_sensor(latitude, longitude):
             best = {"station_id": station["device_id"],
                     "station_name": station_display_name(station.get("name"), station["device_id"]),
                     "distance_km": round(km, 2), "measured_at": reading["created_at"],
-                    "uv_index": reading.get("uv_index"), "rain_detected": reading.get("rain_detected"),
+                    "rain_detected": reading.get("rain_detected"),
                     "dust_ug_m3": reading.get("dust_ug_m3")}
     return best
 
 
 @weather_api.get("/api/environment")
 def environment():
-    """Trả về UV, mưa, bụi mịn PM2.5/PM10 và cảnh báo sức khỏe chung cho mọi người."""
+    """Trả về mưa, bụi mịn PM2.5/PM10 và cảnh báo sức khỏe chung cho mọi người."""
     latitude, longitude = coordinate(request.args.get("point", ""))
     heat_index_override = optional_number(request.args.get("heat_index"), -20, 80)
 
@@ -257,12 +255,11 @@ def environment():
     model_source = "met_norway" if normalized["source"] == "MET Norway" else "open_meteo"
 
     pm2_5 = pm10 = us_aqi = None
-    uv_from_aq = None
     try:
         aq_url = current_app.config.get("OPEN_METEO_AQ_URL", AIR_QUALITY_URL)
         aq_data = http_json(aq_url, params={
             "latitude": f"{latitude:.2f}", "longitude": f"{longitude:.2f}",
-            "current": "pm2_5,pm10,us_aqi,uv_index",
+            "current": "pm2_5,pm10,us_aqi",
             "timezone": "auto",
         }, provider="air_quality", ttl=FRESH_TTL_SECONDS if fresh else 900)
         aq_cur = aq_data.get("current") if isinstance(aq_data, dict) else {}
@@ -270,15 +267,11 @@ def environment():
             pm2_5 = optional_number(aq_cur.get("pm2_5"), 0, 1000)
             pm10 = optional_number(aq_cur.get("pm10"), 0, 2000)
             us_aqi = optional_number(aq_cur.get("us_aqi"), 0, 500)
-            uv_from_aq = optional_number(aq_cur.get("uv_index"), 0, 20)
     except (RouteError, AttributeError, KeyError, TypeError, ValueError, OSError):
         pass
 
-    uv_index = current.get("uv_index") if current.get("uv_index") is not None else uv_from_aq
     sensor = nearby_sensor(latitude, longitude)
-    uv_source = rain_source = model_source
-    if sensor and sensor["uv_index"] is not None:
-        uv_index, uv_source = sensor["uv_index"], "esp32"
+    rain_source = model_source
     sensor_rain = sensor["rain_detected"] if sensor else None
     if sensor_rain is not None:
         rain_source = "esp32"
@@ -290,7 +283,6 @@ def environment():
 
     advisory = health_advisory(
         heat_index=hi,
-        uv_index=uv_index,
         pm2_5=pm2_5,
         rain_mm=current.get("rain_mm"),
         rain_probability=current.get("rain_probability"),
@@ -305,14 +297,11 @@ def environment():
         "rain_mm": current.get("rain_mm"),
         "rain_probability": current.get("rain_probability"),
         "is_raining": advisory["is_raining"],
-        "uv_index": uv_index,
-        "uv": classify_uv(uv_index),
         "pm2_5": pm2_5,
         "pm10": pm10,
         "us_aqi": us_aqi,
         "air_quality": classify_pm25(pm2_5),
         "advisory": advisory,
-        "uv_source": uv_source,
         "rain_source": rain_source,
         "sensor": sensor,
     })

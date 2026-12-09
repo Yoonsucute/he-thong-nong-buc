@@ -77,7 +77,6 @@ class Reading {
       createdAt = parseTime(json['created_at']),
       locationSource = '${json['location_source'] ?? 'unknown'}',
       locationUpdatedAt = parseTime(json['location_updated_at']),
-      uvIndex = number(json['uv_index']),
       rainDetected = json['rain_detected'] is bool
           ? json['rain_detected'] as bool
           : null,
@@ -86,11 +85,10 @@ class Reading {
   final String deviceId;
   final double? temperature, humidity, heatIndex, latitude, longitude;
 
-  /// Số đo thật từ cảm biến UV, mưa, bụi của ESP32 (null nếu chưa có/lỗi).
-  final double? uvIndex, dust;
+  /// Số đo thật từ cảm biến mưa, bụi của ESP32 (null nếu chưa có/lỗi).
+  final double? dust;
   final bool? rainDetected;
-  bool get hasEnvironmentSensors =>
-      uvIndex != null || rainDetected != null || dust != null;
+  bool get hasEnvironmentSensors => rainDetected != null || dust != null;
   final DateTime? createdAt;
   final String locationSource;
   final DateTime? locationUpdatedAt;

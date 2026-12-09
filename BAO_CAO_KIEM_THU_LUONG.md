@@ -548,3 +548,50 @@ Kiểm tra: `backend/test_voice_corpus.py` thêm 21 câu phải hỏi lại, 12 
 | 29 câu còn lại | Đúng | Đúng |
 
 Kiểm tra: `backend/test_assistant_examples.py` (câu mẫu hợp lệ, bộ luật làm đúng câu mẫu, đủ nhóm và thao tác, câu mẫu có trong lời dặn Claude, lời dặn được lưu cache). Backend 281 test đạt.
+
+### Lần 17 (09/12/2026, hoàn thiện nghiệp vụ trợ lý)
+
+Hội thoại nhiều lượt, trạng thái hội thoại, phủ định, đổi ý, "đến đó", trạm đo và kiểm tra đề xuất của Claude (NGHIEP_VU_TRO_LY.md mục 3.1a–3.5a, 4).
+
+| Câu nói | Trước | Sau |
+|---|---|---|
+| "Sân vận động Mỹ Đình" | "Mình chưa hiểu…" (không nhận ra "sân vận động" là địa điểm) | Hỏi tìm đường hay xem thời tiết |
+| … → "Tìm đường" | Tìm đường từ vị trí hiện tại ngay | "Bạn xuất phát từ vị trí hiện tại phải không?" |
+| … → "Không, từ Thủ Dầu Một" | Coi cả câu là nơi đến | Tìm đường từ Thủ Dầu Một đến Sân vận động Mỹ Đình |
+| … → "không" / "đúng rồi" / "đi thôi" | — | Hỏi "Bạn xuất phát từ đâu?" / tìm từ vị trí hiện tại |
+| "không cần tìm đường đâu", "đừng mở bản đồ", "chưa muốn đi Vũng Tàu" | Tìm đường / mở bản đồ | Không làm gì |
+| "không cần xem thời tiết, tìm đường đến chợ Lớn" | Xem thời tiết | Tìm đường đến chợ Lớn |
+| "không phải Đà Lạt mà là Vũng Tàu" (đang hỏi về Đà Lạt) | "Mình chưa hiểu…" | Hỏi lại với Vũng Tàu |
+| Có tuyến: "từ Thủ Đức nhé"; đang dẫn đường: "đổi điểm đến sang chợ Lớn" | "Mình chưa hiểu…" / nơi đến "sang chợ Lớn" | Tìm lại từ Thủ Đức / nơi đến "chợ Lớn" |
+| "tìm đường đến đó", "thời tiết ở đấy" (vừa nhắc Đà Lạt) | Nơi đến "đó" | Đà Lạt; không biết "đó" là đâu thì hỏi lại; "ở đây" vẫn là chỗ mình |
+| "xem thời tiết Đà Lạt rồi tìm đường đến đó" | Chỉ làm một việc | Hỏi làm việc nào trước |
+| "tìm đường từ chợ Bến Thành đến chợ Bến Thành" | Tìm đường | "Nơi đi và nơi đến đều là chợ Bến Thành. Bạn muốn đi đến đâu?" |
+| "ngày mai Đà Lạt có mưa không" | Mở thời tiết, không nói gì | Mở thời tiết, nói rõ chỉ dự báo 5 giờ tới |
+| "chỉ số UV bây giờ", "bụi mịn ở Hà Nội" | "Đang xem thời tiết…" | "Đang xem chỉ số UV…" / "…chất lượng không khí…" |
+| "so sánh trạm 1 và trạm 12", "trạm 13 còn hoạt động không" | "Mình chưa hiểu…" | So sánh chỉ số nóng bức / "Trạm 13 đang mất kết nối, số đo cập nhật 3 giờ trước" |
+| Trạm có số đo cũ hơn 30 phút | Đọc như số mới | Nói rõ số đo đã cũ |
+| "đặt Grab về nhà", "mua vé xe", "chuyển tiền cho mẹ" | "Mình chưa hiểu…" | "Mình chỉ điều khiển được trong app HeatWatch…" |
+| "minh dinh di vung tau chieu nay" | Hỏi có muốn tìm đường (quên giờ) | Hỏi có muốn tìm đường và đi lúc mấy giờ |
+
+Claude chỉ đề xuất, backend quyết định: test giả lập Claude đề xuất dẫn đường khi chưa có tuyến, dừng khi không dẫn đường, mở tab/định vị khi câu không nhắc, tìm đường nơi đi trùng nơi đến, nhắc "trạm 07" không có, nói "47,3 độ" không có, JSON hỏng, thao tác lạ, SDK lỗi: tất cả đều dùng bộ luật. Claude lỗi lạ không làm hỏng API nữa (trước đây chỉ bắt 4 loại lỗi).
+
+Thử trên app web (Chrome trong app Claude, gõ chữ):
+- "Sân vận động Mỹ Đình" → "Tìm đường" → "Không, từ Thủ Dầu Một": trợ lý hỏi đúng từng bước, app điền điểm đi Thủ Dầu Một, điểm đến Sân vận động Mỹ Đình. Không ra tuyến vì hai nơi cách nhau khoảng 1.150 km, quá giới hạn 500 km có sẵn của chức năng tìm đường; app đọc lỗi này lên.
+- "chợ Bến Thành" → "tìm đường" → "không, từ Thủ Đức": tìm được tuyến 15,4 km, 37 phút, trợ lý hỏi có bắt đầu dẫn đường không.
+
+Kiểm tra: 75 câu mẫu chia 17 nhóm (test kiểm tra đủ nhóm, mỗi nhóm ≥ 2 câu, không trùng câu). `backend/test_assistant_business.py` (24 test: hội thoại mẫu, 10 điểm bắt buộc, Claude không vượt quy tắc, cách trả lời). Backend 306 test đạt, Flutter 237 test đạt.
+
+### Lần 18 (09/12/2026, bỏ cảm biến UV hỏng)
+
+Cảm biến UV GUVA-S12SD hỏng nên bỏ hẳn UV (cả UV Open-Meteo) khỏi firmware, máy chủ, web, app, trạm ảo, sơ đồ chân và hộp in 3D.
+
+| Thử | Trước | Sau |
+|---|---|---|
+| "chỉ số UV bây giờ thế nào", "tia cực tím ở Đà Lạt ra sao", "what is the UV index" | "Đang xem chỉ số UV…" | "HeatWatch không đo chỉ số UV. Bạn có thể hỏi nhiệt độ, chỉ số nóng bức, mưa hoặc bụi mịn." (không đọc số nào) |
+| "tìm đường đến chợ Lớn tránh tia UV" | — | Tìm đường đến chợ Lớn |
+| Trạm chạy firmware cũ vẫn gửi `uv_index`, `hw.uv` | Lưu và hiện UV | Máy chủ bỏ qua; app, web không hiện UV |
+| `/api/environment` | Có `uv_index`, `uv`, `uv_source` | Không còn; lời khuyên chỉ còn nóng bức, bụi, mưa |
+| Cảnh báo Telegram/Zalo | HI ≥ 38, UV ≥ 8, bụi ≥ 55,5 | HI ≥ 38, bụi ≥ 55,5 |
+| Thẻ Môi trường của app | 3 ô: UV, PM2.5, mưa | 2 ô: PM2.5, mưa |
+
+Kiểm tra: backend 306 test đạt, Flutter 237 test đạt, `flutter analyze` sạch. Cột `uv_index` cũ trong MySQL để nguyên (không đọc, không ghi).

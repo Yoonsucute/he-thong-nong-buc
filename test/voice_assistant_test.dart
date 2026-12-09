@@ -3216,6 +3216,51 @@ void main() {
         expect(chat.trip?['destination'], 'chợ Bến Thành');
       }
     });
+
+    test('asking where the trip starts keeps the trip', () {
+      // "Bạn xuất phát từ vị trí hiện tại phải không?": lượt sau "không, từ
+      // Thủ Dầu Một" cần nơi đến đang hỏi.
+      final asked = AssistantCommand.fromJson(
+        command(
+          'answer',
+          awaiting: 'confirm_origin',
+          destination: 'Sân vận động Mỹ Đình',
+        ),
+      );
+      expect(asked.awaiting, 'confirm_origin');
+      final chat = AssistantConversation()
+        ..addAssistant(
+          'Bạn xuất phát từ vị trí hiện tại phải không?',
+          awaiting: asked.awaiting,
+          trip: asked.pendingTrip,
+          place: asked.mentionedPlace,
+        );
+      addTearDown(chat.dispose);
+      expect(chat.awaiting, 'confirm_origin');
+      expect(chat.trip?['destination'], 'Sân vận động Mỹ Đình');
+      expect(chat.lastPlace, 'Sân vận động Mỹ Đình');
+    });
+
+    test('the place just mentioned is kept for "đến đó", then forgotten', () {
+      var now = DateTime(2026, 12, 9, 13);
+      final chat = AssistantConversation(clock: () => now);
+      addTearDown(chat.dispose);
+      final weather = AssistantCommand.fromJson(
+        command('weather_at', place: 'Đà Lạt'),
+      );
+      expect(weather.mentionedPlace, 'Đà Lạt');
+      chat
+        ..addUser('Đà Lạt có mưa không')
+        ..addAssistant('Đang xem thời tiết ở Đà Lạt.', place: 'Đà Lạt');
+      expect(chat.lastPlace, 'Đà Lạt');
+      // Câu không nhắc nơi nào: vẫn nhớ nơi cũ.
+      chat.addAssistant('Mở bản đồ trạm đo.');
+      expect(chat.lastPlace, 'Đà Lạt');
+      // Im lặng quá lâu: quên nơi cũ, "đến đó" phải hỏi lại.
+      now = now.add(const Duration(minutes: 6));
+      chat.refresh();
+      expect(chat.lastPlace, isNull);
+    });
   });
 
   testWidgets('nav_start without any route says to find one first', (

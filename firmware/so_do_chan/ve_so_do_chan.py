@@ -114,7 +114,7 @@ for i, yy in enumerate((40, 58, 76)):
     add(f'<path d="M{W} {yy} H{W - 150 - i * 30} l-18 18 H{W - 260 - i * 20}" fill="none" stroke="#e8890c" stroke-opacity="{0.5 - i * 0.12}" stroke-width="2"/>')
 
 text(W / 2, 74, "HỆ THỐNG CẢNH BÁO NÓNG BỨC HEATWATCH", "h1", "middle", 'fill="url(#titleg)" filter="url(#tglow)"')
-text(W / 2, 108, "Sơ đồ đấu nối phần cứng · ESP32 + A7680C 4G + ATGM336H GPS + SHT31 + OLED + UV + mưa + bụi mịn", "h2", "middle")
+text(W / 2, 108, "Sơ đồ đấu nối phần cứng · ESP32 + A7680C 4G + ATGM336H GPS + SHT31 + OLED + mưa + bụi mịn", "h2", "middle")
 
 # Chu giai
 lx = 1080
@@ -132,7 +132,7 @@ card(670, 170, 260, 840, "#4dabf7")
 text(800, 198, "ESP32 DevKit V1 · 30 chân", "ct", "middle")
 photo("esp32", 738, 210, 124, 232)
 add(f'<rect x="{EX0}" y="450" width="{EX1 - EX0}" height="535" rx="9" fill="#0c1422" stroke="#22314a"/>')
-LEFT = [("EN", 0), ("GPIO36 (VP)", 0), ("GPIO39 (VN)", C["uv"]), ("GPIO34", C["ao"]), ("GPIO35", 0),
+LEFT = [("EN", 0), ("GPIO36 (VP)", 0), ("GPIO39 (VN)", 0), ("GPIO34", C["ao"]), ("GPIO35", 0),
         ("GPIO32", C["tx"]), ("GPIO33", C["rx"]), ("GPIO25", C["do"]), ("GPIO26", 0), ("GPIO27", C["vo"]),
         ("GPIO14", C["led"]), ("GPIO12", 0), ("GPIO13", 0), ("GND", NET["GND"]), ("VIN (5V)", NET["5V"])]
 RIGHT = [("GPIO23", 0), ("GPIO22 · SCL", C["scl"]), ("TX0 (1)", 0), ("RX0 (3)", 0), ("GPIO21 · SDA", C["sda"]),
@@ -171,14 +171,7 @@ wire(f"M290 {py(3)} H{EX0 - 6}", C["ao"]); wlabel(630, py(3) - 6, "AO → GPIO34
 wire(f"M290 {py(7)} H{EX0 - 6}", C["do"]); wlabel(630, py(7) - 6, "DO → GPIO25", C["do"])
 dot(290, py(3), C["ao"]); dot(290, py(7), C["do"])
 
-# ---------------------------------------------------------------- UV
-card(330, 330, 270, 222, C["uv"])
-text(346, 356, "GUVA-S12SD", "ct"); text(346, 374, "Cảm biến tia UV · ra analog", "cs")
-photo("guva_s12sd", 342, 386, 126, 112)
-pin_row(484, 420, "VCC", "3V3", 522); pin_row(484, 448, "GND", "GND", 522)
-text(590, py(2) + 4, "OUT", "pinr", "end")
-wire(f"M600 {py(2)} H{EX0 - 6}", C["uv"]); wlabel(645, py(2) - 6, "OUT → 39", C["uv"])
-dot(600, py(2), C["uv"])
+# (Cảm biến UV GUVA-S12SD đã hỏng và bị bỏ khỏi trạm 09/12/2026; GPIO39 để trống.)
 
 # ---------------------------------------------------------------- GPS
 card(330, 588, 270, 110, C["tx"])
@@ -291,7 +284,7 @@ wlabel(925, 1240, "5V", "#ff8787")
 pbox(950, 1212, 270, 70, ["5V: ESP32 VIN", "Sharp Vcc (chân 6)", "Sharp V-LED (chân 1) qua 150 Ω"])
 add('<path d="M1220 1247 H1259" stroke="#e8890c" stroke-width="2.4" marker-end="url(#arr)"/>')
 wlabel(1240, 1240, "ổn áp", "#ffc078")
-pbox(1264, 1212, 290, 70, ["3V3 (chân 3V3 của ESP32)", "SHT31 · OLED · GUVA-S12SD", "LM393 (mưa) · ATGM336H (GPS)"])
+pbox(1264, 1212, 290, 70, ["3V3 (chân 3V3 của ESP32)", "SHT31 · OLED", "LM393 (mưa) · ATGM336H (GPS)"])
 pbox(950, 1140, 604, 52, ["GND chung", "(−) adapter · GND A7680C · GND ESP32 · GND mọi cảm biến nối về một điểm"],
      fill="#1a2130", stroke="#4a5568")
 
@@ -303,11 +296,10 @@ NOTES = [
     "2. A7680C: dây nguồn ngắn, tiết diện lớn; gắn anten LTE và SIM trước khi cấp điện. UART của bo đã đổi mức 3,3V nên nối thẳng ESP32 (TX↔RX chéo nhau).",
     "3. Mô-đun mưa cấp 3V3 để chân AO không vượt 3,3V vào GPIO34. Tấm cảm ứng nối vào 2 chân riêng của mô-đun, không phân cực.",
     "4. Vo của cảm biến bụi có thể vượt 3,3V khi nhiều bụi: giữ cầu chia R1 10k / R2 15k (hệ số 0,6 = DUST_DIVIDER_RATIO). Tụ 220 µF đặt sát cảm biến, chân (−) về GND.",
-    "5. GPIO34 và GPIO39 chỉ là chân vào. GPIO27 thuộc ADC2, dùng được vì firmware không bật WiFi. Đổi chân thì sửa cả firmware và firmware/README.md.",
+    "5. GPIO34 chỉ là chân vào. GPIO27 thuộc ADC2, dùng được vì firmware không bật WiFi. Đổi chân thì sửa cả firmware và firmware/README.md.",
     "6. I²C dùng chung SDA GPIO21 / SCL GPIO22. SHT31 ở 0x44 (ADR nối GND), OLED ở 0x3C. Bo SHT31 và OLED thường đã có điện trở kéo lên.",
     "7. GPS: anten gốm hướng lên trời, không bị nắp kim loại che. Firmware chỉ đọc GPS nên dây RX (GPIO33) có thể để trống; chân PPS không dùng.",
-    "8. Cảm biến UV: cửa sổ trên nắp phải cho tia UV đi qua (kính thường, nhựa đục chặn UV). Ngoài nắng trưa chân OUT khoảng 0,5–1V.",
-    "9. Thứ tự chân trên bo thật có thể khác ảnh; luôn nối theo tên in trên bo (VCC, GND, SDA, SCL, TX, RX…).",
+    "8. Thứ tự chân trên bo thật có thể khác ảnh; luôn nối theo tên in trên bo (VCC, GND, SDA, SCL, TX, RX…).",
 ]
 for i, s in enumerate(NOTES):
     text(30, 1372 + i * 23, s, "note")

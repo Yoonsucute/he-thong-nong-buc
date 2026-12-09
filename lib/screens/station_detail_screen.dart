@@ -680,26 +680,11 @@ class _StationDetailScreenState extends State<StationDetailScreen>
     );
   }
 
-  /// UV, mưa, bụi đo trực tiếp tại trạm (cảm biến GUVA-S12SD, LM393, Sharp).
+  /// Mưa, bụi đo trực tiếp tại trạm (cảm biến LM393, Sharp).
   Widget _sensorRow(HeatWatchColors hw, AppStrings s, Reading reading) {
-    final uv = reading.uvIndex;
-    final uvColor = uv == null
-        ? hw.muted
-        : uv >= 8
-        ? hw.danger
-        : uv >= 6
-        ? hw.caution
-        : hw.safe;
     final rain = reading.rainDetected;
     return Row(
       children: [
-        _statPill(
-          hw,
-          s.isVi ? 'UV tại trạm' : 'Station UV',
-          uv == null ? '—' : uv.toStringAsFixed(1),
-          uvColor,
-        ),
-        const SizedBox(width: 8),
         _statPill(
           hw,
           s.isVi ? 'Mưa tại trạm' : 'Station rain',

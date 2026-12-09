@@ -332,6 +332,7 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
       // Giờ đi quá 5 giờ dự báo, hoặc chưa biết nơi đi: nhớ chuyến đi, lượt
       // sau chỉ cần nói giờ (hoặc nơi đang đứng).
       trip: command.pendingTrip,
+      place: command.mentionedPlace,
     );
     if (!command.isConversation) {
       Navigator.of(context).pop(command);

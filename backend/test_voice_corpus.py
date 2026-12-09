@@ -167,8 +167,9 @@ CASES = [
     ("trời có mưa không", W, {"place": ""}),
     ("hôm nay nóng không", W, {"place": ""}),
     ("nhiệt độ bây giờ bao nhiêu", W, {"place": ""}),
-    ("chỉ số UV hôm nay", W, {"place": ""}),
-    ("UV cao không", W, {"place": ""}),
+    # HeatWatch không đo UV nữa (cảm biến UV đã bỏ): trả lời, không mở thời tiết.
+    ("chỉ số UV hôm nay", A, {}),
+    ("UV cao không", A, {}),
     ("độ ẩm bao nhiêu", W, {"place": ""}),
     ("ngày mai có mưa không", W, {"place": ""}),
     ("thời tiết ở đây", W, {"place": ""}),
@@ -400,17 +401,26 @@ NO_ACTION = [
 
 # Câu trả lời cho câu hỏi lại: (câu hỏi lại, câu trả lời, việc phải làm, trường phải có).
 ASK_BACK_ANSWERS = [
-    ("chợ Bến Thành", "tìm đường", R, {"destination": "chợ Bến Thành"}),
-    ("chợ Bến Thành", "đi thôi", R, {"destination": "chợ Bến Thành"}),
+    # Chọn tìm đường sau câu hỏi lại: hỏi nơi xuất phát trước, không tự lấy vị trí hiện tại.
+    ("chợ Bến Thành", "tìm đường", A, {"awaiting": "confirm_origin", "destination": "chợ Bến Thành"}),
+    ("chợ Bến Thành", ["tìm đường", "đúng rồi"], R, {"destination": "chợ Bến Thành", "origin": ""}),
+    ("chợ Bến Thành", ["đi thôi", "có"], R, {"destination": "chợ Bến Thành", "origin": ""}),
+    ("chợ Bến Thành", ["tìm đường", "không, từ Thủ Dầu Một"], R,
+     {"destination": "chợ Bến Thành", "origin": "Thủ Dầu Một"}),
+    ("chợ Bến Thành", ["tìm đường", "không"], A, {"awaiting": "origin", "destination": "chợ Bến Thành"}),
+    ("chợ Bến Thành", ["tìm đường", "không", "Thủ Dầu Một"], R,
+     {"destination": "chợ Bến Thành", "origin": "Thủ Dầu Một"}),
+    ("chợ Bến Thành", "tìm đường từ Thủ Đức", R, {"destination": "chợ Bến Thành", "origin": "Thủ Đức"}),
+    ("chợ Bến Thành", "tìm đường từ đây", R, {"destination": "chợ Bến Thành", "origin": ""}),
     ("chợ Bến Thành", "thời tiết", W, {"place": "chợ Bến Thành"}),
     ("chợ Bến Thành", "xem thời tiết đi", W, {"place": "chợ Bến Thành"}),
     ("Ben Thanh market", "the weather", W, {"place": "Ben Thanh market"}),
-    ("Ben Thanh market", "route please", R, {"destination": "Ben Thanh market"}),
+    ("Ben Thanh market", ["route please", "yes"], R, {"destination": "Ben Thanh market"}),
     # "có" chưa nói là việc nào: hỏi lại, không đoán.
     ("chợ Bến Thành", "có", A, {"awaiting": "intent", "destination": "chợ Bến Thành"}),
     ("chợ Bến Thành", "không", A, {"awaiting": "", "destination": ""}),
-    ("mình đi chợ Bến Thành", "có", R, {"destination": "chợ Bến Thành"}),
-    ("mình đi chợ Bến Thành", "ừ tìm đi", R, {"destination": "chợ Bến Thành"}),
+    ("mình đi chợ Bến Thành", ["có", "ừ"], R, {"destination": "chợ Bến Thành"}),
+    ("mình đi chợ Bến Thành", ["ừ tìm đi", "đúng rồi"], R, {"destination": "chợ Bến Thành"}),
     ("mình đi chợ Bến Thành", "không cần", A, {"awaiting": "", "destination": ""}),
     ("mình đi chợ Bến Thành", "thời tiết thì sao", W, {"place": "chợ Bến Thành"}),
     # Dự định đi sau: "có" mà chưa nói giờ thì hỏi giờ, không coi là đi ngay.
@@ -424,12 +434,19 @@ ASK_BACK_ANSWERS = [
 ]
 
 
-def _follow(first, answer):
-    """Hỏi lại rồi trả lời, gửi kèm ngữ cảnh như app gửi."""
-    asked = va.parse_rules(first, now=NOON)
-    context = {"awaiting": asked["awaiting"], "trip": {
-        "origin": asked["origin"], "destination": asked["destination"], "depart_minutes": asked["depart_minutes"]}}
-    return va.parse_rules(answer, context, now=NOON)
+def _app_context(result, last_place=""):
+    """Ngữ cảnh app gửi ở lượt sau: câu đang chờ trả lời, chuyến đi đang hỏi dở, nơi vừa nhắc."""
+    place = result["place"] or result["destination"] or last_place
+    return {"awaiting": result["awaiting"], "last_place": place, "trip": {
+        "origin": result["origin"], "destination": result["destination"], "depart_minutes": result["depart_minutes"]}}
+
+
+def _follow(first, answers, context=None):
+    """Nói câu đầu rồi lần lượt trả lời từng câu trợ lý hỏi lại, gửi kèm ngữ cảnh như app gửi."""
+    result = va.parse_rules(first, context, now=NOON)
+    for answer in [answers] if isinstance(answers, str) else answers:
+        result = va.parse_rules(answer, _app_context(result), now=NOON)
+    return result
 
 
 class VoiceCorpusTests(unittest.TestCase):

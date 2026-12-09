@@ -1150,21 +1150,12 @@ class WeatherPanelState extends State<WeatherPanel> {
     AppStrings s,
   ) {
     final env = _env!;
-    final uv = env['uv_index'];
-    final uvMap = env['uv'] is Map
-        ? Map<String, dynamic>.from(env['uv'] as Map)
-        : const <String, dynamic>{};
-    final uvLevel = uvMap['level']?.toString() ?? 'unknown';
-    // Máy chủ chỉ viết nhãn tiếng Việt: tiếng Anh thì dịch theo mức.
-    final uvLabel = s.isVi
-        ? uvMap['label']?.toString() ?? '—'
-        : englishUvLabel(uvLevel);
-
     final pm25 = env['pm2_5'];
     final airMap = env['air_quality'] is Map
         ? Map<String, dynamic>.from(env['air_quality'] as Map)
         : const <String, dynamic>{};
     final airLevel = airMap['level']?.toString() ?? 'unknown';
+    // Máy chủ chỉ viết nhãn tiếng Việt: tiếng Anh thì dịch theo mức.
     final airLabel = s.isVi
         ? airMap['label']?.toString() ?? '—'
         : englishAirLabel(airLevel);
@@ -1190,8 +1181,6 @@ class WeatherPanelState extends State<WeatherPanel> {
     final overallLevel = advisory['overall_level']?.toString() ?? 'normal';
     final recs = !s.isVi
         ? englishAdvice(
-            uvIndex: uv is num ? uv : null,
-            uvLevel: uvLevel,
             heatIndex: env['heat_index'] is num
                 ? env['heat_index'] as num
                 : null,
@@ -1222,32 +1211,19 @@ class WeatherPanelState extends State<WeatherPanel> {
       _ => s.isVi ? 'Ổn định' : 'Safe',
     };
 
-    // UV/mưa đo tại trạm ESP32 gần đó (≤ 2 km) được ưu tiên hơn Open-Meteo.
+    // Mưa đo tại trạm ESP32 gần đó (≤ 2 km) được ưu tiên hơn Open-Meteo.
     final sensor = env['sensor'] is Map
         ? Map<String, dynamic>.from(env['sensor'] as Map)
         : null;
-    final uvFromStation = env['uv_source'] == 'esp32';
     final rainFromStation = env['rain_source'] == 'esp32';
-    final sensorNote = sensor == null || !(uvFromStation || rainFromStation)
+    final sensorNote = sensor == null || !rainFromStation
         ? null
         : s.isVi
-        ? '${uvFromStation && rainFromStation ? 'UV và mưa' : (uvFromStation ? 'UV' : 'Mưa')} '
-              'đo tại ${stationLabel('${sensor['station_name'] ?? sensor['station_id']}')} '
+        ? 'Mưa đo tại ${stationLabel('${sensor['station_name'] ?? sensor['station_id']}')} '
               '(cách ${sensor['distance_km']} km); còn lại theo Open-Meteo.'
-        : '${uvFromStation && rainFromStation ? 'UV and rain' : (uvFromStation ? 'UV' : 'Rain')} '
-              'measured at ${stationLabel('${sensor['station_name'] ?? sensor['station_id']}')} '
+        : 'Rain measured at ${stationLabel('${sensor['station_name'] ?? sensor['station_id']}')} '
               '(${sensor['distance_km']} km away); the rest from Open-Meteo.';
 
-    final uvTile = _envStatusTile(
-      hw,
-      icon: Icons.wb_sunny_rounded,
-      title: uvFromStation
-          ? (s.isVi ? 'UV TẠI TRẠM' : 'STATION UV')
-          : (s.isVi ? 'CHỈ SỐ UV' : 'UV INDEX'),
-      value: uv == null ? '—' : (uv as num).toStringAsFixed(1),
-      badge: uvLabel,
-      accent: levelColor(uvLevel),
-    );
     final pmTile = _envStatusTile(
       hw,
       icon: Icons.air_rounded,
@@ -1305,8 +1281,8 @@ class WeatherPanelState extends State<WeatherPanel> {
                     const SizedBox(height: 2),
                     Text(
                       s.isVi
-                          ? 'Chỉ số UV, bụi mịn PM2.5 và mưa tại khu vực'
-                          : 'Local UV index, PM2.5 dust and rain status',
+                          ? 'Bụi mịn PM2.5 và mưa tại khu vực'
+                          : 'Local PM2.5 dust and rain status',
                       style: TextStyle(fontSize: 12, color: hw.muted),
                     ),
                   ],
@@ -1337,37 +1313,14 @@ class WeatherPanelState extends State<WeatherPanel> {
             ],
           ),
           const SizedBox(height: 14),
-          // Lưới 3 ô đều nhau (responsive: 3 cột rộng hoặc 2+1 trên điện thoại)
-          LayoutBuilder(
-            builder: (context, constraints) {
-              if (constraints.maxWidth >= 460) {
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: uvTile),
-                    const SizedBox(width: 10),
-                    Expanded(child: pmTile),
-                    const SizedBox(width: 10),
-                    Expanded(child: rainTile),
-                  ],
-                );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(child: uvTile),
-                      const SizedBox(width: 10),
-                      Expanded(child: pmTile),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  rainTile,
-                ],
-              );
-            },
+          // 2 ô đều nhau: bụi mịn và mưa.
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: pmTile),
+              const SizedBox(width: 10),
+              Expanded(child: rainTile),
+            ],
           ),
           if (sensorNote != null) ...[
             const SizedBox(height: 10),
@@ -1614,16 +1567,6 @@ String weatherSpeech({
   return [text, ...advice].join(' ');
 }
 
-/// Nhãn UV tiếng Anh theo mức máy chủ trả về.
-String englishUvLabel(String level) => switch (level) {
-  'low' => 'Low UV',
-  'moderate' => 'Moderate UV',
-  'high' => 'High UV',
-  'very_high' => 'Very high UV',
-  'extreme' => 'Extreme UV',
-  _ => 'No UV data',
-};
-
 /// Nhãn bụi mịn PM2.5 tiếng Anh theo mức máy chủ trả về.
 String englishAirLabel(String level) => switch (level) {
   'good' => 'Good air',
@@ -1637,24 +1580,12 @@ String englishAirLabel(String level) => switch (level) {
 /// Lời khuyên sức khỏe tiếng Anh, cùng ý với câu tiếng Việt của máy chủ
 /// (`health_advisory` trong backend/alerts_notifier.py).
 List<String> englishAdvice({
-  num? uvIndex,
-  required String uvLevel,
   num? heatIndex,
   num? pm25,
   required String airLevel,
   required bool raining,
 }) {
   final out = <String>[];
-  final uvText = uvIndex == null ? '' : ' (${uvIndex.toStringAsFixed(1)})';
-  final uvAdvice = switch (uvLevel) {
-    'low' => 'safe, no special protection needed.',
-    'moderate' => 'wear sunglasses and a hat when riding.',
-    'high' => 'wear sun-protective clothes and SPF 30+ sunscreen.',
-    'very_high' => 'limit sun exposure from 10 am to 3 pm, cover up well.',
-    'extreme' => 'avoid strong sun; sunburn can happen very quickly.',
-    _ => null,
-  };
-  if (uvAdvice != null) out.add('${englishUvLabel(uvLevel)}$uvText: $uvAdvice');
   if (heatIndex != null) {
     final hi = heatIndex.toStringAsFixed(1);
     out.add(

@@ -5,8 +5,8 @@ rải không đều quanh trạm thật, cách từ ~450 m tới 1,2 km (mặc �
 được cập nhật gần nhất, ví dụ ESP32_01), và đi theo khi trạm thật đổi vị trí.
 Khi trạm thật đang bật (có số đo trong 2 phút), nhiệt độ và độ ẩm của trạm ảo
 bám theo trạm thật, chỉ lệch nhẹ. Khi trạm thật tắt thì lấy Open-Meteo tại vị
-trí từng trạm ảo (cache 10 phút). UV và mưa: lấy của trạm thật nếu cảm biến
-đó hoạt động, không thì lấy Open-Meteo.
+trí từng trạm ảo (cache 10 phút). Mưa: lấy của trạm thật nếu cảm biến
+mưa hoạt động, không thì lấy Open-Meteo. (Trạm không còn cảm biến UV.)
 
 Hai cách chạy:
 - Cùng máy chủ Flask: đặt VIRTUAL_DEVICES=1 trong backend/.env.
@@ -99,39 +99,38 @@ def find_anchor(api, anchor_id=None, prefer=None):
 def latest_conditions(api, device_id, max_age_s=REAL_DEVICE_MAX_AGE_S):
     """Số đo mới nhất của trạm thật nếu không cũ hơn max_age_s, ngược lại None.
 
-    Trả về {"temperature", "humidity", "raining", "uv"}; raining/uv là None khi
-    cảm biến đó không báo (hỏng hoặc firmware cũ).
+    Trả về {"temperature", "humidity", "raining"}; raining là None khi
+    cảm biến mưa không báo (hỏng hoặc firmware cũ).
     """
     if not device_id:
         return None
     with api.database() as connection, connection.cursor() as cursor:
-        cursor.execute("""SELECT temperature, humidity, rain_detected, uv_index, created_at FROM sensor_logs
+        cursor.execute("""SELECT temperature, humidity, rain_detected, created_at FROM sensor_logs
             WHERE device_id=%s ORDER BY id DESC LIMIT 1""", (device_id,))
         row = cursor.fetchone()
     if not row or not row.get("created_at") or row.get("temperature") is None or row.get("humidity") is None:
         return None
     if not 0 <= (datetime.now() - row["created_at"]).total_seconds() <= max_age_s:
         return None
-    rain, uv = row.get("rain_detected"), row.get("uv_index")
+    rain = row.get("rain_detected")
     return {
         "temperature": float(row["temperature"]),
         "humidity": float(row["humidity"]),
         "raining": None if rain is None else bool(rain),
-        "uv": None if uv is None else float(uv),
     }
 
 
 def open_meteo_conditions(api, points):
     """Số đo Open-Meteo hiện tại cho từng điểm (1 lần gọi cho mọi điểm), hoặc None nếu lỗi.
 
-    Mỗi phần tử: {"temperature", "humidity", "uv", "raining"}.
+    Mỗi phần tử: {"temperature", "humidity", "raining"}.
     """
     if not points:
         return []
     params = {
         "latitude": ",".join(f"{lat:.3f}" for lat, _ in points),
         "longitude": ",".join(f"{lon:.3f}" for _, lon in points),
-        "current": "temperature_2m,relative_humidity_2m,uv_index,precipitation",
+        "current": "temperature_2m,relative_humidity_2m,precipitation",
         "timezone": "auto",
     }
     try:
@@ -148,11 +147,9 @@ def open_meteo_conditions(api, points):
             humidity = float(current["relative_humidity_2m"])
             if not (-40 <= temperature <= 60 and 0 <= humidity <= 100):
                 return None
-            uv = current.get("uv_index")
             result.append({
                 "temperature": temperature,
                 "humidity": humidity,
-                "uv": max(0.0, float(uv)) if uv is not None else None,
                 "raining": float(current.get("precipitation") or 0) > 0.1,
             })
         return result
@@ -211,15 +208,6 @@ class SenderLock:
             self.connection = None
 
 
-def daylight_uv(now=None):
-    """UV theo giờ trong ngày ở TP.HCM: 0 ban đêm, cao nhất ~10 lúc 12 giờ trưa."""
-    now = now or datetime.now()
-    hour = now.hour + now.minute / 60
-    if not 6 <= hour <= 18:
-        return 0.0
-    return 10.5 * math.sin(math.pi * (hour - 6) / 12)
-
-
 class VirtualFleet:
     """Giữ trạng thái (uptime, bụi...) để bản tin liên tiếp trông liền mạch."""
 
@@ -243,7 +231,7 @@ class VirtualFleet:
         self.source = None
 
     def payload(self, device_id, lat, lon, conditions, interval):
-        """conditions: {"temperature", "humidity", "raining", "uv" (None = theo giờ trong ngày)}."""
+        """conditions: {"temperature", "humidity", "raining"}."""
         rng, st = self.rng, self.state[device_id]
         st["uptime"] += interval
         st["dust"] = min(90, max(8, st["dust"] + rng.uniform(-3, 3)))
@@ -252,11 +240,6 @@ class VirtualFleet:
         temperature = round(conditions["temperature"] + rng.uniform(-0.2, 0.2), 1)
         humidity = round(min(100, max(0, conditions["humidity"] + rng.uniform(-1, 1))), 1)
         heat_index = round(self.heat_index(temperature, humidity), 1)
-        uv = conditions.get("uv")
-        if uv is None:
-            uv = daylight_uv() * (0.35 if raining else 1.0)
-        uv = round(max(0, uv + rng.uniform(-0.2, 0.2)) if uv > 0 else 0.0, 1)
-        uv_mv = int(round(uv * 100 + rng.uniform(0, 8)))
         rain_ao = rng.randint(900, 1400) if raining else rng.randint(3900, 4095)
         dust = round(st["dust"], 1)
         voltage = (dust / 1000 + 0.1) / 0.17  # GP2Y1010: mg/m³ = 0.17·V − 0.1
@@ -269,8 +252,6 @@ class VirtualFleet:
             "temperature": temperature,
             "humidity": humidity,
             "heat_index": heat_index,
-            "uv_index": uv,
-            "uv_mv": uv_mv,
             "rain_detected": raining,
             "rain_ao": rain_ao,
             "dust_raw": dust_raw,
@@ -292,7 +273,6 @@ class VirtualFleet:
                           "csq": rng.randint(16, 28), "model": "A7680C-LANS"},
                 "gps": {"ok": True, "receiving": True, "fix": True, "sats": satellites,
                         "hdop": round(rng.uniform(0.6, 1.3), 1), "rx_bytes": st["uptime"] * 920},
-                "uv": {"ok": True, "index": uv, "mv": uv_mv, "spread_mv": rng.randint(4, 30)},
                 "rain": {"ok": True, "raining": raining, "ao": rain_ao, "do_low": raining,
                          "spread": rng.randint(5, 60)},
                 "dust": {"ok": True, "raw": dust_raw, "spread": rng.randint(20, 70),
@@ -315,7 +295,6 @@ class VirtualFleet:
                     "temperature": real["temperature"] + dt,
                     "humidity": real["humidity"] + dh,
                     "raining": real["raining"] if real["raining"] is not None else fallback.get("raining", False),
-                    "uv": real["uv"] if real["uv"] is not None else fallback.get("uv"),
                 })
             return result
         if weather is not None:
@@ -323,7 +302,7 @@ class VirtualFleet:
             return weather
         # Không có trạm thật đang bật và Open-Meteo lỗi: giá trị mặc định để trạm không offline.
         self.source = "default"
-        return [{"temperature": 31.0 + dt, "humidity": 70.0 + dh, "raining": False, "uv": None}
+        return [{"temperature": 31.0 + dt, "humidity": 70.0 + dh, "raining": False}
                 for dt, dh in (OFFSETS[index % len(OFFSETS)] for index in range(len(points)))]
 
     @staticmethod

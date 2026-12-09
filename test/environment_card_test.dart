@@ -23,26 +23,21 @@ Map<String, Object?> environment() => {
   'rain_mm': 0.25,
   'rain_probability': 88,
   'is_raining': false,
-  'uv_index': 0.9,
-  'uv': {'level': 'low', 'label': 'UV Thấp'},
   'pm2_5': 15.2,
   'air_quality': {'level': 'moderate', 'label': 'Bụi mịn trung bình'},
   'advisory': {
     'overall_level': 'caution',
     'is_raining': false,
     'recommendations': [
-      'UV Thấp (0.9): an toàn, chưa cần che chắn đặc biệt.',
       'Trời nóng bức (HI 35.5 °C): uống đủ nước, mặc đồ chống nắng khi đi xe máy.',
     ],
   },
-  'uv_source': 'esp32',
   'rain_source': 'esp32',
   'sensor': {
     'station_id': 'ESP32_13',
     'station_name': 'ESP32_13',
     'distance_km': 0.29,
     'rain_detected': false,
-    'uv_index': 0.9,
   },
 };
 
@@ -109,6 +104,9 @@ void main() {
       expect(find.text('Có mưa'), findsNothing);
       expect(find.textContaining('đo tại Trạm 13'), findsOneWidget);
       expect(find.textContaining('ESP32'), findsNothing);
+      // Cảm biến UV đã bỏ: thẻ Môi trường không còn ô hay chữ UV.
+      expect(find.textContaining('UV'), findsNothing);
+      expect(find.text('Bụi mịn PM2.5 và mưa tại khu vực'), findsOneWidget);
     },
   );
 
@@ -121,17 +119,11 @@ void main() {
       200,
       scrollable: tabScroll(0),
     );
-    for (final vi in [
-      'UV TẠI TRẠM',
-      'BỤI MỊN PM2.5',
-      'UV Thấp',
-      'Bụi mịn trung bình',
-    ]) {
+    for (final vi in ['BỤI MỊN PM2.5', 'Bụi mịn trung bình']) {
       expect(find.text(vi), findsNothing, reason: vi);
     }
     expect(find.textContaining('chống nắng'), findsNothing);
-    expect(find.text('STATION UV'), findsOneWidget);
-    expect(find.text('Low UV'), findsOneWidget);
+    expect(find.textContaining('UV'), findsNothing);
     expect(find.text('Moderate PM2.5'), findsOneWidget);
     expect(find.textContaining('Hot weather (HI 35.5 °C)'), findsOneWidget);
     expect(find.text('No rain'), findsOneWidget);
@@ -139,18 +131,16 @@ void main() {
 
   test('English advice follows the server levels', () {
     final advice = englishAdvice(
-      uvIndex: 9.2,
-      uvLevel: 'very_high',
       heatIndex: 39,
       pm25: 60,
       airLevel: 'unhealthy',
       raining: true,
     );
-    expect(advice, hasLength(4));
-    expect(advice[0], startsWith('Very high UV (9.2)'));
-    expect(advice[1], startsWith('Dangerous heat (HI 39.0 °C)'));
-    expect(advice[2], startsWith('Unhealthy PM2.5 (60.0 µg/m³)'));
-    expect(advice[3], startsWith('Rain'));
+    expect(advice, hasLength(3));
+    expect(advice[0], startsWith('Dangerous heat (HI 39.0 °C)'));
+    expect(advice[1], startsWith('Unhealthy PM2.5 (60.0 µg/m³)'));
+    expect(advice[2], startsWith('Rain'));
+    expect(advice.join(' '), isNot(contains('UV')));
   });
 
   testWidgets('switching tabs opens the new tab at its top', (tester) async {

@@ -2,6 +2,8 @@
 
 Ngày kiểm tra: **05/12/2026**, cập nhật trưa 05/12 sau đợt sửa. Kết quả dựa trên việc đọc mã nguồn (backend, website, app Flutter, firmware, công cụ), chạy toàn bộ test và gọi thử máy chủ Flask đang chạy trên máy.
 
+**Cập nhật 09/12/2026:** cảm biến UV GUVA-S12SD hỏng nên đã bỏ hẳn UV khỏi firmware, máy chủ, web, app, sơ đồ chân và hộp in 3D (cả UV Open-Meteo). Các dòng nói về UV bên dưới là lịch sử.
+
 **Chú thích:** ✅ = đã làm được, đã kiểm chứng · ❌ = chưa làm hoặc chưa xong
 
 ## Tóm tắt nhanh
@@ -34,7 +36,7 @@ Ngày kiểm tra: **05/12/2026**, cập nhật trưa 05/12 sau đợt sửa. K�
 | ✅ | Thiết kế hộp in 3D (`firmware/enclosure/`) | Có STL, SCAD, ảnh xem trước |
 | ✅ | Cảm biến UV không còn báo lỗi | Trước đây `ok = false`, nay `ok = true` |
 | ✅ | Tìm ra và chặn số UV sai | UV 1,4 thực chất là mức sàn ADC (142 mV, dao động 0, đầu vào ≈ 0 V). Firmware mới báo UV 0 + `floor`; máy chủ bỏ số này, dùng Open-Meteo |
-| ❌ | **Cảm biến UV không nhận tia UV** | Trưa 05/12 chân OUT ≈ 0 V khi Open-Meteo báo UV 7,3. Bạn kiểm tra cửa sổ UV trên nắp, nguồn 3,3 V, dây OUT; rồi nạp firmware mới |
+| ✅ | ~~**Cảm biến UV không nhận tia UV**~~ Đã bỏ cảm biến UV (09/12) | Trưa 05/12 chân OUT ≈ 0 V khi Open-Meteo báo UV 7,3. Bạn kiểm tra cửa sổ UV trên nắp, nguồn 3,3 V, dây OUT; rồi nạp firmware mới |
 | ❌ | **Cảm biến bụi chưa hiệu chuẩn** | Vo 0,237 V thấp hơn mức 0 nên luôn ra **0 µg/m³**, trong khi Open-Meteo báo PM2.5 25,3. Cần đo song song với máy chuẩn rồi chỉnh `DUST_ZERO_VOLTAGE`, `DUST_SENSITIVITY` |
 | ❌ | Mới có 1 thiết bị thật | `DEVICE_ID`, `MQTT_CLIENT_ID`, topic đang viết cứng trong firmware |
 | ✅ | Hỗ trợ broker có tài khoản | `MQTT_USER`, `MQTT_PASS` trong sketch |
@@ -126,7 +128,7 @@ Ngày kiểm tra: **05/12/2026**, cập nhật trưa 05/12 sau đợt sửa. K�
 1. ✅ Commit các thay đổi (`643e1ed`).
 2. ✅ Build lại APK; ❌ cài lên điện thoại.
 3. ✅ Nghiệm thu trạm ảo phần tự động; ❌ 3 mục bạn tự làm (phần 6 của `KIEM_THU_THIET_BI_AO.md`).
-4. ✅ Tìm ra lỗi UV và chặn số sai; ❌ sửa phần cứng UV, nạp firmware mới, hiệu chuẩn bụi bằng máy đo chuẩn.
+4. ✅ Bỏ cảm biến UV hỏng khỏi toàn hệ thống (09/12); ❌ nạp firmware mới, hiệu chuẩn bụi bằng máy đo chuẩn.
 5. ❌ Điền mã Telegram/Zalo vào `backend/.env`.
 6. ✅ Đặt lịch `auto_finetune.py`; ❌ để ESP32 chạy liên tục để có dữ liệu huấn luyện.
 7. ✅ Code hỗ trợ MQTT có mật khẩu; ❌ chọn broker riêng, HTTPS, máy chủ thật.

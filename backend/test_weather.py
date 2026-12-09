@@ -121,8 +121,7 @@ class MetNorwayFallbackTests(unittest.TestCase):
         data = response.get_json()
         self.assertEqual(data["source"], "MET Norway")
         self.assertEqual(data["temperature"], 30.0)
-        self.assertEqual(data["uv_index"], 6.5)
-        self.assertEqual(data["uv_source"], "met_norway")
+        self.assertNotIn("uv_index", data)  # HeatWatch không còn dùng UV
 
     def test_stale_or_future_met_forecast_is_rejected(self):
         hour = 1_800_000_000 // 3600 * 3600
@@ -198,9 +197,13 @@ class WeatherTests(unittest.TestCase):
         self.assertIsNone(data["current"]["rain_probability"])
         self.assertNotIn("rain_until", data["current"])
 
-    def test_environment_endpoint_returns_uv_pm25_and_general_advisory(self):
+    def test_environment_endpoint_returns_pm25_and_general_advisory_without_uv(self):
+        asked = []
+
         def fake_fetch(url, *, params=None, provider=None, ttl=600, **kwargs):
+            asked.append(params or {})
             if provider == "air_quality":
+                # Nguồn ngoài vẫn có thể trả UV: HeatWatch bỏ qua.
                 return {"current": {"pm2_5": 42.5, "pm10": 68.0, "us_aqi": 118, "uv_index": 8.4}}
             payload = upstream_weather()
             payload["current"]["temperature_2m"] = 33.0
@@ -213,27 +216,30 @@ class WeatherTests(unittest.TestCase):
             res = app.test_client().get("/api/environment?point=10.9756,106.6817&age=55")
         self.assertEqual(res.status_code, 200)
         data = res.get_json()
-        self.assertEqual(data["uv_index"], 8.4)
         self.assertEqual(data["pm2_5"], 42.5)
         self.assertNotIn("age_group", data["advisory"])
         self.assertEqual(data["advisory"]["overall_level"], "danger")
-        self.assertTrue(data["advisory"]["recommendations"][0].startswith("UV Rất cao"))
-        self.assertEqual(data["uv_source"], "open_meteo")
+        # Không còn UV ở đâu: số đo, mức, nguồn, lời khuyên, tham số gửi Open-Meteo.
+        for key in ("uv_index", "uv", "uv_source"):
+            self.assertNotIn(key, data)
+        self.assertNotIn("uv", data["advisory"])
+        self.assertNotIn("UV", " ".join(data["advisory"]["recommendations"]))
+        self.assertTrue(data["advisory"]["recommendations"][0].startswith("Nóng bức cực kỳ nguy hiểm"))
+        self.assertFalse(any("uv" in str(params.get("current", "")) for params in asked))
 
-    def test_environment_prefers_fresh_nearby_esp32_uv_and_rain(self):
+    def test_environment_prefers_fresh_nearby_esp32_rain(self):
         def fake_fetch(url, *, params=None, provider=None, ttl=600, **kwargs):
             if provider == "air_quality":
-                return {"current": {"pm2_5": 10.0, "uv_index": 9.5}}
+                return {"current": {"pm2_5": 10.0}}
             payload = upstream_weather()
-            payload["current"]["uv_index"] = 9.5
             payload["current"]["rain"] = 0.0
             return payload
 
         now = datetime.now(timezone.utc).isoformat()
         station = {"device_id": "ESP32_01", "name": "Trạm 1", "enabled": True, "is_online": True,
                    "latitude": 10.976, "longitude": 106.682,
-                   "latest": {"created_at": now, "uv_index": 2.0, "rain_detected": True, "dust_ug_m3": 40.0}}
-        far = dict(station, device_id="FAR", latitude=11.5, latest=dict(station["latest"], uv_index=11.0))
+                   "latest": {"created_at": now, "rain_detected": True, "dust_ug_m3": 40.0}}
+        far = dict(station, device_id="FAR", latitude=11.5, latest=dict(station["latest"], rain_detected=False))
         saved = app.extensions["route_heat"]
         app.extensions["route_heat"] = (lambda: [far, station], saved[1])
         try:
@@ -241,8 +247,8 @@ class WeatherTests(unittest.TestCase):
                 data = app.test_client().get("/api/environment?point=10.9756,106.6817").get_json()
         finally:
             app.extensions["route_heat"] = saved
-        self.assertEqual(data["uv_source"], "esp32")
-        self.assertEqual(data["uv_index"], 2.0)
+        self.assertNotIn("uv_source", data)
+        self.assertNotIn("uv_index", data["sensor"])
         self.assertEqual(data["rain_source"], "esp32")
         self.assertTrue(data["is_raining"])
         self.assertEqual(data["sensor"]["station_id"], "ESP32_01")
@@ -252,7 +258,7 @@ class WeatherTests(unittest.TestCase):
         import json
         from . import rain_routes
         rain_routes._cache.clear()
-        payload_bytes = json.dumps({"current": {"pm2_5": 25.4, "pm10": 40.0, "us_aqi": 78, "uv_index": 5.0}}).encode()
+        payload_bytes = json.dumps({"current": {"pm2_5": 25.4, "pm10": 40.0, "us_aqi": 78}}).encode()
         with app.app_context(), patch("backend.rain_routes.urlopen") as mock_open:
             mock_open.return_value.__enter__.return_value = io.BytesIO(payload_bytes)
             aq = rain_routes.http_json("https://air-quality.test/v1", params={"lat": "10.9"}, provider="air_quality", ttl=60)
@@ -268,15 +274,18 @@ class GeneralAdvisoryTests(unittest.TestCase):
         self.advise = health_advisory
 
     def test_standard_thresholds_for_everyone(self):
-        data = self.advise(heat_index=31.0, uv_index=4.0)
+        data = self.advise(heat_index=31.0)
         self.assertEqual(data["heat_thresholds"], {"caution": 32.0, "danger": 38.0})
         self.assertEqual(data["overall_level"], "normal")
 
-    def test_uv_alert_is_the_same_for_everyone(self):
-        self.assertEqual(self.advise(uv_index=6.5)["overall_level"], "normal")
-        self.assertEqual(self.advise(uv_index=9.0)["overall_level"], "caution")
-        self.assertIn("10h–15h", " ".join(self.advise(uv_index=9.0)["recommendations"]))
+    def test_uv_is_no_longer_part_of_the_advice(self):
+        # Cảm biến UV đã bỏ: lời khuyên không nhận UV, không có mục UV.
+        with self.assertRaises(TypeError):
+            self.advise(heat_index=31.0, uv_index=9.0)
+        data = self.advise(heat_index=39.0, pm2_5=60.0)
+        self.assertNotIn("uv", data)
+        self.assertNotIn("UV", " ".join(data["recommendations"]))
 
     def test_age_argument_no_longer_accepted(self):
         with self.assertRaises(TypeError):
-            self.advise(uv_index=9.0, age=55)
+            self.advise(heat_index=31.0, age=55)

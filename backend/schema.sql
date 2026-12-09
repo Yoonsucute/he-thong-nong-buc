@@ -13,7 +13,6 @@ CREATE TABLE IF NOT EXISTS sensor_logs (
     location_updated_at DATETIME NULL,
     gps_valid BOOLEAN NULL,
     satellites TINYINT UNSIGNED NULL,
-    uv_index DOUBLE NULL,
     rain_detected BOOLEAN NULL,
     dust_ug_m3 DOUBLE NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,

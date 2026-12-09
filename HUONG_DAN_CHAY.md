@@ -41,8 +41,8 @@ Xem thêm [hướng dẫn quản trị](QUAN_TRI.md).
 Khi mới có 1 ESP32 thật, có thể bật thêm 8 trạm ảo `ESP32_11` … `ESP32_18`. Các trạm này:
 - rải lộn xộn quanh trạm thật, cách khoảng 450 m tới 1,2 km (vẫn trong bán kính 2 km mà chỉ đường dùng), và tự đi theo khi trạm thật đổi chỗ;
 - khi trạm thật đang bật (có số đo trong 2 phút), nhiệt độ và độ ẩm bám theo trạm thật, mỗi trạm lệch nhẹ (±0,6 °C, ±2,5 %). Khi trạm thật tắt thì lấy Open-Meteo tại vị trí từng trạm (gọi lại sau mỗi 10 phút);
-- UV và mưa lấy của trạm thật nếu cảm biến đó hoạt động, không thì lấy Open-Meteo;
-- gửi bản tin giống firmware, đủ trạng thái phần cứng (SHT31, OLED, SIM 4G, GPS, UV, mưa, bụi);
+- mưa lấy của trạm thật nếu cảm biến mưa hoạt động, không thì lấy Open-Meteo;
+- gửi bản tin giống firmware, đủ trạng thái phần cứng (SHT31, OLED, SIM 4G, GPS, mưa, bụi);
 - hiện trên app và web như trạm thật, kể cả cảnh báo trực tiếp;
 - không gửi Telegram/Zalo, và không được dùng khi huấn luyện lại LSTM.
 
@@ -128,7 +128,7 @@ Sau khi tìm đường, trợ lý hỏi "Bạn muốn bắt đầu dẫn đườ
 
 1. Mở app. Sau hộp xin quyền vị trí, app hỏi "Nhận cảnh báo qua Zalo hoặc Telegram?". Chọn **Nhận qua Telegram**, **Nhận qua Zalo** hoặc **Để sau**.
 2. App hiện mã 6 số. Telegram: bấm **Mở Telegram** rồi bấm **Bắt đầu** (Start), mã tự gửi. Zalo: mở chat với bot rồi gửi mã (bấm **Chép mã** để dán).
-3. App báo "Đã kết nối". Từ đó, khi trạm thật thấy nóng bức ≥ 38 °C, UV ≥ 8 hoặc bụi mịn ≥ 55,5 µg/m³, bot nhắn tin cho bạn (tối đa 1 tin mỗi 30 phút mỗi trạm).
+3. App báo "Đã kết nối". Từ đó, khi trạm thật thấy nóng bức ≥ 38 °C hoặc bụi mịn ≥ 55,5 µg/m³, bot nhắn tin cho bạn (tối đa 1 tin mỗi 30 phút mỗi trạm).
 4. Đổi ý: tab **Cài đặt** → thẻ **Cảnh báo qua Zalo / Telegram** có nút **Kết nối**, **Tắt** và **Gửi tin thử**. Cũng có thể nhắn "dừng" cho bot.
 
 Mã có hạn 10 phút. Máy chủ chưa có mã bot thì app không hỏi, và thẻ trong Cài đặt ghi "Máy chủ chưa cài bot".

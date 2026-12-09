@@ -139,8 +139,8 @@ class AppStrings {
       ? 'Nhận cảnh báo qua Zalo hoặc Telegram?'
       : 'Get alerts on Zalo or Telegram?';
   String get notifyAskBody => isVi
-      ? 'Khi trạm đo thấy nóng bức nguy hiểm, UV rất cao hoặc bụi mịn cao, HeatWatch sẽ nhắn tin cho bạn qua ứng dụng bạn chọn, kể cả khi không mở app.'
-      : 'When a station detects dangerous heat, very high UV or high fine dust, HeatWatch messages you on the app you pick, even when HeatWatch is closed.';
+      ? 'Khi trạm đo thấy nóng bức nguy hiểm hoặc bụi mịn cao, HeatWatch sẽ nhắn tin cho bạn qua ứng dụng bạn chọn, kể cả khi không mở app.'
+      : 'When a station detects dangerous heat or high fine dust, HeatWatch messages you on the app you pick, even when HeatWatch is closed.';
   String get notifyLater => isVi ? 'Để sau' : 'Not now';
   String notifyVia(String name) => isVi ? 'Nhận qua $name' : 'Use $name';
   String notifyLinkTitle(String name) =>

@@ -64,28 +64,27 @@ def fake_db_api(answer):
 
 class SensorEdgeCases(TestCase):
     def test_tc07_real_sensor_partly_broken(self):
-        """Trạm thật hỏng UV / không báo mưa: lấy Open-Meteo; Open-Meteo cũng lỗi thì UV theo giờ, không mưa."""
+        """Trạm thật không báo mưa: lấy Open-Meteo; Open-Meteo cũng lỗi thì coi là không mưa."""
         fleet = vd.VirtualFleet(rng=random.Random(7))
-        real = {"temperature": 30.0, "humidity": 70.0, "raining": None, "uv": None}
-        weather = [{"temperature": 27.0, "humidity": 90.0, "raining": True, "uv": 4.0}] * 8
+        real = {"temperature": 30.0, "humidity": 70.0, "raining": None}
+        weather = [{"temperature": 27.0, "humidity": 90.0, "raining": True}] * 8
         with patch.object(vd, "latest_conditions", return_value=real), \
                 patch.object(vd, "open_meteo_conditions", return_value=weather):
             result = fleet.conditions(MagicMock(), "ESP32_01", [(10.97, 106.67)] * 8)
-        self.assertTrue(all(item["raining"] is True and item["uv"] == 4.0 for item in result))
+        self.assertTrue(all(item["raining"] is True for item in result))
         self.assertTrue(all(abs(item["temperature"] - 30.0) <= 0.6 + 1e-9 for item in result))  # nhiệt vẫn theo trạm thật
         with patch.object(vd, "latest_conditions", return_value=real), \
                 patch.object(vd, "open_meteo_conditions", return_value=None):
             result = fleet.conditions(MagicMock(), "ESP32_01", [(10.97, 106.67)] * 8)
         self.assertEqual(fleet.source, "real_device")
-        self.assertTrue(all(item["raining"] is False and item["uv"] is None for item in result))
-        noon = vd.daylight_uv(datetime(2026, 12, 3, 12, 0))
+        self.assertTrue(all(item["raining"] is False for item in result))
         message = fleet.payload("ESP32_11", 10.97, 106.67, result[0], 30)
-        self.assertLessEqual(message["uv_index"], noon + 0.25)
+        self.assertNotIn("uv_index", message)  # trạm không còn cảm biến UV
 
     def test_tc08_humid_real_device_never_exceeds_100_percent(self):
         """Trạm thật 99,5 % cộng độ lệch +2,5 % vẫn ≤ 100 % và máy chủ nhận bản tin."""
         sent, fake_api = collector()
-        real = {"temperature": 27.0, "humidity": 99.5, "raining": True, "uv": 0.0}
+        real = {"temperature": 27.0, "humidity": 99.5, "raining": True}
         fleet = vd.VirtualFleet(rng=random.Random(8))
         with patch.object(vd, "find_anchor", return_value=ANCHOR), \
                 patch.object(vd, "latest_conditions", return_value=real), \
@@ -99,7 +98,7 @@ class SensorEdgeCases(TestCase):
     def test_tc09_extreme_heat_is_reported_as_danger(self):
         """Trạm thật 41 °C: trạm ảo cũng nóng, chỉ số nóng ≥ 38 (mức nguy hiểm) và trong khoảng hợp lệ."""
         sent, fake_api = collector()
-        real = {"temperature": 41.0, "humidity": 60.0, "raining": False, "uv": 11.0}
+        real = {"temperature": 41.0, "humidity": 60.0, "raining": False}
         with patch.object(vd, "find_anchor", return_value=ANCHOR), \
                 patch.object(vd, "latest_conditions", return_value=real), \
                 patch.object(vd, "open_meteo_conditions", return_value=None):
@@ -107,16 +106,15 @@ class SensorEdgeCases(TestCase):
         for message in sent:
             self.assertGreaterEqual(message["heat_index"], 38)
             self.assertLess(message["temperature"], 100)
-            self.assertGreater(message["uv_index"], 10)
 
     def test_tc10_real_reading_with_missing_values_counts_as_offline(self):
         fake_api, _ = fake_db_api(lambda sql, params: [{
-            "temperature": None, "humidity": 70.0, "rain_detected": None, "uv_index": None,
+            "temperature": None, "humidity": 70.0, "rain_detected": None,
             "created_at": datetime.now()}])
         self.assertIsNone(vd.latest_conditions(fake_api, "ESP32_01"))
         future = datetime.now() + timedelta(minutes=5)  # đồng hồ lệch: không tin
         fake_api, _ = fake_db_api(lambda sql, params: [{
-            "temperature": 30.0, "humidity": 70.0, "rain_detected": 0, "uv_index": 1.0, "created_at": future}])
+            "temperature": 30.0, "humidity": 70.0, "rain_detected": 0, "created_at": future}])
         self.assertIsNone(vd.latest_conditions(fake_api, "ESP32_01"))
 
     def test_tc11_bad_open_meteo_answers_are_rejected(self):
@@ -470,7 +468,7 @@ class LongRunCases(TestCase):
     def test_tc27_one_day_of_rounds_stays_consistent(self):
         """2 880 lượt (1 ngày, 30 giây/lượt): bộ đếm tăng đều, bụi trong khoảng, trạng thái không phình."""
         fleet = vd.VirtualFleet(rng=random.Random(27))
-        condition = {"temperature": 30.0, "humidity": 70.0, "raining": False, "uv": 5.0}
+        condition = {"temperature": 30.0, "humidity": 70.0, "raining": False}
         before = {key: dict(value) for key, value in fleet.state.items()}
         last_uptime = before["ESP32_11"]["uptime"]
         for _ in range(2880):
@@ -483,11 +481,13 @@ class LongRunCases(TestCase):
         self.assertEqual(set(fleet.state), set(vd.VIRTUAL_IDS))
         self.assertEqual(len(fleet.state["ESP32_11"]), 3)
 
-    def test_tc28_uv_follows_daylight(self):
-        self.assertEqual(vd.daylight_uv(datetime(2026, 12, 3, 2, 0)), 0.0)
-        self.assertEqual(vd.daylight_uv(datetime(2026, 12, 3, 19, 0)), 0.0)
-        self.assertAlmostEqual(vd.daylight_uv(datetime(2026, 12, 3, 12, 0)), 10.5)
-        self.assertGreater(vd.daylight_uv(datetime(2026, 12, 3, 9, 0)), 5)
+    def test_tc28_no_uv_sensor_any_more(self):
+        """Cảm biến UV đã bỏ: trạm ảo không gửi UV, không có khối UV trong chẩn đoán."""
+        self.assertFalse(hasattr(vd, "daylight_uv"))
+        message = vd.VirtualFleet(rng=random.Random(28)).payload(
+            "ESP32_11", 10.97, 106.67, {"temperature": 30.0, "humidity": 70.0, "raining": False}, 30)
+        self.assertNotIn("uv", message["hw"])
+        self.assertFalse(any(key.startswith("uv") for key in message))
 
 
 if __name__ == "__main__":

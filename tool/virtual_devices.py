@@ -2,7 +2,7 @@
 
 Trạm ảo (mã ESP32_11..ESP32_18) rải không đều, cách ~450 m tới 1,2 km quanh
 trạm thật được cập nhật gần nhất (ví dụ ESP32_01) và đi theo khi trạm thật đổi chỗ. Số đo
-bám theo trạm thật khi trạm thật đang bật (tắt thì theo Open-Meteo); có đủ khối phần cứng (SHT31, OLED, SIM 4G, GPS, UV, mưa,
+bám theo trạm thật khi trạm thật đang bật (tắt thì theo Open-Meteo); có đủ khối phần cứng (SHT31, OLED, SIM 4G, GPS, mưa,
 bụi). Bản tin đi qua đúng hàm nhận MQTT của backend rồi ghi vào MySQL; không
 gửi Telegram/Zalo.
 

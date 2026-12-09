@@ -422,6 +422,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     'tab': const ['weather', 'map', 'alerts', 'settings'][_tab],
     if (_conversation.awaiting.isNotEmpty) 'awaiting': _conversation.awaiting,
     'trip': ?_conversation.trip,
+    'last_place': ?_conversation.lastPlace,
     'history': _conversation.history(),
     if (_nav != null)
       'nav': _navContext()
@@ -446,9 +447,18 @@ class _DashboardScreenState extends State<DashboardScreen>
           'humidity': ?station.latest?.humidity,
           'heat_index': ?station.latest?.heatIndex,
           'distance_km': ?_distanceKm(station),
+          'age_min': ?_ageMinutes(station),
         },
     ],
   };
+
+  /// Số đo mới nhất của trạm cách đây bao nhiêu phút, để trợ lý báo số đo cũ.
+  int? _ageMinutes(Station station) {
+    final at = station.latest?.createdAt ?? station.lastSeen;
+    if (at == null) return null;
+    final minutes = DateTime.now().difference(at).inMinutes;
+    return minutes < 0 ? 0 : minutes;
+  }
 
   /// Khoảng cách từ người dùng tới trạm, để trợ lý đọc số của trạm gần nhất.
   double? _distanceKm(Station station) {
@@ -773,6 +783,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       command.reply,
       awaiting: command.awaiting,
       trip: command.pendingTrip,
+      place: command.mentionedPlace,
     );
     final spoken = command.reply.isEmpty
         ? Future<void>.value()

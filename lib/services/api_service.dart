@@ -131,7 +131,7 @@ class ApiService {
   }) async {
     final latitude = point.latitude.toStringAsFixed(2);
     final longitude = point.longitude.toStringAsFixed(2);
-    // Cảnh báo UV/nóng bức là cảnh báo chung cho mọi người.
+    // Cảnh báo nóng bức là cảnh báo chung cho mọi người.
     final query = <String, String>{
       'point': '$latitude,$longitude',
       if (fresh) 'fresh': '1',

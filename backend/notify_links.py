@@ -46,8 +46,8 @@ _CODE_RE = re.compile(r"(?<!\d)(\d{6})(?!\d)")
 _STOP_WORDS = ("/stop", "stop", "dung", "dừng", "huy", "hủy", "tat", "tắt")
 
 LINKED_TEXT = (
-    "Đã kết nối HeatWatch. Bạn sẽ nhận cảnh báo khi trạm đo thấy nóng bức nguy hiểm, "
-    "UV rất cao hoặc bụi mịn cao. Gửi \"dừng\" để ngừng nhận."
+    "Đã kết nối HeatWatch. Bạn sẽ nhận cảnh báo khi trạm đo thấy nóng bức nguy hiểm "
+    "hoặc bụi mịn cao. Gửi \"dừng\" để ngừng nhận."
 )
 STOPPED_TEXT = "Đã ngừng gửi cảnh báo HeatWatch cho bạn. Muốn nhận lại thì kết nối trong app."
 HELP_TEXT = (

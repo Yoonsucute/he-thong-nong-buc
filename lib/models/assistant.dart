@@ -93,9 +93,11 @@ class AssistantCommand {
     'confirm_route',
     'confirm_weather',
     'plan_time',
+    'confirm_origin',
   };
 
   /// Câu chờ trả lời cần nhớ chuyến đi (hoặc nơi) đang hỏi dở.
+  /// "confirm_origin": trợ lý hỏi có xuất phát từ vị trí hiện tại không.
   static const tripAwaiting = {
     'departure',
     'origin',
@@ -103,6 +105,7 @@ class AssistantCommand {
     'confirm_route',
     'confirm_weather',
     'plan_time',
+    'confirm_origin',
   };
 
   /// Chuyến đi cần nhớ khi trợ lý hỏi lại giờ đi (quá 5 giờ dự báo) hoặc nơi
@@ -114,6 +117,9 @@ class AssistantCommand {
           'depart_minutes': '$departMinutes',
         }
       : null;
+
+  /// Nơi câu lệnh nhắc tới: nơi xem thời tiết, hoặc nơi đến.
+  String get mentionedPlace => place.isNotEmpty ? place : destination;
 
   static AssistantCommand fromJson(Map<String, dynamic> json) {
     String text(String key) => (json[key] ?? '').toString().trim();
@@ -165,10 +171,15 @@ class AssistantConversation extends ChangeNotifier {
   final List<ChatTurn> _turns = [];
   String _awaiting = '';
   Map<String, String>? _trip;
+  String? _lastPlace;
   DateTime? _lastAt;
 
   List<ChatTurn> get turns => List.unmodifiable(_turns);
   String get awaiting => _awaiting;
+
+  /// Nơi trợ lý vừa nhắc tới (vừa xem thời tiết, vừa tìm đường, vừa hỏi lại),
+  /// để hiểu "đến đó", "ở đó" ở lượt sau.
+  String? get lastPlace => _lastPlace;
 
   /// Chuyến đi đang chờ người dùng nói lại giờ khởi hành (nơi đi, nơi đến),
   /// để lượt sau chỉ cần nói giờ là tìm đường luôn.
@@ -181,6 +192,7 @@ class AssistantConversation extends ChangeNotifier {
       _turns.clear();
       _awaiting = '';
       _trip = null;
+      _lastPlace = null;
     }
     _lastAt = now;
   }
@@ -191,6 +203,7 @@ class AssistantConversation extends ChangeNotifier {
       _turns.clear();
       _awaiting = '';
       _trip = null;
+      _lastPlace = null;
       _lastAt = null;
       notifyListeners();
     }
@@ -203,13 +216,16 @@ class AssistantConversation extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Câu trợ lý nói; [awaiting] là câu nó đang chờ người dùng trả lời.
+  /// Câu trợ lý nói; [awaiting] là câu nó đang chờ người dùng trả lời,
+  /// [place] là nơi câu đó nhắc tới (nếu có).
   void addAssistant(
     String text, {
     String awaiting = '',
     Map<String, String>? trip,
+    String place = '',
   }) {
     _touch();
+    if (place.trim().isNotEmpty) _lastPlace = place.trim();
     if (text.trim().isNotEmpty) _turns.add(ChatTurn.assistant(text));
     _awaiting = AssistantCommand.awaitingValues.contains(awaiting)
         ? awaiting

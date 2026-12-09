@@ -1,4 +1,4 @@
-"""Cảnh báo sức khỏe chung (UV, nóng bức, PM2.5, mưa) và gửi cảnh báo Telegram/Zalo."""
+"""Cảnh báo sức khỏe chung (nóng bức, PM2.5, mưa) và gửi cảnh báo Telegram/Zalo."""
 from datetime import datetime, timedelta, timezone
 import json
 import logging
@@ -20,21 +20,6 @@ _cooldown_lock = threading.Lock()
 _last_sent = {}
 
 
-def classify_uv(uv_index):
-    if uv_index is None:
-        return {"level": "unknown", "label": "Chưa có dữ liệu UV", "advice": None}
-    val = float(uv_index)
-    if val < 3:
-        return {"level": "low", "label": "UV Thấp", "advice": "Tia UV ở mức an toàn."}
-    if val < 6:
-        return {"level": "moderate", "label": "UV Trung bình", "advice": "Nên đeo kính râm, đội mũ khi đi xe máy."}
-    if val < 8:
-        return {"level": "high", "label": "UV Cao", "advice": "Mặc áo chống nắng, thoa kem chống nắng SPF 30+."}
-    if val < 11:
-        return {"level": "very_high", "label": "UV Rất cao", "advice": "Hạn chế phơi nắng 10h–15h, che chắn kỹ toàn thân."}
-    return {"level": "extreme", "label": "UV Cực kỳ nguy hiểm", "advice": "Tránh ra ngoài trời nắng gắt; nguy cơ bỏng nắng rất nhanh."}
-
-
 def classify_pm25(pm2_5):
     if pm2_5 is None:
         return {"level": "unknown", "label": "Chưa có dữ liệu bụi mịn", "advice": None}
@@ -53,27 +38,12 @@ def classify_pm25(pm2_5):
 # Ngưỡng chỉ số nóng bức (HI) áp dụng chung cho mọi người.
 HEAT_CAUTION = 32.0
 HEAT_DANGER = 38.0
-# Mức UV bắt đầu bật cảnh báo (thang WHO, giống nhau cho mọi người).
-UV_CAUTION_LEVELS = ("very_high", "extreme")
 
 
-def health_advisory(heat_index=None, uv_index=None, pm2_5=None, rain_mm=None, rain_probability=None,
-                    rain_detected=None):
+def health_advisory(heat_index=None, pm2_5=None, rain_mm=None, rain_probability=None, rain_detected=None):
     """Cảnh báo & khuyến nghị sức khỏe chung cho tất cả mọi người (không phân theo tuổi)."""
     recommendations = []
     overall_level = "normal"
-
-    # UV (trọng tâm): luôn có 1 dòng UV đứng đầu, kể cả khi UV thấp.
-    uv_info = classify_uv(uv_index)
-    uv_level = uv_info["level"]
-    if uv_level == "low":
-        recommendations.append(
-            f"{uv_info['label']} ({float(uv_index):.1f}): an toàn, chưa cần che chắn đặc biệt."
-        )
-    elif uv_info["advice"] and uv_level != "unknown":
-        recommendations.append(f"{uv_info['label']} ({float(uv_index):.1f}): {uv_info['advice']}")
-        if uv_level in UV_CAUTION_LEVELS:
-            overall_level = "caution"
 
     if heat_index is not None:
         hi = float(heat_index)
@@ -109,7 +79,6 @@ def health_advisory(heat_index=None, uv_index=None, pm2_5=None, rain_mm=None, ra
     return {
         "heat_thresholds": {"caution": HEAT_CAUTION, "danger": HEAT_DANGER},
         "overall_level": overall_level,
-        "uv": uv_info,
         "pm25": pm_info,
         "is_raining": is_raining,
         "recommendations": recommendations,
@@ -132,15 +101,12 @@ def build_alert_message(device_id, reading):
     hi = reading.get("heat_index")
     temp = reading.get("temperature")
     hum = reading.get("humidity")
-    uv = reading.get("uv_index")
     pm25 = reading.get("pm2_5") if reading.get("pm2_5") is not None else reading.get("dust_ug_m3")
     rain = reading.get("rain_detected")
     parts = [
         f"⚠️ CẢNH BÁO HEATWATCH [{station_label(device_id)}]",
         f"• Chỉ số nóng bức (HI): {hi} °C (Nhiệt độ: {temp} °C | Độ ẩm: {hum}%)",
     ]
-    if uv is not None:
-        parts.append(f"• Chỉ số UV: {uv} ({classify_uv(uv)['label']})")
     if pm25 is not None:
         parts.append(f"• Bụi mịn PM2.5: {pm25} µg/m³ ({classify_pm25(pm25)['label']})")
     if rain:
@@ -151,11 +117,8 @@ def build_alert_message(device_id, reading):
 
 def should_trigger_alert(reading):
     hi = reading.get("heat_index")
-    uv = reading.get("uv_index")
     pm25 = reading.get("pm2_5") if reading.get("pm2_5") is not None else reading.get("dust_ug_m3")
     if hi is not None and float(hi) >= 38.0:
-        return True
-    if uv is not None and float(uv) >= 8.0:
         return True
     if pm25 is not None and float(pm25) >= 55.5:
         return True

@@ -71,8 +71,9 @@ LOCATION_MAX_AGE_SECONDS = 600
 LOCATION_SOURCES = ("manual", "lbs", "gnss", "gps", "unknown")
 GPS_SOURCES = ("gps", "atgm336h", "gps_atgm336h", "atgm336h_gps")
 GPS_METADATA = {"gps_valid": "BOOLEAN NULL", "satellites": "TINYINT UNSIGNED NULL"}
-# Số đo môi trường thật từ cảm biến UV GUVA-S12SD, mưa LM393 và bụi Sharp GP2Y1010.
-ENV_SENSOR_COLUMNS = {"uv_index": "DOUBLE NULL", "rain_detected": "BOOLEAN NULL", "dust_ug_m3": "DOUBLE NULL"}
+# Số đo môi trường thật từ cảm biến mưa LM393 và bụi Sharp GP2Y1010.
+# (Cảm biến UV đã hỏng và bị bỏ: cột uv_index cũ trong MySQL, nếu còn, không được đọc hay ghi nữa.)
+ENV_SENSOR_COLUMNS = {"rain_detected": "BOOLEAN NULL", "dust_ug_m3": "DOUBLE NULL"}
 _schema_ready = False
 _schema_lock = threading.Lock()
 _alert_subscribers = set()
@@ -131,7 +132,7 @@ def ensure_schema(connection):
                 latitude DOUBLE NULL, longitude DOUBLE NULL,
                 location_source VARCHAR(16) NULL DEFAULT 'unknown', location_updated_at DATETIME NULL,
                 gps_valid BOOLEAN NULL, satellites TINYINT UNSIGNED NULL,
-                uv_index DOUBLE NULL, rain_detected BOOLEAN NULL, dust_ug_m3 DOUBLE NULL,
+                rain_detected BOOLEAN NULL, dust_ug_m3 DOUBLE NULL,
                 created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 INDEX idx_sensor_device_time (device_id, created_at, id)) CHARACTER SET utf8mb4""")
             cursor.execute("""CREATE TABLE IF NOT EXISTS devices (
@@ -252,6 +253,7 @@ def warning_for(value):
 
 def reading_json(row):
     result = {key: float(value) if isinstance(value, Decimal) else value for key, value in row.items()}
+    result.pop("uv_index", None)  # cột cũ của cảm biến UV đã bỏ
     for key in ("temperature", "humidity", "heat_index"):
         result[key] = float(result[key]) if result.get(key) is not None else None
     if result["heat_index"] is None and result["temperature"] is not None and result["humidity"] is not None:
@@ -359,7 +361,7 @@ def extract_hardware_diagnostics(data):
     """Chuẩn hóa thông tin chẩn đoán phần cứng ESP32 từ bản tin MQTT."""
     if not isinstance(data, dict):
         return None
-    diag_keys = ("hw", "uv_index", "uv_mv", "rain_detected", "rain_ao", "lte", "uptime_s", "free_heap")
+    diag_keys = ("hw", "rain_detected", "rain_ao", "lte", "uptime_s", "free_heap")
     if not any(key in data for key in diag_keys):
         return None
 
@@ -401,16 +403,6 @@ def extract_hardware_diagnostics(data):
             "rx_bytes": _clean_int(g.get("rx_bytes"), 0, 2_000_000_000),
         }
 
-    if isinstance(raw_hw.get("uv"), dict):
-        u = raw_hw["uv"]
-        components["uv"] = {
-            "ok": _clean_bool(u.get("ok")),
-            "index": _clean_number(u.get("index"), 0, 30),
-            "mv": _clean_int(u.get("mv"), 0, 5000),
-            "spread_mv": _clean_int(u.get("spread_mv"), 0, 5000),
-            "at_adc_floor": uv_at_adc_floor(raw_hw),
-        }
-
     if isinstance(raw_hw.get("rain"), dict):
         r = raw_hw["rain"]
         components["rain"] = {
@@ -434,8 +426,6 @@ def extract_hardware_diagnostics(data):
     return {
         "uptime_s": _clean_int(data.get("uptime_s"), 0, 2_000_000_000),
         "free_heap": _clean_int(data.get("free_heap"), 0, 16_000_000),
-        "uv_index": _clean_number(data.get("uv_index"), 0, 30),
-        "uv_mv": _clean_int(data.get("uv_mv"), 0, 5000),
         "rain_detected": _clean_bool(data.get("rain_detected")),
         "rain_ao": _clean_int(data.get("rain_ao"), 0, 4095),
         "lte": _clean_text(data.get("lte"), 16),
@@ -443,20 +433,8 @@ def extract_hardware_diagnostics(data):
     }
 
 
-UV_ADC_FLOOR_MV = 160
-
-
-def uv_at_adc_floor(hw):
-    """ADC ESP32 (suy hao 6 dB) trả ~142 mV cố định, dao động 0 khi chân UV ≈ 0 V.
-    Firmware cũ đổi mức sàn này thành UV ~1,4 dù cảm biến không nhận tia UV nào (bị che, mất nguồn),
-    nên coi là không đo được và để /api/environment dùng Open-Meteo."""
-    part = hw.get("uv") if isinstance(hw.get("uv"), dict) else {}
-    mv, spread = _clean_int(part.get("mv"), 0, 5000), _clean_int(part.get("spread_mv"), 0, 5000)
-    return part.get("floor") is True or (mv is not None and spread == 0 and mv <= UV_ADC_FLOOR_MV)
-
-
 def environment_readings(data):
-    """UV, mưa, bụi từ ESP32; bỏ giá trị của cảm biến tự báo lỗi (hw.<tên>.ok = false)."""
+    """Mưa, bụi từ ESP32; bỏ giá trị của cảm biến tự báo lỗi (hw.<tên>.ok = false)."""
     hw = data.get("hw") if isinstance(data.get("hw"), dict) else {}
 
     def healthy(name):
@@ -464,11 +442,10 @@ def environment_readings(data):
         return not (isinstance(part, dict) and part.get("ok") is False)
 
     dust_part = hw.get("dust") if isinstance(hw.get("dust"), dict) else {}
-    uv = _clean_number(data.get("uv_index"), 0, 30) if healthy("uv") and not uv_at_adc_floor(hw) else None
     rain = _clean_bool(data.get("rain_detected")) if healthy("rain") else None
     raw_dust = data.get("dust_ug_m3_estimate", dust_part.get("ug_m3"))
     dust = _clean_number(raw_dust, 0, 5000) if healthy("dust") else None
-    return uv, rain, dust
+    return rain, dust
 
 
 def hardware_json(row):
@@ -485,12 +462,12 @@ def hardware_json(row):
         "reported_at": iso_datetime(row.get("diagnostics_updated_at")),
         "uptime_s": parsed.get("uptime_s"),
         "free_heap": parsed.get("free_heap"),
-        "uv_index": parsed.get("uv_index"),
-        "uv_mv": parsed.get("uv_mv"),
         "rain_detected": parsed.get("rain_detected"),
         "rain_ao": parsed.get("rain_ao"),
         "lte": parsed.get("lte"),
-        "components": parsed.get("components") if isinstance(parsed.get("components"), dict) else {},
+        # Bỏ khối "uv" còn lưu từ trước khi bỏ cảm biến UV.
+        "components": {name: value for name, value in parsed["components"].items() if name != "uv"}
+        if isinstance(parsed.get("components"), dict) else {},
     }
 
 
@@ -1023,14 +1000,14 @@ def on_message(client, userdata, msg):
             reading_event = None
             if has_reading:
                 hi = calculate_heat_index(temperature, humidity)
-                uv_index, rain_detected, dust_ug_m3 = environment_readings(data)
+                rain_detected, dust_ug_m3 = environment_readings(data)
                 cursor.execute("""INSERT INTO sensor_logs
                 (device_id,temperature,humidity,heat_index,latitude,longitude,created_at,location_source,location_updated_at,gps_valid,satellites,
-                 uv_index,rain_detected,dust_ug_m3)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                 rain_detected,dust_ug_m3)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                                (device_id, temperature, humidity, hi, latitude, longitude,
                                 received_at_db, source, fixed_at, gps_valid, satellites if is_gps else None,
-                                uv_index, rain_detected, dust_ug_m3))
+                                rain_detected, dust_ug_m3))
                 reading_event = reading_json({
                     "id": cursor.lastrowid,
                     "device_id": device_id,
@@ -1044,7 +1021,6 @@ def on_message(client, userdata, msg):
                     "location_updated_at": fixed_at,
                     "gps_valid": gps_valid,
                     "satellites": satellites if is_gps else None,
-                    "uv_index": uv_index,
                     "rain_detected": rain_detected,
                     "dust_ug_m3": dust_ug_m3,
                     "created_at": received_at_db,
@@ -1061,7 +1037,7 @@ def on_message(client, userdata, msg):
                     "received_at": received_at.isoformat(timespec="seconds"),
                 })
             if reading_event is not None and not is_virtual(device_id):
-                # không gửi Telegram/Zalo cho trạm ảo; tự kiểm tra ngưỡng HI>=38 / UV>=8 / Bụi>=55.5 bên trong.
+                # không gửi Telegram/Zalo cho trạm ảo; tự kiểm tra ngưỡng HI>=38 / Bụi>=55.5 bên trong.
                 dispatch_alert_async(device_id, reading_event)
             app.logger.info("MQTT saved device=%s location=%s pending=%s received_at=%s",
                             device_id, source, pending, received_at.isoformat())

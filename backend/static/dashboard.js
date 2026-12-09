@@ -226,18 +226,6 @@
       gpsState = { status: "unknown", badge: "Chưa báo cáo", detail: "Chưa nhận được trạng thái GPS ATGM336H." };
     }
 
-    const uv = comp.uv;
-    let uvState;
-    if (uv) {
-      if (uv.ok === true) {
-        uvState = { status: "ok", badge: "Bình thường", detail: `UV ${measure(uv.index, "")} · ${uv.mv ?? "—"} mV (dao động ${uv.spread_mv ?? "—"} mV)` };
-      } else {
-        uvState = { status: "warn", badge: "Nhiễu / Lỏng dây", detail: `Tín hiệu GPIO39 dao động mạnh (${uv.spread_mv ?? "—"} mV). Kiểm tra dây OUT & GND.` };
-      }
-    } else {
-      uvState = { status: "unknown", badge: "Chưa báo cáo", detail: "Chưa có dữ liệu từ cảm biến UV GUVA-S12SD." };
-    }
-
     const rain = comp.rain;
     let rainState;
     if (rain) {
@@ -275,7 +263,6 @@
       { key: "oled", name: "Màn hình OLED", short: "OLED", port: "I2C SSD1306 (0x3C)", ...oledState },
       { key: "sim4g", name: "Module 4G & SIM", short: "4G & SIM", port: "A7680C (RX16 / TX17)", ...simState },
       { key: "gps", name: "Module GPS", short: "GPS", port: "ATGM336H (RX32 / TX33)", ...gpsState },
-      { key: "uv", name: "Cảm biến tia UV", short: "UV", port: "GUVA-S12SD (GPIO39)", ...uvState },
       { key: "rain", name: "Cảm biến mưa", short: "Mưa", port: "LM393 (DO25 / AO34)", ...rainState },
     ];
     if (dustState) items.push({ key: "dust", name: "Cảm biến bụi", short: "Bụi", port: "GP2Y1010 (LED14 / Vo27)", ...dustState });
@@ -354,15 +341,12 @@
 
     const reading = device.latest;
     const comp = hw.components || {};
-    const uvBroken = comp.uv && comp.uv.ok === false;
     const rainBroken = comp.rain && comp.rain.ok === false;
     const dustBroken = comp.dust && comp.dust.ok === false;
 
-    const rawUv = reading?.uv_index ?? hw.uv_index;
     const rawRain = reading?.rain_detected ?? hw.rain_detected;
     const rawDust = reading?.dust_ug_m3 ?? comp.dust?.ug_m3;
 
-    const uvVal = uvBroken ? "Nhiễu dây" : (rawUv != null ? measure(rawUv, "") : "—");
     const rainVal = rainBroken ? "Nhiễu dây" : (rawRain === true ? "Đang mưa" : rawRain === false ? "Khô ráo" : "—");
     const dustVal = dustBroken ? "Nhiễu dây" : (rawDust != null ? measure(rawDust, " µg/m³") : "—");
 
@@ -370,7 +354,6 @@
       ["Chỉ số nóng bức", measure(reading?.heat_index, " °C"), false],
       ["Nhiệt độ", measure(reading?.temperature, " °C"), false],
       ["Độ ẩm", measure(reading?.humidity, " %"), false],
-      ["Chỉ số tia UV", uvVal, Boolean(uvBroken)],
       ["Trạng thái mưa", rainVal, Boolean(rainBroken)],
       ["Bụi mịn GP2Y1010", dustVal, Boolean(dustBroken)],
     ];
@@ -848,7 +831,7 @@
     message("history-message", publicView ? publicHistoryMsg : adminHistoryMsg);
     if (!rows.length) {
       if (publicView) $("history-rows").replaceChildren();
-      else emptyRow("history-rows", 8, "Chưa có dữ liệu phù hợp");
+      else emptyRow("history-rows", 7, "Chưa có dữ liệu phù hợp");
       return;
     }
     if (window.Chart) {
@@ -905,7 +888,6 @@
         time.dateTime = reading.created_at;
         card.append(time, node("strong", "", measure(reading.heat_index, " °C")),
           node("p", "", `${measure(reading.temperature, " °C")} · Độ ẩm ${measure(reading.humidity, "%")}`
-            + (reading.uv_index != null ? ` · UV ${measure(reading.uv_index, "")}` : "")
             + (reading.rain_detected != null ? ` · ${rainText(reading.rain_detected)}` : "")), badge(level.label, level.level));
         return card;
       }));
@@ -914,7 +896,7 @@
     $("history-rows").replaceChildren(...[...rows].reverse().map((reading) => {
       const row = node("tr");
       row.append(node("td", "", timeText(reading.created_at)), node("td", "", measure(reading.temperature, " °C")), node("td", "", measure(reading.humidity, " %")), node("td", "", measure(reading.heat_index, " °C")),
-        node("td", "", measure(reading.uv_index, "")), node("td", "", rainText(reading.rain_detected)), node("td", "", measure(reading.dust_ug_m3, "")));
+        node("td", "", rainText(reading.rain_detected)), node("td", "", measure(reading.dust_ug_m3, "")));
       const status = node("td");
       const level = warning(reading);
       status.append(badge(level.label, level.level));
@@ -1405,7 +1387,7 @@
       if (/^[=+@\-\t\r]/.test(text)) text = `'${text}`;
       return `"${text.replaceAll('"', '""')}"`;
     };
-    const records = [["Mã thiết bị", "Thời gian (UTC+7)", "Nhiệt độ (°C)", "Độ ẩm (%)", "Chỉ số nóng bức (°C)", "UV (cảm biến)", "Mưa", "Bụi (µg/m³)", "Cảnh báo"], ...state.history.map((reading) => [reading.device_id, timeText(reading.created_at), reading.temperature, reading.humidity, reading.heat_index, reading.uv_index, reading.rain_detected == null ? "" : rainText(reading.rain_detected), reading.dust_ug_m3, warning(reading).label])];
+    const records = [["Mã thiết bị", "Thời gian (UTC+7)", "Nhiệt độ (°C)", "Độ ẩm (%)", "Chỉ số nóng bức (°C)", "Mưa", "Bụi (µg/m³)", "Cảnh báo"], ...state.history.map((reading) => [reading.device_id, timeText(reading.created_at), reading.temperature, reading.humidity, reading.heat_index, reading.rain_detected == null ? "" : rainText(reading.rain_detected), reading.dust_ug_m3, warning(reading).label])];
     const blob = new Blob(["\uFEFF", records.map((record) => record.map(safeCell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const anchor = node("a");

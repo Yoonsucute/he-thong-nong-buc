@@ -23,12 +23,7 @@ const int RAIN_AO_OFF = 3000;
 const int RAIN_CONFIRM = 3;
 const bool RAIN_REQUIRE_DO = true;
 
-// Cam bien UV GUVA-S12SD
-#define UV_PIN 39
-const int UV_NOISE_FLOOR_MV = 50;
-// ADC ESP32 suy hao 6dB: dau vao ~0V van doc ra ~142 mV (dao dong 0). Khong phai tia UV that.
-const int UV_ADC_FLOOR_MV = 160;
-const int UV_MAX_VALID_MV = 1200;
+// (Cam bien UV GUVA-S12SD da hong va bi bo khoi tram; chan GPIO39 de trong.)
 
 // Cam bien bui Sharp GP2Y1010AU0F (da do kiem tren mach that 12/2026):
 // LED -> GPIO14, muc LOW = LED sang; Vo -> GPIO27 (ADC2, dung duoc vi khong bat WiFi).
@@ -90,7 +85,6 @@ bool simReady = false;
 bool networkOK = false;
 bool sensorHasReading = false;
 bool gpsHasFix = false;
-bool uvHealthy = false;
 bool rainHealthy = false;
 bool publishPending = true;
 
@@ -108,10 +102,6 @@ String modemModel = "";
 float temperature = 0;
 float humidity = 0;
 float heatIndex = 0;
-float uvIndex = 0;
-int uvMilliVolts = 0;
-int uvSpreadMv = 0;
-bool uvAtFloor = false;
 int rainAO = 4095;
 int rainSpread = 0;
 bool rainDoLow = false;
@@ -502,8 +492,6 @@ bool publishMQTT() {
     payload += ",\"heat_index\":" + String(heatIndex, 1);
     payload += ",\"warning\":" + jsonString(getWarning(heatIndex).c_str());
   }
-  payload += ",\"uv_index\":" + jsonFloat(uvIndex, 1);
-  payload += ",\"uv_mv\":" + String(uvMilliVolts);
   payload += String(",\"rain_detected\":") + (rainDetected ? "true" : "false");
   payload += ",\"rain_ao\":" + String(rainAO);
   payload += ",\"dust_raw\":" + String(dustRaw);
@@ -544,11 +532,6 @@ bool publishMQTT() {
       + ",\"sats\":" + String(satellites)
       + ",\"hdop\":" + (gpsHdop >= 0 && isfinite(gpsHdop) ? String(gpsHdop, 1) : String("null"))
       + ",\"rx_bytes\":" + String(gps.charsProcessed()) + "}";
-  payload += String(",\"uv\":{\"ok\":") + (uvHealthy ? "true" : "false")
-      + ",\"index\":" + jsonFloat(uvIndex, 1)
-      + ",\"mv\":" + String(uvMilliVolts)
-      + ",\"spread_mv\":" + String(uvSpreadMv)
-      + ",\"floor\":" + String(uvAtFloor ? "true" : "false") + "}";
   payload += String(",\"rain\":{\"ok\":") + (rainHealthy ? "true" : "false")
       + ",\"raining\":" + (rainDetected ? "true" : "false")
       + ",\"ao\":" + String(rainAO)
@@ -664,27 +647,7 @@ void readSensors() {
     shtHealthy = false;
   }
 
-  // 2. UV GUVA-S12SD: trung vi 15 mau trong 1 chu ky 50Hz + kiem tra nhieu
-  static float uvFiltered = -1;
-  AdcStats uvStats = readAdcStats(UV_PIN, true);
-  uvSpreadMv = uvStats.spread;
-  bool uvSampleValid = (uvStats.median <= UV_MAX_VALID_MV) && (uvStats.spread <= 350);
-  uvHealthy = uvSampleValid;
-  if (uvSampleValid) {
-    if (uvFiltered < 0) uvFiltered = uvStats.median;
-    else uvFiltered += 0.25f * (uvStats.median - uvFiltered);
-  }
-  uvMilliVolts = (uvFiltered < 0) ? 0 : (int)uvFiltered;
-  // Cham san ADC (dao dong 0): chan UV ~0V -> dem/bi che/mat nguon, khong doi thanh UV ~1.4
-  uvAtFloor = uvSampleValid && uvStats.spread == 0 && uvMilliVolts <= UV_ADC_FLOOR_MV;
-  if (uvAtFloor || uvMilliVolts < UV_NOISE_FLOOR_MV) {
-    uvIndex = 0.0f;
-  } else {
-    uvIndex = roundf((uvMilliVolts / 100.0f) * 10.0f) / 10.0f;
-    if (uvIndex > 15.0f) uvIndex = 15.0f;
-  }
-
-  // 3. Cam bien mua: AO (trung vi) + DO, co tre va phat hien day long
+  // 2. Cam bien mua: AO (trung vi) + DO, co tre va phat hien day long
   static bool rainState = false;
   static int rainCounter = 0;
   AdcStats rainStats = readAdcStats(RAIN_AO_PIN, false);
@@ -705,7 +668,7 @@ void readSensors() {
   }
   rainDetected = rainState;
 
-  // 4. Bui GP2Y1010AU0F: bat LED, doi 280us, doc ADC, tat LED; chu ky 10ms
+  // 3. Bui GP2Y1010AU0F: bat LED, doi 280us, doc ADC, tat LED; chu ky 10ms
   digitalWrite(DUST_LED_PIN, DUST_LED_OFF);
   dustIdleMv = analogReadMilliVolts(DUST_ADC_PIN);  // nen khi LED tat (chan doan)
   uint32_t dustSum = 0;
@@ -735,9 +698,8 @@ void readSensors() {
 
   const char* gpsState = gpsFixUsable() ? "FIX" : (gpsReceiving() ? "TIM" : "KHONG_TIN_HIEU");
   Serial.printf(
-      "SHT31(%s): T=%.1fC H=%.1f%% HI=%.1fC | UV(%s): %.1f (%dmV sp=%d) | MUA(%s): %s (DO=%s AO=%d sp=%d) | BUI(%s): %.1fug/m3 (%.2fV pulse=%dmV idle=%dmV sp=%d) | GPS(%s sats=%u rx=%lu) | 4G(sim=%s csq=%d lte=%s mq=%s)\n",
+      "SHT31(%s): T=%.1fC H=%.1f%% HI=%.1fC | MUA(%s): %s (DO=%s AO=%d sp=%d) | BUI(%s): %.1fug/m3 (%.2fV pulse=%dmV idle=%dmV sp=%d) | GPS(%s sats=%u rx=%lu) | 4G(sim=%s csq=%d lte=%s mq=%s)\n",
       shtHealthy ? "OK" : "ERR", temperature, humidity, heatIndex,
-      uvHealthy ? "OK" : "NHIEU", uvIndex, uvMilliVolts, uvSpreadMv,
       rainHealthy ? "OK" : "NHIEU", rainDetected ? "CO" : "KHO",
       rainDoLow ? "LOW" : "HIGH", rainAO, rainSpread,
       dustHealthy ? "OK" : "NHIEU", dustDensity, dustVoltage, dustRaw, dustIdleMv, dustSpread,
@@ -764,7 +726,6 @@ void setup() {
   digitalWrite(DUST_LED_PIN, DUST_LED_OFF);
   pinMode(DUST_LED_PIN, OUTPUT);
   analogReadResolution(12);
-  analogSetPinAttenuation(UV_PIN, ADC_6db);
   analogSetPinAttenuation(RAIN_AO_PIN, ADC_11db);
   analogSetPinAttenuation(DUST_ADC_PIN, ADC_11db);
 

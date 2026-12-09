@@ -24,11 +24,11 @@ Mã TC khớp với tên test (ví dụ `test_tc13_...`). Cột "Sửa" đánh d
 | --- | --- | --- | --- | --- |
 | TC01 | Đặt 8 trạm quanh trạm thật | Lộn xộn, cách trạm thật 400–1 200 m, hai trạm gần nhất cách nhau trên 400 m, nằm trong bán kính 2 km của chỉ đường | Đạt | |
 | TC02 | Mã trạm | `ESP32_11..18` hợp lệ, được nhận là trạm ảo; `ESP32_01`, `ESP32_02` không bị nhầm | Đạt | |
-| TC03 | Nội dung bản tin | Giống firmware: SHT31, OLED, 4G, GPS, UV, mưa, bụi đều có và báo `ok` | Đạt | |
+| TC03 | Nội dung bản tin | Giống firmware: SHT31, OLED, 4G, GPS, mưa, bụi đều có và báo `ok` | Đạt | |
 | TC04 | Trạm thật đang bật | Nhiệt độ và độ ẩm bám theo trạm thật, lệch tối đa 0,6 °C (cộng nhiễu ±0,2 °C) | Đạt | |
 | TC05 | Trạm thật tắt (quá 2 phút không có số đo) | Chuyển sang Open-Meteo tại vị trí từng trạm | Đạt | |
 | TC06 | Trạm thật tắt và Open-Meteo lỗi | Dùng giá trị mặc định 31 °C / 70 %, trạm không bị offline | Đạt | |
-| TC07 | Cảm biến UV/mưa của trạm thật hỏng | Nhiệt độ vẫn theo trạm thật; UV và mưa lấy Open-Meteo; Open-Meteo cũng lỗi thì UV theo giờ trong ngày, coi như không mưa | Đạt | |
+| TC07 | Cảm biến mưa của trạm thật hỏng | Nhiệt độ vẫn theo trạm thật; mưa lấy Open-Meteo; Open-Meteo cũng lỗi thì coi như không mưa | Đạt | |
 | TC08 | Trạm thật báo độ ẩm 99,5 % | Trạm ảo không vượt 100 %, máy chủ vẫn nhận bản tin | Đạt | |
 | TC09 | Trạm thật báo 41 °C | Trạm ảo cũng ở mức nguy hiểm (chỉ số nóng ≥ 38), số liệu hợp lệ | Đạt | |
 | TC10 | Số đo trạm thật cũ, thiếu nhiệt độ, hoặc giờ trong tương lai (đồng hồ lệch) | Coi như trạm thật tắt | Đạt | |
@@ -49,7 +49,7 @@ Mã TC khớp với tên test (ví dụ `test_tc13_...`). Cột "Sửa" đánh d
 | TC25 | Ẩn trạm cũ, xóa trạm ảo (`--purge`) | Chỉ đụng tới trạm ảo, không xóa nhầm `ESP32_01` | Đạt | |
 | TC26 | Mã gần giống (`ESP32_10`, `ESP32_19`) | Không bị coi là trạm ảo | Đạt | |
 | TC27 | Chạy 1 ngày (2 880 lượt, 30 giây/lượt) | Thời gian chạy tăng đều, bụi 8–90 µg/m³, RAM giả lập trong khoảng, bộ nhớ trạng thái không phình | Đạt | |
-| TC28 | UV theo giờ | 0 vào ban đêm, cao nhất khoảng 10,5 lúc 12 giờ trưa | Đạt | |
+| TC28 | Không còn cảm biến UV (09/12) | Bản tin trạm ảo không có trường UV, khối `hw` không có `uv` | Đạt | |
 
 ## 3. Kiểm thử thật
 
@@ -89,7 +89,7 @@ Mã TC khớp với tên test (ví dụ `test_tc13_...`). Cột "Sửa" đánh d
 2. **Khi trạm thật tắt, nhiệt độ trạm ảo đổi ngay sang Open-Meteo**, có thể thấp hơn khoảng 3 °C vào ban đêm. Đây là quy tắc đã chọn: trạm thật bật thì theo trạm thật, tắt thì theo Open-Meteo.
 3. **Danh sách cảnh báo nhiều hơn**, vì khi trời nóng mỗi bản tin của trạm ảo cũng là một cảnh báo.
 4. ~~Trạm ảo chưa chạy trên Flask cổng 5000~~ Flask đã khởi động lại 10:27 ngày 05/12; trạm ảo đang chạy.
-5. **UV của trạm ảo đi theo trạm thật.** Từ 05/12, UV của `ESP32_01` nằm ở mức sàn ADC (142 mV, dao động 0) không được lưu nữa, nên trạm ảo lấy UV từ Open-Meteo cho tới khi cảm biến UV thật đo được.
+5. ~~UV của trạm ảo đi theo trạm thật~~ Cảm biến UV đã hỏng và bị bỏ (09/12): trạm ảo không gửi UV nữa.
 
 ## 6. Phần nghiệm thu
 

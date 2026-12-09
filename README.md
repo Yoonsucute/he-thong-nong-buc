@@ -98,10 +98,10 @@ Mã hoàn chỉnh: [firmware/heatwatch_a7680/heatwatch_a7680.ino](firmware/heatw
 - **GPS ATGM336H (UART1, 9600 baud):** `GPS_RX = GPIO32` (nối `TXD` của GPS), `GPS_TX = GPIO33` (nối `RXD` của GPS)
 - **SHT31 (`0x44`) & OLED SSD1306 (`0x3C`):** I²C `SDA = GPIO21`, `SCL = GPIO22` (OLED chỉ hiển thị Nhiệt độ, Độ ẩm và Chỉ số nóng bức)
 - **Cảm biến mưa LM393:** `DO = GPIO25`, `AO = GPIO34`
-- **Cảm biến UV GUVA-S12SD:** `OUT = GPIO39`
 - **Cảm biến bụi Sharp GP2Y1010AU0F:** `LED = GPIO14`, `Vo = GPIO27`
+- Cảm biến UV GUVA-S12SD đã hỏng và được bỏ (09/12/2026): HeatWatch không đo và không hiển thị chỉ số UV nữa.
 
-Firmware gửi gói JSON mỗi 10 giây qua MQTT (`AT+CMQTT*` chia cụm 64 byte chống tràn đệm UART), gồm số đo nhiệt ẩm, chỉ số nóng bức, UV, mưa, nồng độ bụi mịn ước tính, tọa độ GPS thực (`location_source: "gps"`, `gps_valid`, `satellites`, `location_age_s`) và khối `hw` báo sức khỏe của cả 7 module phần cứng. Khi mất khóa GPS trong nhà, máy chủ giữ tọa độ GPS hợp lệ gần nhất (`last_known`); bản tin LBS cũ (`location_source: "lbs"`) vẫn tương thích nhưng không được ghi đè vị trí GPS đã xác nhận. Khi một cảm biến môi trường báo nhiễu/hở dây (`hw.<module>.ok = false`), máy chủ lưu cảnh báo phần cứng cho trang Quản trị nhưng loại bỏ số ảo khỏi bảng lịch sử `sensor_logs`.
+Firmware gửi gói JSON mỗi 10 giây qua MQTT (`AT+CMQTT*` chia cụm 64 byte chống tràn đệm UART), gồm số đo nhiệt ẩm, chỉ số nóng bức, mưa, nồng độ bụi mịn ước tính, tọa độ GPS thực (`location_source: "gps"`, `gps_valid`, `satellites`, `location_age_s`) và khối `hw` báo sức khỏe của cả 6 module phần cứng. Khi mất khóa GPS trong nhà, máy chủ giữ tọa độ GPS hợp lệ gần nhất (`last_known`); bản tin LBS cũ (`location_source: "lbs"`) vẫn tương thích nhưng không được ghi đè vị trí GPS đã xác nhận. Khi một cảm biến môi trường báo nhiễu/hở dây (`hw.<module>.ok = false`), máy chủ lưu cảnh báo phần cứng cho trang Quản trị nhưng loại bỏ số ảo khỏi bảng lịch sử `sensor_logs`.
 
 ## 4. Dự báo và cảnh báo
 

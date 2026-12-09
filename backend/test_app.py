@@ -290,7 +290,7 @@ class ApiTests(TestCase):
         values = self.mqtt_reading_parameters(payload, device)
         self.assertEqual(values[4:6], (21.5, 105.4))
         self.assertEqual((values[7], *values[9:11]), ("gps", True, 8))
-        self.assertEqual(values[11:], (None, None, None))
+        self.assertEqual(values[11:], (None, None))  # mưa, bụi (không còn UV)
         self.cursor.execute.assert_any_call(
             "UPDATE devices SET gps_valid=%s,satellites=%s,gps_reported_at=%s WHERE device_id=%s",
             (True, 8, values[6], "A"))
@@ -540,10 +540,10 @@ class ApiTests(TestCase):
             api.ensure_schema(self.connection)
         statements = [call.args[0] for call in self.cursor.execute.call_args_list]
         alterations = [sql for sql in statements if sql.startswith("ALTER TABLE")]
-        # 5 cột vị trí/GPS + 3 cột UV, mưa, bụi của sensor_logs.
-        self.assertEqual(len(alterations), 11)
-        self.assertTrue(any("ALTER TABLE sensor_logs ADD COLUMN uv_index" in sql for sql in alterations))
-        self.assertFalse(any("ALTER TABLE devices ADD COLUMN uv_index" in sql for sql in alterations))
+        # 5 cột vị trí/GPS + 2 cột mưa, bụi của sensor_logs; không thêm cột UV (cảm biến UV đã bỏ).
+        self.assertEqual(len(alterations), 10)
+        self.assertTrue(any("ALTER TABLE sensor_logs ADD COLUMN rain_detected" in sql for sql in alterations))
+        self.assertFalse(any("uv_index" in sql for sql in statements))
         self.assertFalse(any("ALTER TABLE devices ADD COLUMN location_source" in sql for sql in alterations))
         self.assertTrue(any("ALTER TABLE devices ADD COLUMN location_updated_at" in sql for sql in alterations))
         self.assertTrue(any("ALTER TABLE sensor_logs ADD COLUMN gps_valid" in sql for sql in alterations))
@@ -553,7 +553,7 @@ class ApiTests(TestCase):
         self.cursor.fetchall.return_value = [{"Field": "device_id"}, {"Field": "location_source"},
                                             {"Field": "location_updated_at"}, {"Field": "gps_valid"},
                                             {"Field": "satellites"}, {"Field": "gps_reported_at"},
-                                            {"Field": "uv_index"}, {"Field": "rain_detected"},
+                                            {"Field": "rain_detected"},
                                             {"Field": "dust_ug_m3"}]
         with patch.object(api, "_schema_ready", False):
             api.ensure_schema(self.connection)
@@ -659,7 +659,6 @@ class ApiTests(TestCase):
                 "oled": {"ok": True},
                 "sim4g": {"ok": True, "sim_ready": True, "sim_status": "READY", "lte": True, "mqtt": True, "csq": 21, "model": "A7680C-LANS"},
                 "gps": {"ok": True, "receiving": True, "fix": False, "sats": 0, "hdop": None, "rx_bytes": 512},
-                "uv": {"ok": True, "index": 0.0, "mv": 12, "spread_mv": 10},
                 "rain": {"ok": True, "raining": False, "ao": 4090, "do_low": False, "spread": 14},
             },
         }
@@ -681,8 +680,6 @@ class ApiTests(TestCase):
             "device_id": "A",
             "temperature": 31.8,
             "humidity": 62.0,
-            "uv_index": 0.0,
-            "uv_mv": 18,
             "rain_detected": False,
             "rain_ao": 4085,
             "lte": "ONLINE",
@@ -698,38 +695,39 @@ class ApiTests(TestCase):
                 "oled": {"ok": True},
                 "sim4g": {"ok": True, "sim_ready": True, "sim_status": "READY", "lte": True, "mqtt": True, "csq": 24, "model": "A7680C-LANS"},
                 "gps": {"ok": True, "receiving": True, "fix": True, "sats": 7, "hdop": 1.3, "rx_bytes": 4096},
-                "uv": {"ok": True, "index": 0.0, "mv": 18, "spread_mv": 12},
                 "rain": {"ok": True, "raining": False, "ao": 4085, "do_low": False, "spread": 16},
             },
         }
         values = self.mqtt_reading_parameters(payload, device)
-        self.assertEqual(values[-3:], (0.0, False, None))
+        self.assertEqual(values[-2:], (False, None))
         calls = [call.args for call in self.cursor.execute.call_args_list]
         self.assertTrue(any("INSERT INTO device_diagnostics" in sql for sql, *_ in calls))
 
     def test_environment_readings_skip_sensors_reporting_faults(self):
-        payload = {"uv_index": 7.5, "rain_detected": True, "dust_ug_m3_estimate": 55.2,
-                   "hw": {"uv": {"ok": False}, "rain": {"ok": True}, "dust": {"ok": True}}}
-        self.assertEqual(api.environment_readings(payload), (None, True, 55.2))
-        self.assertEqual(api.environment_readings({"uv_index": 99, "rain_detected": "yes"}), (None, None, None))
+        payload = {"rain_detected": True, "dust_ug_m3_estimate": 55.2,
+                   "hw": {"rain": {"ok": False}, "dust": {"ok": True}}}
+        self.assertEqual(api.environment_readings(payload), (None, 55.2))
+        self.assertEqual(api.environment_readings({"rain_detected": "yes"}), (None, None))
 
-    def test_uv_pinned_at_adc_floor_is_not_stored_as_measurement(self):
-        stuck = {"uv_index": 1.4, "rain_detected": False,
-                 "hw": {"uv": {"ok": True, "index": 1.4, "mv": 142, "spread_mv": 0}}}
-        self.assertIsNone(api.environment_readings(stuck)[0])
-        flagged = {"uv_index": 0.0, "hw": {"uv": {"ok": True, "mv": 142, "spread_mv": 0, "floor": True}}}
-        self.assertIsNone(api.environment_readings(flagged)[0])
-        live = {"uv_index": 1.4, "hw": {"uv": {"ok": True, "index": 1.4, "mv": 142, "spread_mv": 9}}}
-        self.assertEqual(api.environment_readings(live)[0], 1.4)
-        sunny = {"uv_index": 7.2, "hw": {"uv": {"ok": True, "index": 7.2, "mv": 720, "spread_mv": 0}}}
-        self.assertEqual(api.environment_readings(sunny)[0], 7.2)
+    def test_uv_from_old_firmware_is_ignored(self):
+        # Trạm còn firmware cũ vẫn gửi UV: không lưu, không đưa vào chẩn đoán, không đọc lại cột cũ.
+        old = {"uv_index": 7.2, "uv_mv": 720, "rain_detected": False,
+               "hw": {"uv": {"ok": True, "index": 7.2, "mv": 720, "spread_mv": 9}}}
+        self.assertEqual(api.environment_readings(old), (False, None))
+        diagnostics = api.extract_hardware_diagnostics(old)
+        self.assertNotIn("uv", diagnostics["components"])
+        self.assertNotIn("uv_index", diagnostics)
+        row = {"temperature": 30.0, "humidity": 60.0, "heat_index": None, "uv_index": 7.2, "created_at": self.now}
+        self.assertNotIn("uv_index", api.reading_json(row))
+        # Chẩn đoán đã lưu trong MySQL từ trước còn khối "uv": không trả ra app/web nữa.
+        stored = {"diagnostics_json": api.json.dumps({"components": {
+            "uv": {"ok": False, "index": 0.0}, "rain": {"ok": True}}}), "diagnostics_updated_at": self.now}
+        self.assertEqual(api.hardware_json(stored)["components"], {"rain": {"ok": True}})
 
     def test_device_list_serializes_hardware_diagnostics_and_online_status(self):
         diag_payload = api.json.dumps({
             "uptime_s": 420,
             "free_heap": 198000,
-            "uv_index": 0.0,
-            "uv_mv": 10,
             "rain_detected": False,
             "rain_ao": 4092,
             "lte": "ONLINE",
@@ -738,7 +736,6 @@ class ApiTests(TestCase):
                 "oled": {"ok": True},
                 "sim4g": {"ok": True, "sim_ready": True, "sim_status": "READY", "lte": True, "mqtt": True, "csq": 20, "model": "A7680C-LANS"},
                 "gps": {"ok": True, "receiving": True, "fix": False, "sats": 0, "hdop": None, "rx_bytes": 1200},
-                "uv": {"ok": True, "index": 0.0, "mv": 10, "spread_mv": 8},
                 "rain": {"ok": True, "raining": False, "ao": 4092, "do_low": False, "spread": 10},
             },
         })
@@ -757,7 +754,7 @@ class ApiTests(TestCase):
         self.assertTrue(item["hardware"]["components"]["oled"]["ok"])
         self.assertEqual(item["hardware"]["components"]["sim4g"]["model"], "A7680C-LANS")
 
-    def test_mqtt_dispatches_uv_and_dust_alerts_with_full_env_fields(self):
+    def test_mqtt_dispatches_dust_alerts_with_full_env_fields(self):
         from . import alerts_notifier
         self.cursor.fetchone.return_value = self.saved_device()
         self.cursor.lastrowid = 77
@@ -767,16 +764,17 @@ class ApiTests(TestCase):
              patch.object(alerts_notifier, "_http_post_json", side_effect=lambda u, p, **kw: sent_messages.append(p)), \
              patch("backend.alerts_notifier.threading.Thread") as mock_thread:
             mock_thread.side_effect = lambda target, **kw: MagicMock(start=target)
-            # Trời mát (HI < 32°C) nhưng UV = 9.2 >= 8.0 -> vẫn phải gửi cảnh báo chủ động
-            mild_uv_msg = MagicMock(payload=api.json.dumps({
+            # Trời mát (HI < 32°C) nhưng bụi = 62 >= 55.5 -> vẫn phải gửi cảnh báo chủ động.
+            # Firmware cũ còn gửi UV: bỏ qua, không đưa vào tin.
+            mild_msg = MagicMock(payload=api.json.dumps({
                 "device_id": "A", "temperature": 26.5, "humidity": 55.0,
                 "uv_index": 9.2, "rain_detected": True, "dust_ug_m3_estimate": 62.0,
                 "hw": {"uv": {"ok": True}, "rain": {"ok": True}, "dust": {"ok": True}},
             }).encode("utf-8"))
-            api.on_message(None, None, mild_uv_msg)
+            api.on_message(None, None, mild_msg)
         self.assertEqual(len(sent_messages), 1)
         text = sent_messages[0]["message"]
-        self.assertIn("Chỉ số UV: 9.2", text)
+        self.assertNotIn("UV", text)
         self.assertIn("Bụi mịn PM2.5: 62.0", text)
         self.assertIn("Phát hiện có mưa tại trạm", text)
 
