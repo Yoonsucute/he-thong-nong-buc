@@ -1,6 +1,6 @@
 # Tiến độ dự án HeatWatch
 
-Cập nhật: 08/12/2026. Bảng tổng hợp tích xanh/đỏ: [BAO_CAO_TINH_TRANG.md](BAO_CAO_TINH_TRANG.md). Dựa trên mã nguồn hiện tại và cấu hình `backend/.env` trên máy phát triển.
+Cập nhật: 09/12/2026. Bảng tổng hợp tích xanh/đỏ: [BAO_CAO_TINH_TRANG.md](BAO_CAO_TINH_TRANG.md). Dựa trên mã nguồn hiện tại và cấu hình `backend/.env` trên máy phát triển.
 
 ## ✅ Đã làm được
 
@@ -76,8 +76,18 @@ Cập nhật: 08/12/2026. Bảng tổng hợp tích xanh/đỏ: [BAO_CAO_TINH_TR
   - Tuyến dài (Vũng Tàu) tìm lại không kèm giờ khởi hành.
   - Chọn đúng "Đồng Xoài".
   - App báo "Máy chủ phản hồi quá lâu" thay vì bảo kiểm tra Wi-Fi.
+- [x] Sửa lỗi nói mà trợ lý không phản hồi: micro tự tắt sau 3 giây kể từ lúc bật dù người dùng chưa kịp nói. Giờ chờ tối đa 8 giây để người dùng bắt đầu nói, nghe được chữ thì im 3 giây là xong câu (BAO_CAO_KIEM_THU_LUONG.md mục 7, lần 5), 08/12/2026.
+- [x] Trò chuyện liên tục: làm lệnh xong, trợ lý thu về khung nhỏ ở giữa dưới cùng (một dòng chữ và nút X) rồi nghe tiếp, người dùng không phải bấm lại. Câu hỏi tiếp ("bắt đầu dẫn đường không?") cũng hỏi ở khung nhỏ. Bấm X thì tắt trợ lý, câu gọi nghe lại (BAO_CAO_KIEM_THU_LUONG.md mục 7, lần 6), 08/12/2026.
+- [x] Trợ lý hiểu câu hỏi thời tiết khi micro nghe thiếu hoặc sai chữ ("thời Thủ Dầu Một thế nào", "thời tiếc ở Huế") và câu hỏi ngắn "Đà Lạt ra sao". Tên nơi có chữ "Thới" không còn bị cắt (BAO_CAO_KIEM_THU_LUONG.md mục 7, lần 7), 08/12/2026.
+- [x] Nguồn thời tiết dự phòng MET Norway khi Open-Meteo không phản hồi trong 13 giây. Hỏi trợ lý hoặc chọn nơi thì lấy số liệu mới đúng nơi đó (không dùng số đã lưu 10 phút); câu đọc nói rõ giờ của số liệu; tải mới lỗi thì báo lỗi, không đọc số cũ (BAO_CAO_KIEM_THU_LUONG.md mục 7, lần 8), 08/12/2026.
+- [x] Bỏ cách gọi "mưa phùn" (mã drizzle của mô hình) cho Việt Nam: gọi là mưa rất nhỏ / mưa nhỏ. Lượng mưa dưới 0,1 mm thì gọi là nhiều mây. Cảm biến mưa của trạm ESP32 trong vòng 3 km được ưu tiên hơn mô hình (BAO_CAO_KIEM_THU_LUONG.md mục 7, lần 9), 08/12/2026.
+- [x] Đã gỡ chế độ nghe câu gọi khi ẩn app/tắt màn hình (Vosk, dịch vụ nền Android) theo yêu cầu người dùng: chỉ cần nghe khi đang mở app. Bỏ thư viện Vosk nên APK không nặng thêm 29 MB; phần Android trở về như bản đã commit (BAO_CAO_KIEM_THU_LUONG.md mục 7, lần 10 và 11), 09/12/2026.
+- [x] Câu gọi trong app không còn tự thôi nghe sau 3 lỗi: lỗi thì nghe lại sau 3 s, 10 s, 30 s, 60 s. Máy chưa cho micro hoặc không có bộ nhận giọng thì nút trợ lý có chấm đỏ, Cài đặt báo lý do và có nút "Thử lại", 09/12/2026.
+- [x] Trợ lý tự tắt sau 12 giây im lặng: người dùng đã nói câu đầu tiên (câu gọi "Xin chào HeatWatch"/"hey HeatWatch" cũng tính) mà sau đó 12 giây không nói gì thì trợ lý tự tắt như bấm X, câu gọi nghe lại. Trả lời xong là trợ lý nghe tiếp luôn (khung lớn và khung nhỏ); nói trong 12 giây thì đếm lại từ đầu. Bấm nút mở mà chưa nói gì, hoặc đang gõ chữ, thì không tự tắt. Câu gọi nhận thêm cách máy hay viết "hey HeatWatch" (hey heat watch, hây hít oát, hê HeatWatch, hey heat watt…), câu thường như "hey Siri", "hít thở sâu" không bật trợ lý. Thử luồng trên Chrome (BAO_CAO_KIEM_THU_LUONG.md mục 7, lần 11), 09/12/2026.
 - [ ] Thử micro và câu gọi trên Chrome/Edge thật (trình duyệt thử nghiệm của Claude chặn micro).
-- [ ] Thử câu gọi "Xin chào HeatWatch" trên điện thoại Android thật: máy Android có thể kêu "bíp" mỗi lần bắt đầu nghe; nếu khó chịu thì cân nhắc dùng bộ nhận câu gọi riêng (ví dụ Picovoice Porcupine, cần khóa riêng).
+- [x] Không ghi mã mạch "ESP32_01" cho người dùng nữa: app, website, tin cảnh báo Telegram/Zalo và trợ lý đều gọi là "Trạm 01" (trạm ảo: "Trạm ảo 02"); chữ "ESP32" đổi thành "trạm"/"trạm đo". Trạm có tên riêng thì hiện tên riêng kèm số trạm. Hỏi trợ lý "trạm 15 bao nhiêu độ" cũng được. Mã thiết bị vẫn giữ nguyên trong cơ sở dữ liệu, MQTT và ô "Mã thiết bị" ở trang quản trị (`backend/station_names.py`, `stationLabel` trong `lib/models/sensor.dart`; BAO_CAO_KIEM_THU_LUONG.md mục 7, lần 12), 09/12/2026.
+- [ ] Thử câu gọi "Xin chào HeatWatch"/"hey HeatWatch" và tự tắt sau 12 giây bằng giọng thật trên điện thoại Android thật (máy Android có thể kêu "bíp" mỗi lần bắt đầu nghe).
+- [ ] Build lại APK và cài thử: máy phát triển hiện không còn JDK của Android Studio (`C:\Program Files\Android\Android Studio` không còn), nên `tool/check_flutter.ps1 -Task apk` báo lỗi JAVA_HOME. Cài lại Android Studio rồi build.
 - [ ] Nghe thử giọng nữ trên điện thoại thật (trình duyệt thử nghiệm và Windows của máy này không có giọng tiếng Việt nên chưa nghe được).
 - [ ] Thử nút mic bằng giọng nói thật trên Chrome và trên điện thoại Android (đã thử bằng ô gõ lệnh; trình duyệt thử nghiệm của Claude không có micro).
 - [ ] Đặt `ANTHROPIC_API_KEY` trong `backend/.env` nếu muốn trợ lý hiểu câu nói tự do bằng AI (người dùng tự lấy khóa).

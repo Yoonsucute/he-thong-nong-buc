@@ -20,6 +20,7 @@ try:
     from .notify_links import bp as notify_api, start_bots as start_notify_bots
     from .rain_routes import http_json, init_rain_routes
     from .virtual_devices import is_virtual
+    from .station_names import display_name as station_display_name
     from .voice_assistant import bp as assistant_api
     from .weather import weather_api
 except ImportError:
@@ -30,6 +31,7 @@ except ImportError:
     from notify_links import bp as notify_api, start_bots as start_notify_bots
     from rain_routes import http_json, init_rain_routes
     from virtual_devices import is_virtual
+    from station_names import display_name as station_display_name
     from voice_assistant import bp as assistant_api
     from weather import weather_api
 load_env_file()
@@ -1032,7 +1034,7 @@ def on_message(client, userdata, msg):
                 reading_event = reading_json({
                     "id": cursor.lastrowid,
                     "device_id": device_id,
-                    "device_name": (device.get("name") if device else None) or device_id,
+                    "device_name": station_display_name(device.get("name") if device else None, device_id),
                     "temperature": temperature,
                     "humidity": humidity,
                     "heat_index": hi,

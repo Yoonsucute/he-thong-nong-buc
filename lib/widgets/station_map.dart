@@ -636,7 +636,7 @@ class _StationMapState extends State<StationMap> {
       key: ValueKey('device-pin-${station.id}'),
       button: true,
       label:
-          'Thiết bị ${station.id}, ${station.name}, '
+          '${station.name}, '
           '${station.online ? 'đang kết nối' : 'vị trí đã lưu, mất tín hiệu'}, ${station.locationDescription}',
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -671,7 +671,7 @@ class _StationMapState extends State<StationMap> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Text(
-                    station.id,
+                    station.code,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(

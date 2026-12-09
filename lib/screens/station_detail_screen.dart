@@ -178,25 +178,30 @@ class _StationDetailScreenState extends State<StationDetailScreen>
                                       ),
                                     ),
                                   ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 5,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: hw.cardSurface,
-                                      borderRadius: BorderRadius.circular(999),
-                                      border: Border.all(color: hw.cardBorder),
-                                    ),
-                                    child: Text(
-                                      _station.id,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                        color: hw.muted,
+                                  if (_station.code != _station.name)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: hw.cardSurface,
+                                        borderRadius: BorderRadius.circular(
+                                          999,
+                                        ),
+                                        border: Border.all(
+                                          color: hw.cardBorder,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        _station.code,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: hw.muted,
+                                        ),
                                       ),
                                     ),
-                                  ),
                                 ],
                               ),
                               const SizedBox(height: 14),

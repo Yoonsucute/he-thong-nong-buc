@@ -22,6 +22,10 @@ try:
     import anthropic
 except ImportError:  # SDK chưa cài: chỉ dùng bộ luật.
     anthropic = None
+try:
+    from .station_names import station_label, station_number
+except ImportError:
+    from station_names import station_label, station_number
 
 bp = Blueprint("voice_assistant", __name__)
 
@@ -53,7 +57,7 @@ khởi hành và tự tìm đường, người dùng không phải bấm gì.
 - "open_tab": mở tab "weather", "map", "alerts" (cảnh báo) hoặc "settings" (cài đặt) qua trường "tab".
 - "locate_me": định vị người dùng trên bản đồ.
 - "answer": câu hỏi hoặc trò chuyện không cần thao tác. Trả lời ngắn trong "reply", dựa vào số đo trong ngữ cảnh nếu có; \
-không bịa số đo.
+không bịa số đo. Gọi trạm bằng "ten" trong "tram_do" (ví dụ "trạm 15"), không đọc mã thiết bị như "ESP32_15".
 - "nav_start": bắt đầu dẫn đường từng bước theo tuyến đã tìm ("route" trong ngữ cảnh).
 - "nav_stop": dừng dẫn đường đang chạy.
 - "reroute": người dùng đi sai, đi lạc, đường bị kẹt/ngập/chặn, hoặc muốn tuyến khác tới cùng nơi đến; \
@@ -262,7 +266,8 @@ def _station_answer(plain, context, english):
     coolest = re.search(r"\b(tram|cho|noi|khu vuc|diem|dau)\s+(nao\s+)?(dang\s+)?(mat|mat me|it nong|lanh)\s+nhat\b|"
                         r"\b(coolest|least hot)\b", plain)
     count = re.search(r"\b(bao nhieu|may|how many)\s+(tram|thiet bi|diem do|stations?)\b", plain)
-    one = re.search(r"\b(tram|thiet bi|station)\s+(esp32[\s_-]?\d+|[a-z]+[_-]\d+)\b", plain)
+    # "trạm ESP32_15", "trạm 15", "trạm số 15", "station 15".
+    one = re.search(r"\b(tram|thiet bi|station)\s+(so\s+)?(esp32[\s_-]?\d+|[a-z]+[_-]\d+|\d{1,3})\b", plain)
     # "chỉ số nóng bức hiện tại", "heat index bây giờ" (không nói nơi): đọc số của trạm gần nhất.
     current = re.search(r"\b(chi so nong buc|chi so nhiet|heat index)\b", plain) and not re.search(
         r"(?<!\S)(o|tai|in|at)\s+\S", plain) and not re.search(r"\b(la gi|nghia la|what is|what's)\b", plain)
@@ -283,15 +288,23 @@ def _station_answer(plain, context, english):
             f"{online} of {len(stations)} stations are online.",
             f"Có {online} trên {len(stations)} trạm đang kết nối.", english))
     if one:
-        wanted = re.sub(r"[\s-]", "_", one.group(2)).upper()
-        match = next((s for s in stations if str(s["id"]).upper() == wanted), None)
+        said = one.group(3)
+        if said.isdigit():
+            # "trạm 15": so số trạm (ESP32_15 → 15).
+            match = next((s for s in stations if station_number(s["id"]).isdigit()
+                          and int(station_number(s["id"])) == int(said)), None)
+            wanted = said.zfill(2)
+        else:
+            code = re.sub(r"[\s-]", "_", said).upper()
+            match = next((s for s in stations if str(s["id"]).upper() == code), None)
+            wanted = station_number(code)
         if match is None:
             return _action("answer", _say(f"I can't find station {wanted}.",
                                           f"Mình không thấy trạm {wanted}.", english))
         return _action("answer", _say(
-            f"{match['id']}: {_num(match.get('temperature'), True)}°C, humidity {_num(match.get('humidity'), True)}%, "
-            f"heat index {_num(match.get('heat_index'), True)}°C.",
-            f"Trạm {match['id']}: nhiệt độ {_num(match.get('temperature'))} độ, độ ẩm "
+            f"{station_label(match['id'], True)}: {_num(match.get('temperature'), True)}°C, "
+            f"humidity {_num(match.get('humidity'), True)}%, heat index {_num(match.get('heat_index'), True)}°C.",
+            f"{station_label(match['id'])}: nhiệt độ {_num(match.get('temperature'))} độ, độ ẩm "
             f"{_num(match.get('humidity'))} phần trăm, chỉ số nóng bức {_num(match.get('heat_index'))} độ.",
             english))
     ranked = [s for s in stations if _is_number(s.get("heat_index"))]
@@ -307,17 +320,23 @@ def _station_answer(plain, context, english):
                      f" (cách bạn {_distance_words(st['distance_km'], False)})", english) if near else ""
         level = _heat_level(st["heat_index"], english)
         return _action("answer", _say(
-            f"Station {str(st['id'])[:40]}{where}: heat index {_num(st['heat_index'], True)}°C, {level}.",
-            f"Trạm {str(st['id'])[:40]}{where}: chỉ số nóng bức {_num(st['heat_index'])} độ, {level}.", english))
+            f"{station_label(str(st['id'])[:40], True)}{where}: heat index {_num(st['heat_index'], True)}°C, "
+            f"{level}.",
+            f"{station_label(str(st['id'])[:40])}{where}: chỉ số nóng bức {_num(st['heat_index'])} độ, {level}.",
+            english))
     if coolest:
         low = min(ranked, key=lambda s: s["heat_index"])
         return _action("answer", _say(
-            f"The coolest station is {str(low['id'])[:40]}, heat index {_num(low['heat_index'], True)}°C.",
-            f"Mát nhất là trạm {str(low['id'])[:40]}, chỉ số nóng bức {_num(low['heat_index'])} độ.", english))
+            f"The coolest is {station_label(str(low['id'])[:40], True)}, "
+            f"heat index {_num(low['heat_index'], True)}°C.",
+            f"Mát nhất là trạm {station_number(str(low['id'])[:40])}, "
+            f"chỉ số nóng bức {_num(low['heat_index'])} độ.", english))
     top = max(ranked, key=lambda s: s["heat_index"])
     return _action("answer", _say(
-        f"The hottest station is {str(top['id'])[:40]}, heat index {_num(top['heat_index'], True)}°C.",
-        f"Nóng nhất là trạm {str(top['id'])[:40]}, chỉ số nóng bức {_num(top['heat_index'])} độ.", english))
+        f"The hottest is {station_label(str(top['id'])[:40], True)}, "
+        f"heat index {_num(top['heat_index'], True)}°C.",
+        f"Nóng nhất là trạm {station_number(str(top['id'])[:40])}, "
+        f"chỉ số nóng bức {_num(top['heat_index'])} độ.", english))
 
 
 _ROUTE_INTENT = [
@@ -620,6 +639,7 @@ ban em tui kiem tra check mat gio thi sao hon hay khong tuan nay toi nay luc nay
 weather temperature what whats what's is it the in at today tomorrow now raining rain hot humid humidity index how s
 forecast like there here day
 nen ra ngoai het tanh khi nao gio duong tram gan nhat do xung quanh khu vuc mang du ao muon biet
+tiec
 """.split())
 # Từ dừng trùng chữ không dấu với địa danh ("Nẵng", "Hà"): khi câu có dấu, chỉ bỏ đúng chữ có dấu này.
 _STOP_ACCENTED = {
@@ -627,7 +647,17 @@ _STOP_ACCENTED = {
     "gio": {"giờ", "gió"}, "toi": {"tối", "tôi", "tới"}, "lon": {"lớn"}, "nhu": {"như"},
     "do": {"độ", "đó"}, "day": {"đây"}, "het": {"hết"}, "nao": {"nào"}, "khi": {"khi"},
     "tram": {"trạm"}, "gan": {"gần"}, "duong": {"đường"}, "co": {"có"}, "mua": {"mưa", "mua"},
+    # "thời tiết" (cả khi micro nghe thành "thời tiếc"), không phải "Bình Thới", "thôi".
+    "thoi": {"thời"}, "tiet": {"tiết"}, "tiec": {"tiếc", "tiệc"},
 }
+
+# Micro hay nghe thiếu hoặc sai chữ "tiết": "thời Thủ Dầu Một thế nào", "thời tiếc ở Huế".
+_MISHEARD_WEATHER = re.compile(
+    r"\bthời\s+(tiếc|tiệc|tiếp|tiến|tiêt|tiêc|tiết)\b"
+    r"|\bthời\b(?!\s+(gian|điểm|kỳ|kì|hạn|trang|khóa|khoá|sự|đại|buổi|thế|vụ|cơ|hiệu|lượng|thơ|xưa|nay|đó|ấy))"
+)
+# Hỏi ngắn kèm tên nơi: "Đà Lạt ra sao", "hôm nay Cần Thơ thế nào".
+_HOW_IS = re.compile(r"\b(the nao|ra sao|sao roi)(\s+(vay|a|nhi|the|ha|nhe))?\s*[?.!]*$")
 
 
 def _weather_place(original, plain, english):
@@ -1056,7 +1086,7 @@ def parse_rules(text, context=None, now=None):
         return _action("open_tab", _say("Opening settings.", "Mở cài đặt.", english), tab="settings")
     if re.search(r"\b(canh bao|thong bao|alerts?|notifications?|warnings?)\b", plain):
         return _action("open_tab", _say("Opening alerts.", "Mở danh sách cảnh báo.", english), tab="alerts")
-    if any(re.search(p, plain) for p in _WEATHER_INTENT):
+    if any(re.search(p, plain) for p in _WEATHER_INTENT) or _MISHEARD_WEATHER.search(original.lower()):
         place = _weather_place(original, plain, english)
         if place:
             return _action("weather_at", _say(f"Checking the weather in {place}.",
@@ -1070,6 +1100,11 @@ def parse_rules(text, context=None, now=None):
         return _action("open_tab", _say("Opening the station map.", "Mở bản đồ trạm đo.", english), tab="map")
     if re.search(r"\b(trang chu|man hinh chinh|home|trang dau)\b", plain):
         return _action("open_tab", _say("Back to the home screen.", "Về màn hình chính.", english), tab="weather")
+    if _HOW_IS.search(plain) and ctx["awaiting"] != "destination":
+        place = _weather_place(original, plain, english)
+        if place:
+            return _action("weather_at", _say(f"Checking the weather in {place}.",
+                                              f"Đang xem thời tiết ở {place}.", english), place=place)
     if ctx["awaiting"] == "destination":
         return _as_destination(original, english, now)
     return _action("answer", _say("Sorry, I didn't understand. ", "Mình chưa hiểu. ", english) + help_text)
@@ -1112,8 +1147,11 @@ def _context_text(context, now=None):
         rows = []
         for st in stations[:12]:
             if isinstance(st, dict):
-                rows.append({k: st.get(k) for k in ("id", "temperature", "humidity", "heat_index", "online", "distance_km")
-                             if k in st})
+                row = {k: st.get(k) for k in ("id", "temperature", "humidity", "heat_index", "online", "distance_km")
+                       if k in st}
+                # Tên đọc cho người dùng: "Trạm 15", không đọc mã mạch "ESP32_15".
+                row["ten"] = station_label(st.get("id"))
+                rows.append(row)
         safe["tram_do"] = rows
     dialog = _dialog_context(context)
     if dialog["awaiting"]:

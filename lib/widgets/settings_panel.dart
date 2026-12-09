@@ -4,6 +4,7 @@ import '../l10n/app_strings.dart';
 import '../services/api_service.dart';
 import '../services/background_alerts.dart';
 import '../services/notify_links.dart';
+import '../services/wake_word.dart';
 import '../theme/app_theme.dart';
 import 'dashboard_widgets.dart';
 import 'notify_consent.dart';
@@ -17,6 +18,8 @@ class SettingsPanel extends StatefulWidget {
     this.api,
     this.wakeWord,
     this.onWakeWordChanged,
+    this.wakeState,
+    this.onRetryWake,
   });
 
   static const String appVersion = '1.0.0';
@@ -32,6 +35,11 @@ class SettingsPanel extends StatefulWidget {
   /// tắc.
   final bool? wakeWord;
   final ValueChanged<bool>? onWakeWordChanged;
+
+  /// Nghe câu gọi đang bị chặn micro / đang chờ thử lại thì báo kèm nút
+  /// "Thử lại".
+  final WakeListenState? wakeState;
+  final VoidCallback? onRetryWake;
 
   @override
   State<SettingsPanel> createState() => _SettingsPanelState();
@@ -243,6 +251,33 @@ class _SettingsPanelState extends State<SettingsPanel> {
                   subtitle: Text(
                     s.wakeWordSubtitle,
                     style: TextStyle(fontSize: 12, color: hw.muted),
+                  ),
+                ),
+              if (widget.wakeWord == true &&
+                  (widget.wakeState == WakeListenState.blocked ||
+                      widget.wakeState == WakeListenState.retrying))
+                Padding(
+                  key: const ValueKey('wake-problem'),
+                  padding: const EdgeInsets.only(left: 52, bottom: 6),
+                  child: Row(
+                    children: [
+                      Icon(Icons.mic_off_outlined, size: 16, color: hw.muted),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          widget.wakeState == WakeListenState.blocked
+                              ? s.wakeBlocked
+                              : s.wakeRetrying,
+                          style: TextStyle(fontSize: 12, color: hw.muted),
+                        ),
+                      ),
+                      if (widget.onRetryWake != null)
+                        TextButton(
+                          key: const ValueKey('wake-retry'),
+                          onPressed: widget.onRetryWake,
+                          child: Text(s.wakeRetry),
+                        ),
+                    ],
                   ),
                 ),
             ],

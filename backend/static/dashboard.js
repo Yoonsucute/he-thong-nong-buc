@@ -18,6 +18,23 @@
   const clockFormat = new Intl.DateTimeFormat("vi-VN", { timeZone, hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
   const dateFormat = new Intl.DateTimeFormat("vi-VN", { timeZone, day: "2-digit", month: "2-digit", year: "numeric" });
   const shortClock = new Intl.DateTimeFormat("vi-VN", { timeZone, hour: "2-digit", minute: "2-digit", hour12: false });
+  // Tên trạm cho người đọc: không ghi mã mạch "ESP32_01" mà ghi "Trạm 01" ("VIRTUAL_02" → "Trạm ảo 02").
+  // Mã thiết bị chỉ hiện ở chỗ quản trị ghi rõ "Mã thiết bị".
+  function stationCode(id) {
+    const text = String(id ?? "").trim();
+    const board = /^ESP32[\s_-]*0*(\d+)$/i.exec(text);
+    if (board) return `Trạm ${board[1].padStart(2, "0")}`;
+    const virtual = /^VIRTUAL[\s_-]*0*(\d+)$/i.exec(text);
+    if (virtual) return `Trạm ảo ${virtual[1].padStart(2, "0")}`;
+    return text;
+  }
+  function namedStation(name, id) {
+    const text = String(name ?? "").trim();
+    const unnamed = !text || text.toUpperCase() === String(id ?? "").trim().toUpperCase() || /^ESP32[\s_-]*\d+$/i.test(text);
+    return unnamed ? stationCode(id) : text;
+  }
+  const stationName = (device) => namedStation(device?.name, device?.device_id);
+  const readingStation = (reading) => namedStation(reading?.device_name, reading?.device_id);
   function todayIsoDate() {
     const parts = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
     const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
@@ -302,7 +319,7 @@
     }
     const diag = evaluateHardware(device);
     strip.hidden = false;
-    const label = node("span", "hw-strip-label", `Phần cứng ESP32 (${diag.okCount}/${diag.totalCount} ổn):`);
+    const label = node("span", "hw-strip-label", `Phần cứng trạm (${diag.okCount}/${diag.totalCount} ổn):`);
     const chips = diag.components.map((item) => {
       const chip = node("button", `hw-chip ${item.status}`, `${item.short || item.name}: ${item.badge}`);
       chip.type = "button";
@@ -317,8 +334,8 @@
     if (!device) return;
     const diag = evaluateHardware(device);
     const hw = device.hardware || {};
-    $("detail-dialog-title").textContent = device.name || device.device_id;
-    $("detail-dialog-id").textContent = `Mã thiết bị: ${device.device_id}${device.is_virtual ? " · Trạm mô phỏng" : " · Mạch ESP32 thật"}`;
+    $("detail-dialog-title").textContent = stationName(device);
+    $("detail-dialog-id").textContent = `Mã thiết bị: ${device.device_id}${device.is_virtual ? " · Trạm mô phỏng" : " · Trạm đo thật"}`;
     const overall = $("detail-dialog-overall");
     overall.textContent = diag.overallLabel;
     overall.className = `badge-status ${diag.overallLevel}`;
@@ -326,7 +343,7 @@
     const metaItems = [
       ["Kết nối", !device.enabled ? "Đã tạm ngưng" : device.is_online ? "● Đang trực tuyến" : "○ Mất kết nối"],
       ["Báo cáo phần cứng", hw.reported_at ? `${timeText(hw.reported_at)} · ${relativeTime(hw.reported_at)}` : "Chưa có gói chẩn đoán"],
-      ["Uptime ESP32", formatUptime(hw.uptime_s)],
+      ["Thời gian trạm chạy liên tục", formatUptime(hw.uptime_s)],
       ["RAM trống (Heap)", hw.free_heap != null ? `${Math.round(hw.free_heap / 1024)} KB` : "—"],
     ];
     $("detail-dialog-meta").replaceChildren(...metaItems.map(([k, v]) => {
@@ -399,7 +416,7 @@
     }
     const select = $("device-select");
     const options = (publicView ? active : state.devices).map((device) => {
-      const option = node("option", "", `${device.name || device.device_id}${device.enabled ? "" : " · Đã tắt"}`);
+      const option = node("option", "", `${stationName(device)}${device.enabled ? "" : " · Đã tắt"}`);
       option.value = device.device_id;
       return option;
     });
@@ -419,13 +436,13 @@
     }
     if (!$("device-rows")) return;
     if (!state.devices.length) {
-      emptyRow("device-rows", 6, "Bật ESP32 có kết nối MQTT. Thiết bị sẽ tự đăng ký khi gửi dữ liệu.");
+      emptyRow("device-rows", 6, "Bật trạm đo có kết nối MQTT. Trạm sẽ tự đăng ký khi gửi dữ liệu.");
       return;
     }
     const rows = state.devices.map((device) => {
       const row = node("tr");
       const name = node("td");
-      const open = node("button", "text-button device-name", device.name || device.device_id);
+      const open = node("button", "text-button device-name", stationName(device));
       open.type = "button";
       open.addEventListener("click", () => selectDevice(device.device_id, true));
       const idLine = node("span", "device-id", device.device_id);
@@ -447,18 +464,18 @@
       const controls = node("div", "device-actions");
       const detail = node("button", "text-button", "Chi tiết");
       detail.type = "button";
-      detail.setAttribute("aria-label", `Chi tiết phần cứng ${device.name || device.device_id}`);
+      detail.setAttribute("aria-label", `Chi tiết phần cứng ${stationName(device)}`);
       detail.addEventListener("click", () => openDeviceDetailDialog(device.device_id));
       controls.append(detail);
       const edit = node("button", "text-button", "Sửa");
       edit.type = "button";
-      edit.setAttribute("aria-label", `Sửa ${device.name || device.device_id}`);
+      edit.setAttribute("aria-label", `Sửa ${stationName(device)}`);
       edit.addEventListener("click", () => openDeviceDialog(device));
       controls.append(edit);
       if (device.enabled) {
         const disable = node("button", "text-button danger", "Tạm ngưng");
         disable.type = "button";
-        disable.setAttribute("aria-label", `Tạm ngưng ${device.name || device.device_id}`);
+        disable.setAttribute("aria-label", `Tạm ngưng ${stationName(device)}`);
         disable.addEventListener("click", () => disableDevice(device, disable));
         controls.append(disable);
       }
@@ -472,16 +489,16 @@
   function renderStationList() {
     const query = state.search.trim().toLocaleLowerCase("vi");
     const devices = state.devices.filter(device => device.enabled &&
-      `${device.name || ""} ${device.device_id}`.toLocaleLowerCase("vi").includes(query));
+      `${device.name || ""} ${stationName(device)} ${device.device_id}`.toLocaleLowerCase("vi").includes(query));
     $("station-result-count").textContent = String(devices.length);
     const cards = devices.map(device => {
       const level = warning(device.latest);
       const card = node("button", `station-item ${level.level} ${device.is_online ? "" : "offline"} ${device.device_id === state.selectedId ? "selected" : ""}`);
       card.type = "button";
       card.setAttribute("role", "listitem");
-      card.setAttribute("aria-label", `${device.name || device.device_id}, ${device.is_online ? "đang kết nối" : "mất kết nối"}, ${level.label}`);
+      card.setAttribute("aria-label", `${stationName(device)}, ${device.is_online ? "đang kết nối" : "mất kết nối"}, ${level.label}`);
       const top = node("div", "station-item-heading");
-      top.append(node("strong", "", device.name || device.device_id), node("b", "station-number", measure(device.latest?.heat_index, "°")));
+      top.append(node("strong", "", stationName(device)), node("b", "station-number", measure(device.latest?.heat_index, "°")));
       const status = node("div", "station-status-line");
       status.append(node("span", "status-label", device.is_online ? "● Đang kết nối" : "○ Mất kết nối"), node("span", "", trustedPosition(device) ? level.label : "Đang định vị"));
       const metrics = node("div", "station-mini-metrics");
@@ -491,7 +508,7 @@
           node("span", "station-mini-chip", `Độ ẩm ${measure(device.latest.humidity, "%")}`),
         );
       }
-      card.append(top, node("span", "station-caption", `${device.device_id} · ${relativeTime(device.last_seen)}`));
+      card.append(top, node("span", "station-caption", stationCode(device.device_id) !== stationName(device) ? `${stationCode(device.device_id)} · ${relativeTime(device.last_seen)}` : relativeTime(device.last_seen)));
       if (metrics.children.length) card.append(metrics);
       card.append(status);
       card.addEventListener("click", () => {
@@ -518,7 +535,7 @@
   }
 
   function renderReading(device) {
-    if (publicView) window.HeatWatchWeather?.setStation(device, trustedPosition(device));
+    if (publicView) window.HeatWatchWeather?.setStation(device && { ...device, name: stationName(device) }, trustedPosition(device));
     const forecastStation = publicView && $("weather-forecast-station");
     if (forecastStation) {
       const id = device?.device_id || "";
@@ -528,9 +545,9 @@
       }
       state.forecastStationId = id;
       forecastStation.hidden = !id;
-      forecastStation.textContent = id ? (device.name || id) : "";
+      forecastStation.textContent = id ? stationName(device) : "";
     }
-    $("detail-station-name").textContent = device ? device.name || device.device_id : "Chi tiết điểm đo";
+    $("detail-station-name").textContent = device ? stationName(device) : "Chi tiết điểm đo";
     const reading = device?.latest;
     $("temperature").textContent = measure(reading?.temperature);
     $("humidity").textContent = measure(reading?.humidity);
@@ -555,7 +572,7 @@
     if ($("open-selected-detail")) $("open-selected-detail").disabled = !device;
     renderAdminHardwareSummary(device);
     if ($("history-subtitle")) $("history-subtitle").textContent = device
-      ? (publicView ? `Trạm ${device.name || device.device_id} · Diễn biến nhiệt độ và độ ẩm gần đây` : `Điểm đo: ${device.name || device.device_id} · Thời gian Việt Nam (UTC+7)`)
+      ? (publicView ? `${stationName(device)} · Diễn biến nhiệt độ và độ ẩm gần đây` : `Điểm đo: ${stationName(device)} · Thời gian Việt Nam (UTC+7)`)
       : "Dữ liệu của điểm đo đang chọn.";
   }
 
@@ -606,7 +623,7 @@
     const active = state.devices.filter((entry) => entry.enabled);
     const located = active.map((device) => ({ device, position: trustedPosition(device) })).filter((entry) => entry.position);
     const mapMessage = !active.length ? "Chưa có thiết bị đang theo dõi." : !located.length
-      ? "Chưa nhận được vị trí thực từ thiết bị. Bản đồ chưa có ghim ESP32; đang chờ kết quả định vị hợp lệ."
+      ? "Chưa nhận được vị trí thực từ thiết bị. Bản đồ chưa có ghim trạm; đang chờ kết quả định vị hợp lệ."
       : `${located.length}/${active.length} thiết bị có vị trí. Mở ghim để xem nguồn và trạng thái định vị của trạm.`;
     $("map-location-message").textContent = mapMessage;
     $("station-map").setAttribute("aria-label", `Bản đồ vị trí thiết bị. ${mapMessage}`);
@@ -634,7 +651,7 @@
       }
       const pin = node("div", `station-pin ${device.is_online && position.status !== "last_known" ? warning(device.latest).level : "offline"}`);
       const popup = node("div");
-      popup.append(node("div", "popup-title", device.name || device.device_id));
+      popup.append(node("div", "popup-title", stationName(device)));
       popup.append(node("div", "popup-line", device.is_online ? "● Đang kết nối" : "○ Mất kết nối · Số đo gần nhất"));
       popup.append(node("div", `popup-heat ${warning(device.latest).level}`, measure(device.latest?.heat_index, "°C")));
       popup.append(node("div", "popup-line", `Chỉ số nóng bức · ${warning(device.latest).label}`));
@@ -649,7 +666,7 @@
       button.addEventListener("click", () => { void selectDevice(device.device_id, false); state.map?.closePopup(); showStationDetails(); });
       popup.append(button);
       const icon = L.divIcon({ html: pin, className: "", iconSize: [18, 18], iconAnchor: [9, 9] });
-      const title = `${device.name || device.device_id} · ${locationText(device)}`;
+      const title = `${stationName(device)} · ${locationText(device)}`;
       let marker = state.deviceMarkers.get(device.device_id);
       if (marker) {
         marker.setLatLng([position.latitude, position.longitude]).setIcon(icon).setPopupContent(popup);
@@ -1002,9 +1019,7 @@
     const detail = node("div", "alert-detail");
     const heading = node("strong", "", level.label);
     if (isNew) heading.append(node("span", "alert-new-tag", "MỚI"));
-    const stationLabel = reading.device_name && reading.device_name !== reading.device_id
-      ? `${reading.device_name} (${reading.device_id})`
-      : reading.device_id;
+    const stationLabel = readingStation(reading);
     detail.append(heading, node("p", "", `${stationLabel} · Chỉ số nóng bức ${measure(reading.heat_index, " °C")} · Nhiệt độ ${measure(reading.temperature, " °C")} · Độ ẩm ${measure(reading.humidity, " %")}`));
     item.append(node("span", "alert-symbol", level.level === "danger" ? "⚠" : "△"), detail, node("time", "alert-time", timeText(reading.created_at)));
     return item;
@@ -1083,7 +1098,7 @@
       try {
         const level = warning(reading);
         new Notification(`HeatWatch · ${level.label}`, {
-          body: `${reading.device_name || reading.device_id}: Heat Index ${measure(reading.heat_index, " °C")} (${measure(reading.temperature, " °C")}, ${measure(reading.humidity, "%")})`,
+          body: `${readingStation(reading)}: Heat Index ${measure(reading.heat_index, " °C")} (${measure(reading.temperature, " °C")}, ${measure(reading.humidity, "%")})`,
         });
       } catch (_) { /* ignore notification errors */ }
     }
@@ -1356,7 +1371,7 @@
     } finally { $("save-device").disabled = false; }
   }
   async function disableDevice(device, button) {
-    if (!window.confirm(`Tắt điểm đo “${device.name || device.device_id}”? Lịch sử đo được giữ lại. Bạn có thể bật lại trong phần Sửa.`)) return;
+    if (!window.confirm(`Tắt điểm đo “${stationName(device)}”? Lịch sử đo được giữ lại. Bạn có thể bật lại trong phần Sửa.`)) return;
     button.disabled = true;
     try {
       await api(`/api/devices/${encodeURIComponent(device.device_id)}`, { method: "DELETE" });

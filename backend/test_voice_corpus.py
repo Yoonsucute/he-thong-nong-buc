@@ -3,6 +3,7 @@
 Chạy: python -m unittest backend.test_voice_corpus
 Mỗi câu kiểm tra thao tác và các trường quan trọng; câu trả lời luôn phải có chữ.
 """
+import json
 import unittest
 from datetime import datetime
 
@@ -251,12 +252,18 @@ CASES = [
 
 # Câu hỏi về trạm đo: trả lời từ số đo app gửi kèm (ngữ cảnh).
 STATION_CASES = [
-    ("trạm nào nóng nhất", "ESP32_12"),
-    ("chỗ nào nóng nhất", "ESP32_12"),
+    # Gọi trạm theo số ("trạm 12"), không đọc mã mạch "ESP32_12".
+    ("trạm nào nóng nhất", "trạm 12"),
+    ("chỗ nào nóng nhất", "trạm 12"),
+    ("trạm nào mát nhất", "trạm 01"),
     ("có bao nhiêu trạm đang hoạt động", "2"),
     ("mấy trạm đang kết nối", "2"),
     ("trạm ESP32_01 bao nhiêu độ", "33,4"),
     ("nhiệt độ trạm ESP32_13", "30,1"),
+    ("trạm 1 bao nhiêu độ", "Trạm 01: nhiệt độ 33,4"),
+    ("trạm số 12 thế nào", "Trạm 12"),
+    ("nhiệt độ trạm 13", "30,1"),
+    ("trạm 99 bao nhiêu độ", "không thấy trạm 99"),
 ]
 
 
@@ -338,7 +345,19 @@ class VoiceCorpusTests(unittest.TestCase):
             result = va.parse_rules(text, STATIONS)
             if result["action"] != A or needle not in result["reply"]:
                 failures.append(f"{text!r}: {result['action']} / {result['reply']!r} (cần có {needle!r})")
+            if "ESP32" in result["reply"].upper():
+                failures.append(f"{text!r}: còn đọc mã mạch: {result['reply']!r}")
         self.assertFalse(failures, "\n" + "\n".join(failures))
+
+    def test_english_station_answers_use_station_numbers(self):
+        hot = va.parse_rules("which station is hottest", STATIONS)
+        self.assertIn("Station 12", hot["reply"])
+        self.assertNotIn("ESP32", hot["reply"])
+
+    def test_claude_gets_station_names_and_is_told_not_to_read_codes(self):
+        self.assertIn("không đọc mã thiết bị", va.SYSTEM_PROMPT)
+        context = json.loads(va._context_text(STATIONS))
+        self.assertEqual([row["ten"] for row in context["tram_do"]], ["Trạm 01", "Trạm 12", "Trạm 13"])
 
     def test_station_questions_without_data_say_so(self):
         result = va.parse_rules("trạm nào nóng nhất", {"stations": []})

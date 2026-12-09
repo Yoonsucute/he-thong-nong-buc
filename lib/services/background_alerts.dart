@@ -217,7 +217,7 @@ AlertDecision decideNotification({
   }
 
   final top = ranked.first;
-  final name = names[top.deviceId] ?? top.deviceId;
+  final name = names[top.deviceId] ?? stationLabel(top.deviceId);
   final hi = top.heatIndex!.toStringAsFixed(1);
   final others = ranked.length - 1;
   final String title, body;

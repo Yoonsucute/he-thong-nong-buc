@@ -26,7 +26,9 @@ import 'assistant_avatar.dart';
 /// trợ lý nhảy lên rồi trả lời luôn câu đó, không chào.
 ///
 /// Bấm X, chạm vào chỗ trống hoặc nút Quay lại: trợ lý ngừng nói, ngừng nghe,
-/// trả về null.
+/// trả về null. Người dùng đã nói ít nhất một câu (gọi "Xin chào HeatWatch"
+/// cũng tính) mà sau đó im lặng
+/// [assistantIdleClose] thì trợ lý cũng tự tắt như vậy.
 Future<AssistantCommand?> showVoiceAssistant(
   BuildContext context, {
   required Future<AssistantCommand> Function(String text) ask,
@@ -35,6 +37,7 @@ Future<AssistantCommand?> showVoiceAssistant(
   String? greeting,
   String? reminder,
   String? question,
+  bool calledByVoice = false,
 }) async {
   final command = await showGeneralDialog<AssistantCommand>(
     context: context,
@@ -49,6 +52,7 @@ Future<AssistantCommand?> showVoiceAssistant(
       greeting: greeting,
       reminder: reminder,
       question: question,
+      calledByVoice: calledByVoice,
     ),
     // Nền mờ dần như trợ lý của điện thoại.
     transitionBuilder: (context, animation, _, child) => BackdropFilter(
@@ -66,6 +70,10 @@ Future<AssistantCommand?> showVoiceAssistant(
 
 enum _Phase { listening, thinking, speaking, idle }
 
+/// Người dùng đã nói câu đầu tiên mà sau đó im lặng chừng này (tính từ lúc
+/// trợ lý nói xong và bắt đầu nghe) thì trợ lý tự tắt.
+const assistantIdleClose = Duration(seconds: 12);
+
 class VoiceAssistantSheet extends StatefulWidget {
   const VoiceAssistantSheet({
     super.key,
@@ -75,6 +83,7 @@ class VoiceAssistantSheet extends StatefulWidget {
     this.greeting,
     this.reminder,
     this.question,
+    this.calledByVoice = false,
   });
   final Future<AssistantCommand> Function(String text) ask;
   final VoiceIO voice;
@@ -87,6 +96,11 @@ class VoiceAssistantSheet extends StatefulWidget {
 
   /// Câu người dùng nói ngay sau câu gọi: trả lời luôn.
   final String? question;
+
+  /// Mở bằng câu gọi "Xin chào HeatWatch": câu gọi là câu đầu tiên người
+  /// dùng nói, nên im lặng [assistantIdleClose] sau đó là tự tắt. Bấm nút mở
+  /// thì chờ người dùng nói câu đầu.
+  final bool calledByVoice;
 
   /// Hội thoại dùng chung với màn hình chính; null thì trợ lý tự tạo.
   final AssistantConversation? conversation;
@@ -122,6 +136,19 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
   String? _message;
   bool _micUnavailable = false;
   bool _typing = false;
+
+  /// Người dùng đã nói (hoặc gõ) ít nhất một câu trong lần mở này (kể cả
+  /// câu gọi "Xin chào HeatWatch").
+  late bool _spoke = widget.calledByVoice;
+
+  /// Đếm [assistantIdleClose] im lặng sau câu đầu tiên; hết giờ thì tắt.
+  Timer? _idle;
+
+  /// Người dùng bấm "Xong" khi đang nghe: không nghe lại tự động.
+  bool _stoppedByUser = false;
+
+  /// Nghỉ ngắn giữa hai lượt nghe im lặng.
+  Timer? _again;
 
   @override
   void initState() {
@@ -174,6 +201,8 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
 
   @override
   void dispose() {
+    _idle?.cancel();
+    _again?.cancel();
     _chat.removeListener(_scrollToEnd);
     if (widget.conversation == null) _chat.dispose();
     unawaited(widget.voice.stopListening());
@@ -201,6 +230,11 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
     // thì bấm nút hỏi là thử lại được, không phải mở lại app.
     if (!_open) return;
     final s = AppStrings.of(context);
+    _stoppedByUser = false;
+    // Sau câu đầu tiên: bắt đầu đếm giờ im lặng (nghe lại sau một lượt im
+    // lặng thì đếm tiếp, không đếm lại từ đầu).
+    if (_spoke) _idle ??= Timer(assistantIdleClose, _closeIdle);
+    final began = DateTime.now();
     setState(() {
       _phase = _Phase.listening;
       _words = '';
@@ -211,9 +245,16 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
       onWords: (words, done) {
         if (!mounted || _phase != _Phase.listening) return;
         setState(() => _words = words);
+        // Người dùng đang nói: thôi đếm giờ im lặng.
+        if (words.trim().isNotEmpty) _stopIdle();
         if (!done) return;
         _pulse.stop();
         if (words.trim().isEmpty) {
+          if (_idle != null && !_stoppedByUser) {
+            // Còn trong giờ chờ: nghe tiếp, không báo "chưa nghe rõ".
+            unawaited(_listenAgain(began));
+            return;
+          }
           setState(() {
             _phase = _Phase.idle;
             _message = s.voiceNotHeard;
@@ -229,6 +270,12 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
           'permission|not-allowed|not_allowed|service-not-allowed|audio-capture',
           caseSensitive: false,
         ).hasMatch(error);
+        if (!blocked && _idle != null && !_stoppedByUser) {
+          unawaited(_listenAgain(began));
+          return;
+        }
+        // Micro bị chặn: để người dùng đọc lời báo, không tự tắt.
+        _stopIdle();
         setState(() {
           _phase = _Phase.idle;
           _words = '';
@@ -241,6 +288,7 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
       _micUnavailable = false;
     } else {
       _pulse.stop();
+      _stopIdle();
       setState(() {
         _phase = _Phase.idle;
         _micUnavailable = true;
@@ -254,6 +302,8 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
   Future<void> _ask(String text) async {
     final clean = text.trim();
     if (clean.isEmpty || _phase == _Phase.thinking) return;
+    _spoke = true;
+    _stopIdle();
     await widget.voice.stopListening();
     _pulse.stop();
     _typed.clear();
@@ -281,13 +331,7 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
       awaiting: command.awaiting,
       // Giờ đi quá 5 giờ dự báo, hoặc chưa biết nơi đi: nhớ chuyến đi, lượt
       // sau chỉ cần nói giờ (hoặc nơi đang đứng).
-      trip: AssistantCommand.tripAwaiting.contains(command.awaiting)
-          ? {
-              'origin': command.origin,
-              'destination': command.destination,
-              'depart_minutes': '${command.departMinutes}',
-            }
-          : null,
+      trip: command.pendingTrip,
     );
     if (!command.isConversation) {
       Navigator.of(context).pop(command);
@@ -297,7 +341,9 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
     setState(() => _phase = _Phase.speaking);
     await widget.voice.speak(command.reply);
     if (!_open || _phase != _Phase.speaking) return;
-    if (command.awaiting.isNotEmpty && !_micUnavailable) {
+    // Nói xong thì nghe tiếp (người dùng đang gõ chữ thì chỉ nghe khi trợ lý
+    // vừa hỏi lại); im lặng [assistantIdleClose] thì tự tắt.
+    if (!_micUnavailable && (command.awaiting.isNotEmpty || !_typing)) {
       await _listen();
     } else {
       setState(() => _phase = _Phase.idle);
@@ -308,6 +354,8 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
   /// nghe, đang rảnh thì nghe.
   Future<void> _toggleMic() async {
     if (_phase == _Phase.listening) {
+      _stoppedByUser = true;
+      _stopIdle();
       await widget.voice.stopListening();
       return;
     }
@@ -320,6 +368,8 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
 
   /// Nút bàn phím: chuyển sang gõ chữ. Dừng nghe, dừng nói.
   void _showKeyboard() {
+    // Đang gõ chữ: không tự tắt.
+    _stopIdle();
     if (_phase == _Phase.speaking) unawaited(widget.voice.stopSpeaking());
     if (_phase == _Phase.listening) unawaited(widget.voice.stopListening());
     _pulse.stop();
@@ -331,8 +381,34 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
     _typedFocus.requestFocus();
   }
 
+  /// Một lượt nghe vừa xong mà im lặng: nghe lượt mới. Lượt kết thúc quá
+  /// nhanh (máy báo xong ngay) thì nghỉ một chút để không quay vòng liên tục.
+  Future<void> _listenAgain(DateTime began) async {
+    if (DateTime.now().difference(began) < const Duration(seconds: 1)) {
+      final rested = Completer<void>();
+      _again?.cancel();
+      _again = Timer(const Duration(milliseconds: 600), rested.complete);
+      await rested.future;
+    }
+    if (!_open || _phase != _Phase.listening || _idle == null) return;
+    await _listen();
+  }
+
+  void _stopIdle() {
+    _idle?.cancel();
+    _idle = null;
+  }
+
+  /// Hết [assistantIdleClose] mà người dùng không nói gì thêm: tắt trợ lý.
+  void _closeIdle() {
+    _idle = null;
+    if (!_open || _phase != _Phase.listening) return;
+    _close();
+  }
+
   /// Nút X: tắt trợ lý. Ngừng nghe, ngừng nói rồi thu lại.
   void _close() {
+    _stopIdle();
     _pulse.stop();
     _phase = _Phase.idle;
     unawaited(widget.voice.stopListening());

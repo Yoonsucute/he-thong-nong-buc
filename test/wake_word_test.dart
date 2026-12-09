@@ -6,12 +6,16 @@ import 'package:he_thong_nong_buc/services/wake_word.dart';
 
 /// Micro giả: lượt nghe thứ n "nghe" câu thứ n; hết câu thì im lặng.
 class ScriptVoice implements VoiceIO {
-  ScriptVoice(this.script, {this.available = true, this.error});
+  ScriptVoice(this.script, {this.available = true, this.error, this.errors});
   final List<String> script;
-  final bool available;
+  bool available;
   final String? error;
+
+  /// Số lượt nghe đầu tiên bị lỗi [error]; null: lượt nào cũng lỗi.
+  final int? errors;
   int listens = 0;
   int stops = 0;
+  int _heard = 0;
 
   @override
   Future<bool> listen({
@@ -20,9 +24,10 @@ class ScriptVoice implements VoiceIO {
   }) async {
     listens++;
     if (!available) return false;
-    final words = listens <= script.length ? script[listens - 1] : '';
+    final fails = error != null && (errors == null || listens <= errors!);
+    final words = !fails && _heard < script.length ? script[_heard++] : '';
     scheduleMicrotask(() {
-      if (error != null) return onError(error!);
+      if (fails) return onError(error!);
       onWords(words, true);
     });
     return true;
@@ -58,6 +63,33 @@ void main() {
         'hít oát ơi',
         'ờ xin chào HeatWatch',
         'XIN CHÀO HEATWATCH',
+        // "hey HeatWatch" theo cách máy nhận giọng nói hay viết ra.
+        'hey heatwatch',
+        'Hey Heat Watch',
+        'Hey, HeatWatch!',
+        'hey heat-watch',
+        'Hây HeatWatch',
+        'hây hít oát',
+        'Hê HeatWatch',
+        'Hey Hit Watch',
+        'hey hitwatch',
+        'Hey Heath Watch',
+        'hey heat watt',
+        'Hey heats watch',
+        'hey hitch watch',
+        'hey heat what',
+        'Ê HeatWatch',
+        'ê hít oát ơi',
+        // "Xin chào HeatWatch" nghe lệch.
+        'Xin chào Hít Woát',
+        'xin chào hít uốt',
+        'xin chào hít vát',
+        'Xin trào HeatWatch',
+        'Sin chào HeatWatch',
+        'chào hít quát nhé',
+        'alo alo HeatWatch',
+        'hít uốt ơi',
+        'HeatWatch ơi',
       ];
       for (final heard in calls) {
         expect(matchWakePhrase(heard), isNotNull, reason: heard);
@@ -92,6 +124,22 @@ void main() {
         'xin chào các bạn đang xem',
         'watch',
         'heat',
+        // Câu thường có chữ gần giống: không bật trợ lý.
+        'hey',
+        'hey Siri',
+        'ok Google',
+        'hey Google mở bản đồ',
+        'hít thở sâu',
+        'hít đất 20 cái',
+        'xin chào hít',
+        'xem đồng hồ watch',
+        'he he vui quá',
+        'chào buổi sáng',
+        'trời nóng hít không nổi',
+        'apple watch của tôi',
+        'heat index hôm nay bao nhiêu',
+        'chỉ số nóng bức ở Huế',
+        'cho tôi xem cảnh báo',
       ];
       for (final heard in talk) {
         expect(matchWakePhrase(heard), isNull, reason: heard);
@@ -141,15 +189,59 @@ void main() {
     });
 
     testWidgets(
-      'repeated errors (mic blocked, no network) stop after 3 tries',
+      'repeated errors (no network) keep retrying, waiting longer each time',
       (tester) async {
         final voice = ScriptVoice([], error: 'network');
         final wake = WakeWordListener(voice: voice, onWake: (_) {})..start();
-        await tester.pump(const Duration(seconds: 30));
+        // Lỗi lúc 0 s → nghỉ 3 s → lỗi → nghỉ 10 s → lỗi → nghỉ 30 s → lỗi.
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(voice.listens, 1);
+        expect(wake.state.value, WakeListenState.retrying);
+        await tester.pump(const Duration(seconds: 3));
+        expect(voice.listens, 2);
+        await tester.pump(const Duration(seconds: 10));
         expect(voice.listens, 3);
-        expect(wake.running, isFalse);
+        await tester.pump(const Duration(seconds: 29));
+        expect(voice.listens, 3);
+        await tester.pump(const Duration(seconds: 1));
+        expect(voice.listens, 4);
+        // Không bỏ hẳn: vẫn đang chạy, chờ nghe lại.
+        expect(wake.running, isTrue);
+        wake.dispose();
       },
     );
+
+    testWidgets('after an error it listens again and still hears the call', (
+      tester,
+    ) async {
+      final voice = ScriptVoice(
+        ['xin chào HeatWatch'],
+        error: 'network',
+        errors: 1,
+      );
+      final woke = <String>[];
+      final wake = WakeWordListener(voice: voice, onWake: woke.add)..start();
+      await tester.pump(const Duration(seconds: 4));
+      expect(woke, ['']);
+      expect(wake.state.value, WakeListenState.idle);
+    });
+
+    testWidgets('no microphone: state is blocked until started again', (
+      tester,
+    ) async {
+      final voice = ScriptVoice([], available: false);
+      final wake = WakeWordListener(voice: voice, onWake: (_) {})..start();
+      await tester.pump(const Duration(seconds: 1));
+      expect(wake.state.value, WakeListenState.blocked);
+      expect(wake.running, isFalse);
+      // Người dùng cho phép micro rồi bấm "Thử lại".
+      voice.available = true;
+      wake.start();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(wake.state.value, WakeListenState.listening);
+      expect(voice.listens, 2);
+      wake.dispose();
+    });
 
     testWidgets('start twice does not listen twice at the same time', (
       tester,

@@ -91,6 +91,16 @@ class AssistantCommand {
   /// Câu chờ trả lời cần nhớ chuyến đi đang tìm dở.
   static const tripAwaiting = {'departure', 'origin'};
 
+  /// Chuyến đi cần nhớ khi trợ lý hỏi lại giờ đi (quá 5 giờ dự báo) hoặc nơi
+  /// đi (không có GPS): lượt sau người dùng chỉ cần nói giờ hoặc nơi đứng.
+  Map<String, String>? get pendingTrip => tripAwaiting.contains(awaiting)
+      ? {
+          'origin': origin,
+          'destination': destination,
+          'depart_minutes': '$departMinutes',
+        }
+      : null;
+
   static AssistantCommand fromJson(Map<String, dynamic> json) {
     String text(String key) => (json[key] ?? '').toString().trim();
     final action = _actions[text('action')];

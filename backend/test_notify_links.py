@@ -267,7 +267,7 @@ class AlertDeliveryTests(HubCase):
         self.assertTrue(self.run_dispatch())
         sent = self.bots.sent()
         self.assertEqual(sorted((c, chat) for c, chat, _ in sent), [("telegram", "1"), ("zalo", "z")])
-        self.assertTrue(all("CẢNH BÁO HEATWATCH [ESP32_01]" in text for _, _, text in sent))
+        self.assertTrue(all("CẢNH BÁO HEATWATCH [Trạm 01]" in text for _, _, text in sent))
 
     def test_no_alert_below_threshold_or_without_receivers(self):
         self.hub.handle_message("telegram", 1, "A", self.hub.codes.create("telegram", CLIENT))

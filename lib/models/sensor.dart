@@ -34,6 +34,20 @@ String relativeUpdate(DateTime? value, {DateTime? now}) {
 }
 
 // Ngưỡng thống nhất với cấu hình cảnh báo của máy chủ đồ án.
+final _boardCode = RegExp(r'^ESP32[\s_-]*0*(\d+)$', caseSensitive: false);
+final _virtualCode = RegExp(r'^VIRTUAL[\s_-]*0*(\d+)$', caseSensitive: false);
+
+/// Tên hiển thị của trạm đo: không hiện mã mạch "ESP32_01" mà ghi "Trạm 01"
+/// ("VIRTUAL_02" → "Trạm ảo 02"). Tên người quản trị đặt riêng thì giữ nguyên.
+String stationLabel(String nameOrId) {
+  final text = nameOrId.trim();
+  final board = _boardCode.firstMatch(text);
+  if (board != null) return 'Trạm ${board.group(1)!.padLeft(2, '0')}';
+  final virtual = _virtualCode.firstMatch(text);
+  if (virtual != null) return 'Trạm ảo ${virtual.group(1)!.padLeft(2, '0')}';
+  return text;
+}
+
 int warningLevel(double? heatIndex) =>
     heatIndex == null ? -1 : (heatIndex >= 38 ? 2 : (heatIndex >= 32 ? 1 : 0));
 
@@ -86,7 +100,7 @@ class Reading {
 class Station {
   Station.fromJson(Map<String, dynamic> json)
     : id = '${json['device_id'] ?? ''}',
-      name = '${json['name'] ?? json['device_id'] ?? 'Điểm đo'}',
+      name = stationLabel('${json['name'] ?? json['device_id'] ?? 'Điểm đo'}'),
       latitude = number(json['latitude']),
       longitude = number(json['longitude']),
       online = json['is_online'] == true,
@@ -103,11 +117,16 @@ class Station {
           ? Reading.fromJson(Map<String, dynamic>.from(json['latest'] as Map))
           : null;
 
+  /// [id]: mã thiết bị (ESP32_01) để gọi máy chủ; [name]: tên hiển thị
+  /// ("Trạm 01"), không bao giờ là mã mạch.
   final String id, name;
+
+  /// Mã thiết bị viết cho người đọc ("Trạm 01").
+  String get code => stationLabel(id);
   final double? latitude, longitude;
   final bool online, enabled;
 
-  /// Trạm ảo thử nghiệm (ESP32_11..18): không gửi thông báo nền.
+  /// Trạm ảo thử nghiệm (trạm 11..18): không gửi thông báo nền.
   final bool isVirtual;
   final DateTime? lastSeen;
   final String _locationSource;

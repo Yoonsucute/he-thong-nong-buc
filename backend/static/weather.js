@@ -71,7 +71,7 @@ window.HeatWatchWeather = (() => {
     const stEl = $("weather-forecast-station");
     if (!hoursEl || !msgEl) return;
 
-    // Nếu khu vực có trạm ESP32 gần đó và dashboard đã render dự báo LSTM thì giữ nguyên LSTM.
+    // Nếu khu vực có trạm đo gần đó và dashboard đã render dự báo LSTM thì giữ nguyên LSTM.
     if (hasNearbyStation(point) && !hoursEl.hidden && hoursEl.dataset.source === "lstm") {
       return;
     }

@@ -36,7 +36,8 @@ double? computeHeatIndex(double? tempC, double? humidity) {
 
 class LocalWeather {
   LocalWeather.fromJson(Map<String, dynamic> json)
-    : current = CurrentWeather.fromJson(
+    : source = json['source'] as String? ?? 'Open-Meteo',
+      current = CurrentWeather.fromJson(
         json['current'] as Map<String, dynamic>,
       ),
       hourly = (json['hourly'] is List)
@@ -48,6 +49,8 @@ class LocalWeather {
                 .toList()
           : const [];
 
+  /// "Open-Meteo", hoặc "MET Norway" khi Open-Meteo không phản hồi.
+  final String source;
   final CurrentWeather current;
   final List<CurrentWeather> hourly;
 }

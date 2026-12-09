@@ -222,3 +222,261 @@ Hạn chế còn lại do dữ liệu OpenStreetMap, không phải do mã:
 - "Suối Tiên" ra một làng ở Đồng Nai thay vì khu du lịch.
 
 Người dùng vẫn chọn lại được trong danh sách "Chọn đúng địa chỉ". Khi mạng ra nước ngoài quá kém, tuyến vẫn hiện nhưng có thể thiếu dự báo mưa, kèm cảnh báo.
+
+### Lần 5 (08/12/2026, người dùng báo nói mà trợ lý không phản hồi)
+
+Log máy chủ có các yêu cầu đọc câu chào (`/api/tts`), kể cả câu đáp khi gọi "Xin chào HeatWatch", nhưng không có yêu cầu `/api/assistant` nào. Tức là câu lệnh nói sau đó chưa bao giờ được nhận thành chữ.
+
+Cách thử: thay `webkitSpeechRecognition` của trang bằng một bản giả phát sự kiện giống Chrome (`onstart`, kết quả tạm, kết quả cuối, `onend`) và ghi log từng bước. Có thể đặt trước lúc người dùng bắt đầu nói.
+
+| # | Thao tác | Kết quả | Nguyên nhân và cách sửa |
+|---|---|---|---|
+| 1 | "xin chào HeatWatch", rồi nói ngay "thời tiết ở Huế thế nào" | Đạt: mở thời tiết Huế | — |
+| 2 | "xin chào HeatWatch", trợ lý chào xong, 2,5 giây sau mới nói | **Lỗi**: micro tự tắt ở giây 2,8, hiện "Chưa nghe rõ, bạn nói lại nhé." và không gửi gì | `pauseFor` 3 giây của `speech_to_text` tính từ lúc bật micro, không phải từ lúc bắt đầu nói. Sửa: chờ người dùng bắt đầu nói tối đa 8 giây (`waitForSpeech`). Nghe được chữ đầu tiên thì đổi sang im 3 giây là xong câu (`changePauseFor`). |
+
+**Thử lại sau khi sửa** (bản web build lại):
+
+- Gọi câu đánh thức rồi nói sau 2,5 giây "thời tiết ở Đà Lạt thế nào": mở thời tiết Đà Lạt. **Đạt.**
+- Bấm nút trợ lý, 5 giây sau mới nói "trạm nào nóng nhất": trợ lý trả lời "Nóng nhất là trạm ESP32_11…". **Đạt.**
+- Im lặng hẳn: sau 8 giây báo "Chưa nghe rõ", không treo. **Đạt.**
+- Câu nói không phải câu gọi rơi vào lúc đang nghe câu gọi thì bị bỏ qua, trợ lý không bật lên. **Đạt.**
+
+Test mới `test/voice_io_test.dart` dùng nền tảng nhận dạng giả và đồng hồ giả. Nếu đặt lại 3 giây như cũ, test trượt đúng chỗ (micro bị tắt trước khi người dùng nói). Flutter 210 test (2 bỏ qua) đạt, `flutter analyze` sạch.
+
+Vẫn cần thử bằng giọng thật: nói vào micro trên Chrome, sau khi tải lại trang (Ctrl+F5) để lấy bản mới.
+
+### Lần 6 (08/12/2026, trò chuyện liên tục, chỉ còn nút X)
+
+Yêu cầu: trợ lý làm xong một việc (mở bản đồ, xem thời tiết, tìm đường) thì người dùng nói tiếp luôn, không phải bấm lại trợ lý. Màn hình chỉ còn một khung nhỏ ở giữa dưới cùng, có nút X. Bấm X mới tắt trợ lý.
+
+Cách làm:
+
+- Lệnh làm xong, khung lớn đóng lại. Thay vào đó là khung nhỏ: một dòng chữ (trợ lý vừa nói gì, hoặc người dùng đang nói gì) và nút X có vòng sáng khi đang nghe.
+- Trợ lý tự nghe tiếp sau khi đọc xong câu trả lời. Im lặng thì nghe tiếp, không làm phiền.
+- Câu hỏi tiếp của lệnh ("Bạn muốn bắt đầu dẫn đường không?") cũng hỏi ở khung nhỏ, nên bản đồ và tuyến đường vẫn hiện.
+- Khi app đọc chen vào lúc đang nghe (câu dẫn đường, báo lỗi), micro tắt trước và phần nghe dở bị bỏ, để app không tự nghe giọng của mình.
+- Chạm vào dòng chữ thì mở khung lớn, xem lại cả cuộc trò chuyện.
+- Bấm X: thôi nghe, thôi đọc, câu gọi "Xin chào HeatWatch" nghe lại như trước. App chuyển xuống nền thì trợ lý cũng tắt.
+- Micro lỗi 3 lần liền thì tự tắt và báo micro bị chặn, không lặp mãi.
+- Đang ở khung nhỏ mà nói "Xin chào HeatWatch" thì trợ lý đáp "Mình đây!". Có câu hỏi kèm theo thì chỉ hỏi phần sau câu gọi.
+
+Thử trên Chrome (bản build mới, dùng micro giả như Lần 5):
+
+| # | Thao tác | Kết quả |
+|---|---|---|
+| 1 | Bấm trợ lý, nói "mở bản đồ" | Mở tab Bản đồ. Khung lớn đóng, khung nhỏ hiện "Mở bản đồ trạm đo." và nút X. **Đạt** |
+| 2 | Không bấm gì, nói "có cảnh báo gì không" | Mở tab Cảnh báo. Khung nhỏ hiện "Mở danh sách cảnh báo." và dòng "Đang nghe, bạn cứ nói tiếp…". **Đạt** |
+| 3 | Im lặng | Micro nghe 8 giây rồi tự nghe lượt mới, trợ lý không nói gì. **Đạt** |
+| 4 | Bấm X | Khung nhỏ biến mất, nút trợ lý hiện lại, câu gọi nghe lại ngay. **Đạt** |
+
+Test:
+
+- Sửa 11 test cũ cho khớp cách mới: không còn snackbar, câu hỏi tiếp không mở lại khung lớn, nói tiếp không cần bấm.
+- Thêm nhóm "live conversation (small bar with X)" gồm 6 test: nói tiếp không bấm, câu trả lời vẫn đọc được khi nghe tiếp, X tắt micro, im lặng không làm tắt, gọi lại "Xin chào HeatWatch" khi đang trò chuyện, câu gọi hoạt động lại sau X.
+- Flutter 216 test (2 bỏ qua) đạt, `flutter analyze` sạch.
+
+Vẫn cần thử bằng giọng thật trên điện thoại. Loa đọc to có thể lọt vào micro, nên cần xem trong thực tế trợ lý có tự nghe giọng của mình không.
+
+### Lần 7 (08/12/2026, hỏi thời tiết mà trợ lý "chưa hiểu")
+
+Người dùng nói "thời tiết Thủ Dầu Một thế nào". Micro nhận thành **"thời Thủ Dầu Một thế nào"** (mất chữ "tiết"), và trợ lý đáp "Mình chưa hiểu".
+
+| # | Câu nghe được | Trước khi sửa | Sau khi sửa |
+|---|---|---|---|
+| 1 | thời Thủ Dầu Một thế nào | chưa hiểu | thời tiết ở Thủ Dầu Một |
+| 2 | thời tiếc ở Huế | chưa hiểu | thời tiết ở Huế |
+| 3 | Thủ Dầu Một thế nào / Đà Lạt ra sao / hôm nay Cần Thơ thế nào | chưa hiểu | thời tiết ở nơi đó |
+| 4 | Bình Thới có mưa không | thời tiết ở "Bình" (mất chữ "Thới") | thời tiết ở Bình Thới |
+| 5 | thôi dẫn đường / thời gian đi Huế bao lâu / bạn thế nào | — | vẫn không bị hiểu là hỏi thời tiết |
+
+Nguyên nhân và cách sửa (`backend/voice_assistant.py`):
+
+- Chỉ nhận ra câu hỏi thời tiết khi có đủ chữ "thời tiết". Giờ nhận cả "thời" đứng một mình và "thời tiếc/tiệc/tiếp". Trừ các cụm "thời gian", "thời điểm", "thời hạn"…
+- Hỏi ngắn "<tên nơi> thế nào / ra sao" giờ được hiểu là hỏi thời tiết ở nơi đó.
+- Chữ "thoi" và "tiet" nằm trong danh sách từ thừa, nên tên nơi có chữ "Thới" bị cắt. Giờ chỉ bỏ đúng chữ có dấu "thời", "tiết".
+
+Thử trên Chrome bằng micro giả, nói đúng câu "thời Thủ Dầu Một thế nào": trợ lý đáp "Đang xem thời tiết ở Thủ Dầu Một." và mở thời tiết Thủ Dầu Một.
+
+Lần đầu thử, thẻ thời tiết báo "Máy chủ phản hồi quá lâu": `/api/weather` trả 503 sau 30 giây vì mạng ra Open-Meteo chập chờn. Thử lại thì chỉ mất 0,5 giây.
+
+Backend 254 test đạt, có 3 test mới cho các câu trên.
+
+### Lần 8 (08/12/2026, nguồn thời tiết dự phòng và số liệu mới khi hỏi)
+
+**Nguồn dự phòng MET Norway** (`backend/weather.py`). Máy chủ hỏi Open-Meteo trước, chờ tối đa 13 giây. Không được thì lấy MET Norway (api.met.no: miễn phí, không cần khóa, chờ tối đa 12 giây). Tổng cộng vẫn dưới 30 giây app chờ.
+
+- Ký hiệu thời tiết của MET được đổi sang cùng bảng mô tả tiếng Việt.
+- MET không có xác suất mưa cho Việt Nam, nên ô "Khả năng mưa" để trống, không bịa số.
+- Dòng tiêu đề ghi "Thời tiết hiện tại từ MET Norway", để người dùng biết đang xem nguồn nào.
+- `/api/environment` cũng dùng chung bản dự phòng.
+
+Thử thật: trỏ Open-Meteo vào cổng đóng.
+
+| Nơi | Kết quả | Thời gian |
+|---|---|---|
+| Thủ Dầu Một | MET Norway, 32,2 °C, mây rải rác, 12 giờ dự báo | 9,5 giây |
+| Huế | MET Norway, 31,5 °C, ít mây | 9,4 giây |
+
+Hai nguồn cùng hỏng thì máy chủ trả 503 kèm câu báo rõ.
+
+**Hỏi lúc nào lấy số lúc đó** (người dùng yêu cầu: không trả lời bằng số liệu cũ).
+
+- Trước đây máy chủ dùng lại số đã lưu tới 10 phút. Nếu lần tải mới bị lỗi, trợ lý có thể đọc số cũ đang hiện trên màn hình.
+- Giờ khi hỏi trợ lý, chọn nơi, bấm "Dùng vị trí của tôi" hoặc bấm làm mới, app gửi `fresh=1`. Máy chủ lấy số mới, chỉ dùng lại kết quả vừa tải trong 1 phút.
+- Lần tải mới bị lỗi thì trợ lý báo lỗi, không đọc số cũ.
+- Câu đọc có thêm giờ của số liệu: giờ trạm ESP32 vừa đo, hoặc giờ hiện tại của Open-Meteo/MET.
+- Đã kiểm tra lại phần chọn trạm: hỏi một nơi thì chỉ dùng trạm ESP32 cách nơi đó tối đa 3 km. Không có trạm gần thì dùng Open-Meteo đúng tọa độ nơi đó.
+
+Thử trên Chrome lúc 12:55, nói "thời tiết ở Huế thế nào":
+
+- App gửi `/api/weather?point=16.55,107.69&fresh=1`.
+- Trợ lý đọc: "Ở Thành phố Huế bây giờ ít mây, 31 độ, độ ẩm 66%, chỉ số nóng bức 36 độ. Khả năng mưa 2%. Số liệu lúc 12:45." **Đạt.**
+
+Test:
+
+- Backend thêm 6 test cho MET Norway và `fresh`. Toàn bộ backend đạt.
+- Flutter 216 test (2 bỏ qua) đạt. Test hỏi thời tiết bằng giọng giờ kiểm tra thêm `fresh=1` và "Số liệu lúc".
+
+### Lần 9 (08/12/2026 13:00, "sao lại mưa phùn?")
+
+Lúc 13:00, vị trí GPS ở Bình Dương (11,18; 106,67): thẻ thời tiết hiện **"Mưa phùn nhẹ"**, trợ lý cũng đọc "bây giờ mưa phùn nhẹ".
+
+Kiểm tra số liệu gốc của Open-Meteo cùng giờ: `weather_code` 51 (drizzle), lượng mưa 0,05 mm, mây 95%. Các trạm ESP32 ở Thủ Dầu Một đều báo `rain_detected = false`.
+
+Nguyên nhân:
+
+1. App dịch thẳng mã 51 "drizzle" thành "mưa phùn". Mưa phùn là kiểu mưa mùa đông miền Bắc. "Drizzle" của mô hình ở vùng nhiệt đới thực chất là mưa rất nhỏ.
+2. Lượng mưa 0,05 mm gần như là không mưa, nhưng vẫn hiện thành mưa.
+
+Cách sửa:
+
+- `backend/weather.py`: bỏ hẳn chữ "phùn". Các mã đổi tên theo cách nói của bản tin thời tiết Việt Nam: 51 "Mưa rất nhỏ", 53 và 61 "Mưa nhỏ", 55 "Mưa nhỏ kéo dài".
+- Máy chủ lấy thêm `precipitation` (tổng lượng mưa, gồm cả mưa rào). Mã mưa nhẹ mà lượng mưa dưới 0,1 mm thì hiện "Nhiều mây, có thể mưa rất nhỏ" với biểu tượng mây.
+- App (`skyNow` trong `lib/widgets/weather_panel.dart`): có trạm ESP32 đang kết nối trong vòng 3 km thì cảm biến mưa của trạm thắng mô hình.
+  - Mô hình báo mưa, trạm không thấy mưa: "Nhiều mây, trạm đo gần đó không thấy mưa".
+  - Trạm thấy mưa mà mô hình không báo: "Đang mưa (trạm đo gần đó)".
+  - Câu trợ lý đọc dùng cùng cách gọi.
+
+Thử lại `/api/weather?point=11.18,106.67&fresh=1` lúc 13:0x:
+
+- Hiện tại: "Nhiều mây, có thể mưa rất nhỏ" (0,05 mm), biểu tượng mây.
+- Dự báo: 15:00 "Mưa nhỏ" (0,5 mm), 16:00 "Mưa rất nhỏ" (0,1 mm).
+
+Test:
+
+- Backend thêm test mưa vết, và kiểm tra bảng mô tả không còn chữ "phùn". Toàn bộ backend đạt.
+- Flutter thêm 3 test cho `skyNow`. Tổng 219 test (2 bỏ qua) đạt.
+
+### Lần 10 (09/12/2026, câu gọi "Xin chào HeatWatch" cả khi ẩn app)
+
+Yêu cầu: chỉ khi nói "Xin chào HeatWatch" thì trợ lý mới bật lên, không cần bấm, kể cả lúc không mở app. Câu nói khác không làm trợ lý hiện lên.
+
+Trước đây câu gọi có 3 giới hạn:
+
+1. Chỉ nghe khi app đang mở trên màn hình.
+2. Micro bị chặn hoặc lỗi 3 lần liên tiếp thì thôi nghe luôn, người dùng không biết.
+3. Dùng bộ nhận giọng của Google: cần mạng, tốn pin, có máy kêu "bíp" mỗi lần nghe.
+
+Cách sửa:
+
+- Thêm chế độ "Nghe offline, cả khi ẩn app" trong Cài đặt (chỉ có trên Android).
+  - Lần đầu bật, app tải bộ nhận giọng Vosk tiếng Việt (`vosk-model-small-vn-0.4`, 34 MB) và hiện thanh tiến độ.
+  - App chạy dịch vụ nền loại micro (`WakeWordService.kt`), có thông báo "HeatWatch đang chờ câu gọi" với nút "Tắt".
+  - Vosk chỉ được dùng một bộ từ nhỏ, gồm các từ của câu gọi và khoảng 150 âm tiết hay gặp. `WakeMatcher.kt` mới quyết định có phải câu gọi không.
+  - Câu gọi phải đủ "chào/hey/ê… + HeatWatch" hoặc "HeatWatch ơi". Cách Vosk nghe nhầm chữ HeatWatch ("hít quát", "huyết quý", "hiếu quát"…) vẫn được nhận. "huyết quản" bị loại.
+- Nghe được câu gọi:
+  - Nếu app đang mở thì bật trợ lý ngay. Dịch vụ nhả micro cho trợ lý và nghe lại sau khi đóng trợ lý.
+  - Nếu app đang ẩn hoặc màn hình tắt, mà có quyền "Hiển thị trên ứng dụng khác", thì app tự mở lên, bật sáng màn hình và mở trợ lý.
+  - Nếu không có quyền đó thì hiện thông báo "HeatWatch nghe bạn gọi"; chạm vào là mở trợ lý.
+- Câu gọi trong app (cách cũ) giờ lỗi thì nghe lại sau 3 s, 10 s, 30 s, 60 s, không bỏ hẳn.
+  - Máy chưa cho micro thì nút trợ lý có chấm đỏ, Cài đặt báo lý do và có nút "Thử lại".
+
+Thử trên giả lập Pixel 8a (Android 15). Giả lập không có micro, nên dùng file âm thanh đưa thẳng vào bộ nhận giọng (chỉ có ở bản debug):
+
+| Tình huống | Kết quả |
+|---|---|
+| Bật chế độ lần đầu | Tải bộ nhận giọng khoảng 8 giây, có thanh tiến độ; dịch vụ nền chạy, thông báo hiện |
+| Câu thường "con ngày chơi lắm quá" | Không bật trợ lý |
+| Câu gọi khi app đang mở | Trợ lý bật, nói "Mình đây! Bạn cần gì nào?"; dịch vụ tạm nhả micro |
+| Câu gọi khi app ẩn | App tự mở lên, trợ lý bật |
+| Câu gọi khi màn hình tắt | Màn hình sáng lên, app mở lên trợ lý |
+| Không cho quyền hiển thị trên ứng dụng khác | Hiện thông báo; chạm vào thì mở trợ lý |
+| Bấm "Tắt" trên thông báo | Dịch vụ dừng, công tắc tắt; mở app thì quay về nghe kiểu cũ trong app |
+| Cài lại app rồi mở | Dịch vụ tự chạy lại |
+
+Độ chính xác, thử bằng giọng máy đọc (Piper):
+
+- Câu gọi được nhận khoảng 20/24 lần.
+- 0/78 câu khác bị nhận nhầm.
+- Chưa thử giọng người thật trên điện thoại thật.
+
+Test:
+
+- Kotlin: 3 test JUnit cho `WakeMatcher` (câu gọi, câu không phải câu gọi, bộ từ) đạt.
+- Flutter: thêm 7 test nhóm "wake word offline" và 3 test thử lại/lỗi micro. Tổng 229 test (2 bỏ qua) đạt.
+- Backend: 261 test đạt.
+
+Ghi chú:
+
+- APK debug nặng thêm khoảng 29 MB vì thư viện Vosk cho 3 loại chip.
+- Trong lúc thử, có lần APK cũ (MainActivity cũ) bị đóng gói lại làm mọi kênh plugin lỗi; xóa `build/app` rồi build lại thì hết.
+
+### Lần 11 (09/12/2026, câu gọi trong app và tự tắt sau 12 giây im lặng)
+
+Yêu cầu:
+
+- Đang ở trong app, nói "Xin chào HeatWatch" hoặc "hey HeatWatch" là trợ lý bật lên. Câu khác không bật.
+- Người dùng đã nói câu đầu tiên mà 12 giây sau không nói gì nữa thì trợ lý tự tắt.
+
+Cách làm:
+
+- Trả lời xong, trợ lý nghe tiếp luôn. Khung lớn trước đây chỉ nghe tiếp khi trợ lý vừa hỏi lại.
+- Đếm 12 giây (`assistantIdleClose`) từ lúc trợ lý nói xong và bắt đầu nghe.
+  - Lượt nghe im lặng (Chrome tự dừng sau 8 giây) thì nghe lượt mới, vẫn đếm tiếp, không báo "Chưa nghe rõ".
+  - Người dùng nói thì thôi đếm; trả lời xong thì đếm lại từ đầu.
+  - Đủ 12 giây thì tắt như bấm X: thôi nghe, câu gọi nghe lại.
+  - Áp dụng cho cả khung lớn và khung nhỏ (sau khi làm lệnh như mở bản đồ).
+- Câu gọi tính là câu đầu tiên. Gọi "Xin chào HeatWatch" rồi im lặng thì 12 giây sau lời chào trợ lý tự tắt.
+  - Bấm nút mở trợ lý mà chưa nói gì thì không tự tắt.
+  - Đang gõ chữ bằng bàn phím cũng không tự tắt.
+  - Micro bị chặn thì giữ lời báo, không tự tắt.
+- Câu gọi nhận thêm cách máy nhận giọng hay viết "hey HeatWatch": hey heat watch, hây hít oát, hê HeatWatch, hey heat watt, hey heats watch, xin trào/sin chào HeatWatch, hít uốt ơi…
+
+Thử trên Chrome (bản web build lại, máy chủ Flask thật). Không có người nói vào micro, nên thay bộ nhận giọng của Chrome bằng bản giả: nói câu đã định sẵn vào đúng thời điểm, ghi lại giờ bật/tắt micro.
+
+| # | Người dùng nói | Kết quả | Đạt |
+|---|---|---|---|
+| 1 | "hôm nay trời nóng quá", "mở bản đồ", "hey Siri" | Trợ lý không bật, không đọc gì | ✅ |
+| 2 | "hey HeatWatch" → "trạm nào nóng nhất" → im lặng | Bật, chào "Mình đây!", trả lời "Nóng nhất là trạm ESP32_15, chỉ số nóng bức 37,7 độ", nghe tiếp. Lượt im lặng 8 giây thì nghe lại, không báo lỗi. Tự tắt sau **12,0 giây** (bắt đầu nghe 69,86 s, tắt 81,87 s); câu gọi nghe lại | ✅ |
+| 3 | "Hey Heat Watch" lần nữa | Trợ lý bật lại | ✅ |
+| 4 | "mở bản đồ" → 7 giây sau "có cảnh báo gì không" → im lặng | Mở bản đồ, khung nhỏ nghe tiếp. Câu sau 7 giây vẫn được nhận (mở tab cảnh báo), đếm lại. Khung nhỏ tự tắt sau **12,0 giây** (135,0 s → 147,0 s) | ✅ |
+| 5 | Chỉ "Xin chào HeatWatch" rồi im lặng | Lần đầu: trợ lý đứng chờ mãi với "Chưa nghe rõ" (chưa tính câu gọi là câu đầu). Đã sửa: tự tắt 12,0 giây sau lời chào (21,6 s → 33,6 s) | ✅ sau khi sửa |
+| 6 | Bấm nút trợ lý, không nói gì | Không tự tắt, báo "Chưa nghe rõ" chờ người dùng | ✅ |
+
+Test:
+
+- Flutter thêm: 4 test khung lớn (tự tắt 12 giây, nói trước 12 giây thì đếm lại, chưa nói thì không tắt, đang gõ chữ thì không tắt).
+- Thêm 2 test khung nhỏ, 2 test câu gọi ("hey HeatWatch" rồi tự tắt rồi gọi lại được; chỉ gọi rồi im lặng).
+- Thêm 25 cách nói câu gọi và 15 câu thường không được bật trợ lý.
+- 7 test cũ sửa theo cách mới (trả lời xong thì nghe tiếp, không đứng chờ).
+- Tổng 235 test (2 bỏ qua) đạt, `flutter analyze` sạch.
+
+Vẫn cần thử bằng giọng thật trên Chrome và điện thoại: Chrome trên máy thật có thể tự báo lỗi "no-speech" khi im lặng lâu; app coi đó là lượt im lặng và nghe lại.
+
+Cập nhật 09/12/2026: người dùng chỉ cần câu gọi khi đang mở app, nên **đã gỡ** chế độ nghe khi ẩn app (lần 10): bỏ thư viện Vosk, dịch vụ nền, quyền micro nền và quyền hiển thị trên ứng dụng khác; `MainActivity.kt`, `AndroidManifest.xml`, `build.gradle.kts` trở về như bản đã commit. Câu gọi trong app, thử lại khi lỗi micro và tự tắt 12 giây vẫn giữ. Flutter 227 test (2 bỏ qua) đạt sau khi gỡ. Chưa build lại được APK vì máy không còn JDK của Android Studio.
+
+### Lần 12 (09/12/2026, đổi "ESP32_01" thành "Trạm 01")
+
+Người dùng hiện tên trạm theo số, không ghi mã mạch. Mã thiết bị (device_id) giữ nguyên trong cơ sở dữ liệu, MQTT và API.
+
+| Chỗ kiểm tra | Cách kiểm tra | Kết quả |
+|---|---|---|
+| App: bản đồ, danh sách trạm, tab Cảnh báo | Chrome (bản web build lại), máy chủ thật | Ghim và thẻ ghi "Trạm 01", "Trạm 13", "Trạm 18"; không còn chữ ESP32 |
+| App: các màn hình | `test/station_label_test.dart` (trạm chưa đặt tên, trạm có tên riêng) | Đạt |
+| Trợ lý | Gọi `/api/assistant` trên máy chủ thật | "Nóng nhất là trạm 18…", "Trạm 01: nhiệt độ 32,9 độ…", "The hottest is Station 18…" |
+| Trợ lý: hỏi theo số | `backend/test_voice_corpus.py` ("trạm 1", "trạm số 12", "trạm 99") | Đạt; câu trả lời không bao giờ có "ESP32" |
+| Tin cảnh báo Telegram/Zalo | `backend/test_notify_links.py` | Tiêu đề "CẢNH BÁO HEATWATCH [Trạm 01]" |
+| Website công khai | Chrome, đọc toàn bộ chữ trên trang | Không còn chữ ESP32 (đã sửa thêm dòng tên trạm ở khung dự báo 5 giờ) |
+| Trang quản trị | Đọc mã (cần mật khẩu nên không mở thử) | Tên trạm theo số; riêng ô "Mã thiết bị: ESP32_01" và ô nhập mã giữ mã thật để cấu hình mạch |
+
+Tổng: backend 266 test đạt, Flutter 229 test đạt (2 bỏ qua), `flutter analyze` sạch.

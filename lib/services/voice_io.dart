@@ -19,10 +19,23 @@ abstract class VoiceIO {
 }
 
 class DeviceVoiceIO implements VoiceIO {
-  DeviceVoiceIO._();
+  DeviceVoiceIO._() : _speech = SpeechToText();
   static final instance = DeviceVoiceIO._();
 
-  final _speech = SpeechToText();
+  /// Dùng trong test: bộ nhận dạng riêng, không phải bản dùng chung.
+  @visibleForTesting
+  DeviceVoiceIO.forTest(SpeechToText speech) : _speech = speech;
+
+  /// Chờ người dùng bắt đầu nói tối đa chừng này. Trước đây 3 giây im lặng
+  /// tính từ lúc bật micro: nghe trợ lý chào xong, người dùng mở miệng sau
+  /// 2–3 giây thì micro đã tắt ("Chưa nghe rõ") dù họ đang nói.
+  static const waitForSpeech = Duration(seconds: 8);
+
+  /// Đã nghe thấy chữ: im lặng chừng này coi như nói xong câu.
+  static const pauseAfterWords = Duration(seconds: 3);
+
+  final SpeechToText _speech;
+  bool _heardWords = false;
   FlutterTts? _tts;
   bool? _ready;
   String _lastWords = '';
@@ -62,6 +75,7 @@ class DeviceVoiceIO implements VoiceIO {
     _onError = onError;
     _lastWords = '';
     _finished = false;
+    _heardWords = false;
     try {
       // Lần trước hỏng (micro bị chặn, chưa cấp quyền) thì thử lại: người
       // dùng có thể vừa cho phép micro.
@@ -117,6 +131,15 @@ class DeviceVoiceIO implements VoiceIO {
       onResult: (SpeechRecognitionResult result) {
         if (session != _session) return;
         _lastWords = result.recognizedWords;
+        if (!_heardWords && _lastWords.trim().isNotEmpty) {
+          // Người dùng đã bắt đầu nói: từ giờ im lặng 3 giây là xong câu.
+          _heardWords = true;
+          try {
+            _speech.changePauseFor(pauseAfterWords);
+          } catch (_) {
+            // Lượt nghe vừa kết thúc: không cần đổi nữa.
+          }
+        }
         if (result.finalResult) {
           _live = true;
           _finish();
@@ -130,7 +153,7 @@ class DeviceVoiceIO implements VoiceIO {
         cancelOnError: true,
         listenMode: ListenMode.confirmation,
         listenFor: const Duration(seconds: 20),
-        pauseFor: const Duration(seconds: 3),
+        pauseFor: waitForSpeech,
       ),
     );
   }

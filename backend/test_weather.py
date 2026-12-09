@@ -4,7 +4,8 @@ from unittest.mock import patch
 
 from .app import app
 from .rain_routes import RouteError
-from .weather import normalize_weather
+from . import rain_routes
+from .weather import normalize_met, normalize_weather
 
 
 def upstream_weather():
@@ -25,6 +26,111 @@ def upstream_weather():
             "is_day": [0, 0, 0],
         },
     }
+
+
+def met_weather(start, hours=14, symbol="rainshowers_day"):
+    """Bản tin MET Norway: một mốc mỗi giờ từ giờ UTC [start]."""
+    def entry(i):
+        return {
+            "time": datetime.fromtimestamp(start + i * 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "data": {
+                "instant": {"details": {"air_temperature": 30.0 + i / 10, "relative_humidity": 70.0,
+                                        "ultraviolet_index_clear_sky": 6.5}},
+                "next_1_hours": {"summary": {"symbol_code": symbol if i == 0 else "clearsky_night"},
+                                 "details": {"precipitation_amount": 1.2 if i == 0 else 0.0}},
+            },
+        }
+    return {"geometry": {"coordinates": [106.65, 11.02, 20]},
+            "properties": {"timeseries": [entry(i) for i in range(hours)]}}
+
+
+class MetNorwayFallbackTests(unittest.TestCase):
+    """Open-Meteo không phản hồi thì lấy thời tiết MET Norway (người dùng gặp 08/12/2026)."""
+
+    def fetch(self, open_meteo_fails=True, met_fails=False):
+        calls = []
+        hour = int(datetime.now(timezone.utc).timestamp()) // 3600 * 3600
+
+        def fake(url, *, params=None, provider=None, ttl=600, **kwargs):
+            calls.append((provider, rain_routes._seconds_left()))
+            if provider == "conditions":
+                if open_meteo_fails:
+                    raise RouteError("timeout", 503)
+                return upstream_weather()
+            if provider == "met_norway":
+                if met_fails:
+                    raise RouteError("timeout", 503)
+                self.assertEqual(params, {"lat": "11.02", "lon": "106.65"})
+                return met_weather(hour)
+            raise RouteError("air quality down", 503)
+        return fake, calls
+
+    def test_weather_falls_back_to_met_norway(self):
+        fake, calls = self.fetch()
+        with patch("backend.weather.http_json", side_effect=fake):
+            response = app.test_client().get("/api/weather?point=11.0213,106.6512")
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertEqual(data["source"], "MET Norway")
+        self.assertEqual(data["current"]["temperature"], 30.0)
+        self.assertEqual(data["current"]["humidity"], 70.0)
+        self.assertEqual(data["current"]["icon"], "rain")
+        self.assertEqual(data["current"]["description"], "Mưa rào")
+        self.assertTrue(data["current"]["time"].endswith("+07:00"))
+        self.assertIsNone(data["current"]["rain_probability"])
+        self.assertEqual(len(data["hourly"]), 12)
+        self.assertEqual(data["hourly"][0]["icon"], "night")
+        # Mỗi nguồn có hạn chót riêng, cộng lại vẫn dưới 30 giây app chờ.
+        self.assertEqual([p for p, _ in calls], ["conditions", "met_norway"])
+        self.assertLessEqual(calls[0][1], 13)
+        self.assertLessEqual(calls[1][1], 12)
+
+    def test_asking_now_skips_the_ten_minute_cache(self):
+        ttls = {}
+
+        def fake(url, *, params=None, provider=None, ttl=600, **kwargs):
+            ttls.setdefault(provider, []).append(ttl)
+            return upstream_weather() if provider == "conditions" else {"current": {}}
+        with patch("backend.weather.http_json", side_effect=fake),                 patch("backend.weather.nearby_sensor", return_value=None):
+            client = app.test_client()
+            client.get("/api/weather?point=11.02,106.65")
+            client.get("/api/weather?point=11.02,106.65&fresh=1")
+            client.get("/api/environment?point=11.02,106.65&fresh=1")
+        self.assertEqual(ttls["conditions"], [600, 60, 60])
+        self.assertEqual(ttls["air_quality"], [60])
+
+    def test_open_meteo_working_does_not_call_met_norway(self):
+        fake, calls = self.fetch(open_meteo_fails=False)
+        with patch("backend.weather.http_json", side_effect=fake):
+            data = app.test_client().get("/api/weather?point=11.02,106.65").get_json()
+        self.assertEqual(data["source"], "Open-Meteo")
+        self.assertEqual([p for p, _ in calls], ["conditions"])
+
+    def test_both_sources_down_is_a_clear_503(self):
+        fake, _ = self.fetch(met_fails=True)
+        with patch("backend.weather.http_json", side_effect=fake):
+            response = app.test_client().get("/api/weather?point=11.02,106.65")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.get_json()["code"], "weather_unavailable")
+
+    def test_environment_uses_met_norway_too(self):
+        fake, _ = self.fetch()
+        with patch("backend.weather.http_json", side_effect=fake),                 patch("backend.weather.nearby_sensor", return_value=None):
+            response = app.test_client().get("/api/environment?point=11.02,106.65")
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertEqual(data["source"], "MET Norway")
+        self.assertEqual(data["temperature"], 30.0)
+        self.assertEqual(data["uv_index"], 6.5)
+        self.assertEqual(data["uv_source"], "met_norway")
+
+    def test_stale_or_future_met_forecast_is_rejected(self):
+        hour = 1_800_000_000 // 3600 * 3600
+        with self.assertRaises(ValueError):
+            normalize_met(met_weather(hour - 10 * 3600, hours=4), 106.65, now=hour)
+        # Bản tin bắt đầu ngay giờ tới: dùng mốc đầu làm hiện tại.
+        data = normalize_met(met_weather(hour + 1800, hours=4), 106.65, now=hour)
+        self.assertEqual(data["current"]["temperature"], 30.0)
 
 
 class WeatherTests(unittest.TestCase):
@@ -68,6 +174,22 @@ class WeatherTests(unittest.TestCase):
         result = app.test_client().get("/api/weather?point=10.78,106.7")
         self.assertEqual(result.status_code, 503)
         self.assertEqual(result.get_json()["code"], "weather_unavailable")
+
+    def test_trace_drizzle_is_called_cloudy_not_mua_phun(self):
+        # Người dùng báo 08/12 13:00 ở Bình Dương: Open-Meteo mã 51, mưa 0,05 mm,
+        # app hiện "Mưa phùn nhẹ" trong khi trời không mưa.
+        upstream = upstream_weather()
+        upstream["current"].update({"weather_code": 51, "is_day": 1, "rain": 0.03, "precipitation": 0.05})
+        current = normalize_weather(upstream)["current"]
+        self.assertEqual(current["icon"], "cloudy")
+        self.assertEqual(current["description"], "Nhiều mây, có thể mưa rất nhỏ")
+        self.assertEqual(current["rain_mm"], 0.05)
+        # Có mưa thật (≥ 0,1 mm) thì gọi là mưa rất nhỏ, không còn chữ "phùn".
+        upstream["current"]["precipitation"] = 0.4
+        current = normalize_weather(upstream)["current"]
+        self.assertEqual((current["icon"], current["description"]), ("rain", "Mưa rất nhỏ"))
+        from .weather import CONDITIONS
+        self.assertFalse([d for _, d in CONDITIONS.values() if "phùn" in d])
 
     def test_missing_nearest_hour_does_not_borrow_later_rain_probability(self):
         upstream = upstream_weather()

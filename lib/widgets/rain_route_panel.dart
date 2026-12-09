@@ -852,10 +852,10 @@ class RainRoutePanelState extends State<RainRoutePanel> {
               const SizedBox(height: 6),
               Text(
                 s.isVi
-                    ? 'Theo thời gian tuyến: ESP32 ${_percentage(route.heatSources[RouteHeatSource.esp32], digits: 1)} · '
+                    ? 'Theo thời gian tuyến: trạm đo ${_percentage(route.heatSources[RouteHeatSource.esp32], digits: 1)} · '
                           'LSTM ${_percentage(route.heatSources[RouteHeatSource.lstm], digits: 1)} · '
                           'Open-Meteo ${_percentage(route.heatSources[RouteHeatSource.openMeteo], digits: 1)}'
-                    : 'Route share: ESP32 ${_percentage(route.heatSources[RouteHeatSource.esp32], digits: 1)} · '
+                    : 'Route share: station ${_percentage(route.heatSources[RouteHeatSource.esp32], digits: 1)} · '
                           'LSTM ${_percentage(route.heatSources[RouteHeatSource.lstm], digits: 1)} · '
                           'Open-Meteo ${_percentage(route.heatSources[RouteHeatSource.openMeteo], digits: 1)}',
                 style: TextStyle(fontSize: 11, color: hw.muted),

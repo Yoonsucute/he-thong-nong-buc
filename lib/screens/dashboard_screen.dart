@@ -96,6 +96,28 @@ class _DashboardScreenState extends State<DashboardScreen>
   final _conversation = AssistantConversation();
   bool _assistantOpen = false;
 
+  /// Trò chuyện liên tục ở khung nhỏ: trợ lý làm lệnh xong (mở thời tiết, tìm
+  /// đường…) thì thu nhỏ lại để người dùng xem màn hình, vẫn nghe tiếp; chỉ
+  /// còn nút X nhỏ ở giữa dưới cùng, bấm X mới tắt trợ lý.
+  bool _live = false;
+  int _liveRun = 0;
+  _LivePhase _livePhase = _LivePhase.listening;
+  String _liveText = '';
+  bool _liveListening = false;
+
+  /// App vừa đọc chen vào lúc micro đang nghe (lời dẫn đường…): bỏ chữ của
+  /// lượt nghe đó, kẻo micro nghe lẫn giọng của chính app.
+  bool _liveEcho = false;
+  Timer? _liveRest;
+  Completer<void>? _liveRestDone;
+
+  /// Đếm [assistantIdleClose] người dùng im lặng ở khung nhỏ; hết giờ thì tắt
+  /// trợ lý (câu gọi "Xin chào HeatWatch" nghe lại).
+  Timer? _liveIdle;
+
+  /// Câu app đang đọc (câu mới nhất), để chờ đọc xong rồi mới nghe.
+  Future<void> _speechDone = Future.value();
+
   /// Tiếng người dùng nói với trợ lý lần gần nhất (null: chưa nói). Lời dẫn
   /// đường và câu hỏi tiếp theo dùng tiếng này, không theo ngôn ngữ của app.
   bool? _spokenEnglish;
@@ -107,6 +129,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   WakeWordListener? _wake;
   bool _wakeEnabled = false;
   bool get _wakeAllowed => widget.wakeWord;
+  WakeListenState _wakeState = WakeListenState.idle;
   NavigationSession? _nav;
   NavUpdate? _navUpdate;
   StreamSubscription<UserPosition>? _navSub;
@@ -199,7 +222,9 @@ class _DashboardScreenState extends State<DashboardScreen>
       if (widget.autoRefresh) _connectAlertStream();
       _resumeWake();
     } else {
-      // Chỉ nghe câu gọi khi app đang mở trên màn hình.
+      // App ẩn thì tắt khung trò chuyện nhỏ và thôi nghe câu gọi (micro không
+      // chạy ngầm).
+      if (_live) unawaited(_stopLive(resumeWake: false, quiet: false));
       unawaited(_pauseWake());
     }
   }
@@ -209,10 +234,13 @@ class _DashboardScreenState extends State<DashboardScreen>
     _revision++;
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
+    _liveIdle?.cancel();
     _sseRetryTimer?.cancel();
     _alertSub?.cancel();
     _navSub?.cancel();
     _wake?.dispose();
+    _liveRun++;
+    _endLiveRest();
     if (_tracking) unawaited(_locations.stopTracking());
     _conversation.dispose();
     _stationsSignal.dispose();
@@ -459,14 +487,24 @@ class _DashboardScreenState extends State<DashboardScreen>
     _resumeWake();
   }
 
-  /// Bật lại nghe câu gọi nếu được phép và trợ lý đang tắt.
-  void _resumeWake() {
-    if (!mounted || !_wakeAllowed || !_wakeEnabled || !_active) return;
-    if (_assistantOpen) return;
-    (_wake ??= WakeWordListener(voice: _voice, onWake: _onWakeWord)).start();
+  WakeWordListener _speechWake() {
+    final wake = WakeWordListener(voice: _voice, onWake: _onWakeWord);
+    wake.state.addListener(() {
+      if (mounted) setState(() => _wakeState = wake.state.value);
+    });
+    return wake;
   }
 
-  Future<void> _pauseWake() async => _wake?.stop();
+  /// Bật lại nghe câu gọi nếu được phép, app đang mở và trợ lý đang tắt.
+  void _resumeWake() {
+    if (!mounted || !_wakeAllowed || !_wakeEnabled || !_active) return;
+    if (_assistantOpen || _live) return;
+    (_wake ??= _speechWake()).start();
+  }
+
+  Future<void> _pauseWake() async {
+    await _wake?.stop();
+  }
 
   Future<void> _setWakeWord(bool enabled) async {
     setState(() => _wakeEnabled = enabled);
@@ -478,6 +516,15 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
   }
 
+  /// "Thử lại" khi micro bị chặn: hỏi quyền micro lại và nghe tiếp.
+  void _retryWake() {
+    setState(() => _wakeState = WakeListenState.listening);
+    unawaited(() async {
+      await _wake?.stop();
+      _resumeWake();
+    }());
+  }
+
   /// Nghe được "Xin chào HeatWatch": trợ lý tự bật lên. Nói kèm câu hỏi thì
   /// trả lời luôn, chỉ gọi thì chào ngắn rồi nghe.
   void _onWakeWord(String rest) {
@@ -485,22 +532,20 @@ class _DashboardScreenState extends State<DashboardScreen>
     unawaited(_openVoiceAssistant(wakeQuestion: rest));
   }
 
-  /// Mở trợ lý. [followUp]: trợ lý vừa hỏi (đã đọc xong câu hỏi), mở để nghe
-  /// câu trả lời. [wakeQuestion]: mở bằng câu gọi "Xin chào HeatWatch"; là
+  /// Mở trợ lý. [wakeQuestion]: mở bằng câu gọi "Xin chào HeatWatch"; là
   /// phần nói sau câu gọi (rỗng nếu chỉ gọi).
-  Future<void> _openVoiceAssistant({
-    bool followUp = false,
-    String? wakeQuestion,
-  }) async {
+  Future<void> _openVoiceAssistant({String? wakeQuestion}) async {
     if (_assistantOpen) return;
+    // Đang trò chuyện ở khung nhỏ: mở khung lớn (xem lại cả cuộc trò chuyện).
+    if (_live) await _stopLive(resumeWake: false, quiet: false);
     _assistantOpen = true;
     // Micro dành cho trợ lý: thôi nghe câu gọi.
     await _pauseWake();
-    if (!followUp) await _voice.stopSpeaking();
+    await _voice.stopSpeaking();
     if (!mounted) return;
     _conversation.refresh();
     // Bấm nút thì trợ lý chủ động nói trước: chào, hoặc nhắc lại câu hỏi đang
-    // chờ. Mở để hỏi tiếp ([followUp]) thì câu hỏi vừa được đọc, chỉ cần nghe.
+    // chờ.
     // Chào bằng tiếng người dùng vừa nói (lần đầu: theo ngôn ngữ của app).
     final s = _speech;
     String? greeting, reminder, question;
@@ -510,7 +555,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       } else {
         question = wakeQuestion;
       }
-    } else if (!followUp) {
+    } else {
       final pending = _conversation.awaiting.isNotEmpty
           ? _conversation.turns.lastWhere(
               (t) => !t.fromUser,
@@ -534,6 +579,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       greeting: greeting,
       reminder: reminder,
       question: question,
+      calledByVoice: wakeQuestion != null,
       ask: (text) => _api.assistant(text, context: _assistantContext()),
     );
     _assistantOpen = false;
@@ -541,22 +587,220 @@ class _DashboardScreenState extends State<DashboardScreen>
       _resumeWake();
       return;
     }
-    Future<void> spoken = Future.value();
-    if (command.reply.isNotEmpty) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(command.reply),
-            duration: const Duration(seconds: 4),
-          ),
-        );
-      spoken = _voice.speak(command.reply);
-    }
+    // Làm lệnh rồi trò chuyện tiếp ở khung nhỏ: người dùng thấy màn hình và
+    // nói tiếp luôn, không phải bấm trợ lý lại.
+    _enterLive(command.reply);
+    final spoken = command.reply.isEmpty
+        ? Future<void>.value()
+        : _say(command.reply);
     await _runAssistantCommand(command);
-    // Đọc xong câu trả lời rồi mới nghe câu gọi lại, để micro không nghe
-    // lẫn giọng của app.
-    unawaited(spoken.whenComplete(_resumeWake));
+    await spoken;
+    _runLive();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Trò chuyện liên tục ở khung nhỏ
+  // ---------------------------------------------------------------------------
+
+  /// Mọi câu app đọc đi qua đây. Đang nghe ở khung nhỏ thì tắt micro trước
+  /// (không nghe lẫn giọng app); chữ hiện ở khung nhỏ.
+  Future<void> _say(String text) {
+    if (_live && mounted) {
+      // App đang nói: đếm lại giờ im lặng sau khi nói xong.
+      _stopLiveIdle();
+      if (_liveListening) {
+        _liveEcho = true;
+        unawaited(_voice.stopListening());
+      }
+      setState(() {
+        _liveText = text;
+        _livePhase = _LivePhase.speaking;
+      });
+    }
+    final spoken = _voice.speak(text);
+    _speechDone = spoken;
+    return spoken;
+  }
+
+  /// Chờ app đọc xong mọi câu (kể cả câu vừa chen vào).
+  Future<void> _quiet() async {
+    Future<void> current;
+    do {
+      current = _speechDone;
+      await current;
+    } while (!identical(current, _speechDone));
+  }
+
+  bool _liveOn(int run) =>
+      mounted && _live && run == _liveRun && !_assistantOpen;
+
+  /// Bật khung nhỏ (chưa nghe): câu hỏi tiếp theo của lệnh đang làm (ví dụ
+  /// "Bắt đầu dẫn đường không?") cũng ở khung nhỏ.
+  void _enterLive([String text = '']) {
+    if (!mounted) return;
+    if (!_live) _liveRun++;
+    setState(() {
+      _live = true;
+      _liveText = text;
+      _livePhase = _LivePhase.speaking;
+    });
+  }
+
+  /// Nghe liên tục tới khi người dùng bấm X.
+  void _runLive() {
+    if (!_live || !mounted) return;
+    unawaited(_liveLoop(_liveRun));
+  }
+
+  /// Bấm X (hoặc app ẩn): tắt trợ lý, thôi nghe; [quiet]: thôi đọc luôn.
+  Future<void> _stopLive({bool resumeWake = true, bool quiet = true}) async {
+    if (!_live) return;
+    _liveRun++;
+    _endLiveRest();
+    _stopLiveIdle();
+    if (mounted) {
+      setState(() {
+        _live = false;
+        _liveText = '';
+      });
+    }
+    _liveListening = false;
+    await _voice.stopListening();
+    if (quiet) await _voice.stopSpeaking();
+    if (resumeWake) _resumeWake();
+  }
+
+  Future<void> _liveLoop(int run) async {
+    var errors = 0;
+    while (_liveOn(run)) {
+      await _quiet();
+      if (!_liveOn(run)) return;
+      if (_livePhase != _LivePhase.listening) {
+        setState(() => _livePhase = _LivePhase.listening);
+      }
+      // Bắt đầu đếm giờ im lặng (lượt im lặng trước đó không đếm lại).
+      _liveIdle ??= Timer(assistantIdleClose, () {
+        _liveIdle = null;
+        if (_liveOn(run) && _livePhase == _LivePhase.listening) {
+          unawaited(_stopLive());
+        }
+      });
+      final began = DateTime.now();
+      final heard = await _liveHear(run);
+      if (!_liveOn(run)) return;
+      if (heard != null && heard.trim().isNotEmpty) _stopLiveIdle();
+      if (heard == null) {
+        // Micro hỏng hoặc bị chặn: thử lại vài lần rồi thôi, không lặp mãi.
+        errors++;
+        if (errors >= 3) {
+          await _stopLive();
+          if (mounted) _reportProblem(AppStrings.of(context).voiceMicBlocked);
+          return;
+        }
+        await _restLive(const Duration(seconds: 1));
+        continue;
+      }
+      errors = 0;
+      if (heard.trim().isEmpty) {
+        // Im lặng: nghe tiếp, không làm phiền. Lượt kết thúc quá nhanh (máy
+        // báo xong ngay) thì nghỉ một chút để không quay vòng liên tục.
+        if (DateTime.now().difference(began) < const Duration(seconds: 1)) {
+          await _restLive(const Duration(milliseconds: 600));
+        }
+        continue;
+      }
+      // Đang trò chuyện mà vẫn gọi "Xin chào HeatWatch": chỉ gọi thì đáp lời,
+      // có câu hỏi kèm theo thì hỏi phần sau câu gọi.
+      final rest = matchWakePhrase(heard);
+      if (rest != null && rest.isEmpty) {
+        await _say(_speech.assistantWakeReply);
+        continue;
+      }
+      await _liveAsk((rest ?? heard).trim(), run);
+    }
+  }
+
+  /// Một lượt nghe. Trả về chữ nghe được ('' nếu im lặng hoặc bị bỏ vì app
+  /// vừa đọc chen vào), null nếu micro lỗi.
+  Future<String?> _liveHear(int run) async {
+    final turn = Completer<String?>();
+    _liveEcho = false;
+    _liveListening = true;
+    final started = await _voice.listen(
+      onWords: (words, done) {
+        if (run != _liveRun || turn.isCompleted) return;
+        if (done) {
+          turn.complete(words);
+        } else if (words.trim().isNotEmpty && mounted) {
+          // Người dùng đang nói: thôi đếm giờ im lặng.
+          _stopLiveIdle();
+          setState(() => _liveText = words);
+        }
+      },
+      onError: (_) {
+        if (!turn.isCompleted) turn.complete(null);
+      },
+    );
+    if (!started) {
+      _liveListening = false;
+      if (_liveOn(run)) {
+        await _stopLive();
+        if (mounted) _reportProblem(AppStrings.of(context).voiceUnavailable);
+      }
+      return '';
+    }
+    final words = await turn.future;
+    _liveListening = false;
+    return _liveEcho ? '' : words;
+  }
+
+  Future<void> _liveAsk(String text, int run) async {
+    _conversation.addUser(text);
+    setState(() {
+      _liveText = text;
+      _livePhase = _LivePhase.thinking;
+    });
+    final AssistantCommand command;
+    try {
+      command = await _api.assistant(text, context: _assistantContext());
+    } catch (error) {
+      if (!_liveOn(run)) return;
+      await _say('$error');
+      return;
+    }
+    if (!_liveOn(run)) return;
+    _conversation.addAssistant(
+      command.reply,
+      awaiting: command.awaiting,
+      trip: command.pendingTrip,
+    );
+    final spoken = command.reply.isEmpty
+        ? Future<void>.value()
+        : _say(command.reply);
+    if (!command.isConversation) await _runAssistantCommand(command);
+    await spoken;
+  }
+
+  /// Nghỉ giữa hai lượt nghe; tắt trợ lý thì thôi nghỉ ngay.
+  Future<void> _restLive(Duration duration) {
+    _endLiveRest();
+    final done = _liveRestDone = Completer<void>();
+    _liveRest = Timer(duration, () {
+      if (!done.isCompleted) done.complete();
+    });
+    return done.future;
+  }
+
+  void _stopLiveIdle() {
+    _liveIdle?.cancel();
+    _liveIdle = null;
+  }
+
+  void _endLiveRest() {
+    _liveRest?.cancel();
+    _liveRest = null;
+    final done = _liveRestDone;
+    if (done != null && !done.isCompleted) done.complete();
   }
 
   /// Trợ lý hỏi một câu (đọc lên rồi mở khung để nghe câu trả lời).
@@ -567,9 +811,12 @@ class _DashboardScreenState extends State<DashboardScreen>
   }) async {
     _conversation.addAssistant(question, awaiting: awaiting, trip: trip);
     if (_assistantOpen) return;
-    await _voice.speak(question);
-    if (!mounted || _assistantOpen) return;
-    await _openVoiceAssistant(followUp: true);
+    // Hỏi ở khung nhỏ: người dùng vẫn thấy tuyến đường trên màn hình, chỉ
+    // cần nói câu trả lời.
+    final wasLive = _live;
+    _enterLive(question);
+    await _say(question);
+    if (!wasLive) _runLive();
   }
 
   // ---------------------------------------------------------------------------
@@ -719,7 +966,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
     // Đang trò chuyện thì không chen giọng đọc, thanh dẫn đường vẫn cập nhật.
     if (update.announcements.isNotEmpty && !_assistantOpen) {
-      unawaited(_voice.speak(update.announcements.join(' ')));
+      unawaited(_say(update.announcements.join(' ')));
     }
     if (update.arrived) {
       final s = AppStrings.of(context);
@@ -851,7 +1098,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(problem)));
-    unawaited(_voice.speak(problem));
+    unawaited(_say(problem));
   }
 
   Future<void> _runAssistantCommand(AssistantCommand command) async {
@@ -906,7 +1153,7 @@ class _DashboardScreenState extends State<DashboardScreen>
             // Đi sau: tóm tắt tuyến theo dự báo lúc khởi hành, đến giờ mới dẫn đường.
             final summary = s.navScheduled(route, departure);
             _conversation.addAssistant(summary);
-            await _voice.speak(summary);
+            await _say(summary);
           }
         }
       case AssistantAction.weatherAt:
@@ -921,7 +1168,7 @@ class _DashboardScreenState extends State<DashboardScreen>
         final summary = panel.voiceSummary(english: english);
         if (summary != null) {
           _conversation.addAssistant(summary);
-          await _voice.speak(summary);
+          await _say(summary);
         }
       case AssistantAction.openTab:
         final index = const {
@@ -1155,6 +1402,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                                   api: _api,
                                   wakeWord: _wakeAllowed ? _wakeEnabled : null,
                                   onWakeWordChanged: _setWakeWord,
+                                  wakeState: _wakeState,
+                                  onRetryWake: _retryWake,
                                 )
                               else if (_tab == 1)
                                 _mapSummary(hw, s, online, hot)
@@ -1211,16 +1460,36 @@ class _DashboardScreenState extends State<DashboardScreen>
           ),
         ),
       ),
-      floatingActionButton: FloatingActionButton(
-        key: const ValueKey('voice-assistant'),
-        tooltip: s.voiceTooltip,
-        onPressed: _openVoiceAssistant,
-        shape: const CircleBorder(),
-        backgroundColor: Colors.transparent,
-        foregroundColor: Colors.white,
-        elevation: 6,
-        child: const AssistantAvatar(showMic: true),
-      ),
+      floatingActionButtonLocation: _live
+          ? FloatingActionButtonLocation.centerFloat
+          : FloatingActionButtonLocation.endFloat,
+      floatingActionButton: _live
+          ? _LiveBar(
+              phase: _livePhase,
+              text: _liveText,
+              strings: s,
+              onOpen: _openVoiceAssistant,
+              onClose: () => unawaited(_stopLive()),
+            )
+          : FloatingActionButton(
+              key: const ValueKey('voice-assistant'),
+              tooltip: _wakeEnabled && _wakeState == WakeListenState.blocked
+                  ? s.wakeBlocked
+                  : s.voiceTooltip,
+              onPressed: _openVoiceAssistant,
+              shape: const CircleBorder(),
+              backgroundColor: Colors.transparent,
+              foregroundColor: Colors.white,
+              elevation: 6,
+              // Câu gọi bị chặn micro: dấu micro gạch trên nút trợ lý.
+              child: Badge(
+                key: const ValueKey('wake-blocked-badge'),
+                isLabelVisible:
+                    _wakeEnabled && _wakeState == WakeListenState.blocked,
+                label: const Icon(Icons.mic_off, size: 10, color: Colors.white),
+                child: const AssistantAvatar(showMic: true),
+              ),
+            ),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
           border: Border(top: BorderSide(color: hw.cardBorder)),
@@ -1585,11 +1854,11 @@ class _DashboardScreenState extends State<DashboardScreen>
               ),
             ),
             title: Text(
-              station.id,
+              station.name,
               style: TextStyle(fontWeight: FontWeight.w700, color: hw.ink),
             ),
             subtitle: Text(
-              '${station.name}\n${s.stationLocationDescription(station)}\n${measurement(station.latest?.heatIndex)} · '
+              '${station.code != station.name ? '${station.code}\n' : ''}${s.stationLocationDescription(station)}\n${measurement(station.latest?.heatIndex)} · '
               '${station.hasLocation ? (station.online ? s.stationConnected : s.stationLostSignal) : s.stationAwaitingCoords}',
               style: TextStyle(fontSize: 12, color: hw.muted),
             ),
@@ -1746,6 +2015,114 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   String _stationName(String id) {
     final match = _stations.where((e) => e.id == id);
-    return match.isEmpty ? id : match.first.name;
+    return match.isEmpty ? stationLabel(id) : match.first.name;
+  }
+}
+
+enum _LivePhase { listening, thinking, speaking }
+
+/// Khung trò chuyện thu nhỏ ở giữa dưới cùng: một dòng chữ (đang nghe gì,
+/// trợ lý vừa nói gì; chạm để mở cả cuộc trò chuyện) và nút X tắt trợ lý.
+/// Vòng sáng quanh nút X sáng lên khi đang nghe (không nhấp nháy liên tục,
+/// đỡ tốn pin).
+class _LiveBar extends StatelessWidget {
+  const _LiveBar({
+    required this.phase,
+    required this.text,
+    required this.strings,
+    required this.onOpen,
+    required this.onClose,
+  });
+
+  final _LivePhase phase;
+  final String text;
+  final AppStrings strings;
+  final VoidCallback onOpen;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final hw = HeatWatchColors.of(context);
+    final s = strings;
+    final listening = phase == _LivePhase.listening;
+    // Đang nghe: vẫn giữ câu trợ lý vừa nói (đọc lại được), thêm dòng nhỏ
+    // "Đang nghe…".
+    final caption = switch (phase) {
+      _LivePhase.listening => text.isNotEmpty ? text : s.liveListening,
+      _LivePhase.thinking => text.isNotEmpty ? text : s.voiceThinkingShort,
+      _LivePhase.speaking => text,
+    };
+    final hint = listening && text.isNotEmpty ? s.liveListening : null;
+    return Column(
+      key: const ValueKey('live-assistant'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (caption.isNotEmpty)
+          GestureDetector(
+            key: const ValueKey('live-caption'),
+            onTap: onOpen,
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 340),
+              margin: const EdgeInsets.symmetric(horizontal: 24),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: .72),
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const AssistantAvatar(size: 22),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          caption,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                          ),
+                        ),
+                        if (hint != null)
+                          Text(
+                            hint,
+                            key: const ValueKey('live-hint'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: hw.turquoise, fontSize: 11),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        const SizedBox(height: 10),
+        AnimatedContainer(
+          duration: const Duration(milliseconds: 250),
+          padding: EdgeInsets.all(listening ? 5 : 3),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: hw.turquoise.withValues(alpha: listening ? .55 : .2),
+          ),
+          child: Material(
+            color: Colors.black.withValues(alpha: .75),
+            shape: const CircleBorder(),
+            child: IconButton(
+              key: const ValueKey('live-close'),
+              tooltip: s.liveClose,
+              onPressed: onClose,
+              icon: const Icon(Icons.close, color: Colors.white),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }

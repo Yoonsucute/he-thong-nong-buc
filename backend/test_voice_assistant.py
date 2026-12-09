@@ -55,6 +55,25 @@ class RuleParserTests(unittest.TestCase):
     def test_route_without_destination_asks_back(self):
         self.check("tìm đường", "answer")
 
+    def test_weather_when_the_mic_drops_or_mishears_tiet(self):
+        # Người dùng báo 08/12: micro nghe "thời tiết Thủ Dầu Một" thành "thời Thủ Dầu Một".
+        self.check("thời Thủ Dầu Một thế nào", "weather_at", place="Thủ Dầu Một")
+        self.check("thời tiếc ở Huế", "weather_at", place="Huế")
+        self.check("thời Đà Nẵng có mưa không", "weather_at", place="Đà Nẵng")
+        # "thôi", "thời gian" không phải hỏi thời tiết.
+        self.assertNotEqual(va.parse_rules("thời gian đi Huế bao lâu")["action"], "weather_at")
+        self.assertNotEqual(va.parse_rules("thôi dẫn đường")["action"], "weather_at")
+
+    def test_weather_short_question_with_a_place(self):
+        self.check("Thủ Dầu Một thế nào", "weather_at", place="Thủ Dầu Một")
+        self.check("Đà Lạt ra sao", "weather_at", place="Đà Lạt")
+        self.check("hôm nay Cần Thơ thế nào", "weather_at", place="Cần Thơ")
+        self.assertEqual(va.parse_rules("bạn thế nào")["action"], "answer")
+        self.assertEqual(va.parse_rules("dạo này thế nào")["action"], "answer")
+
+    def test_place_names_with_thoi_are_kept_whole(self):
+        self.check("Bình Thới có mưa không", "weather_at", place="Bình Thới")
+
     def test_weather_at_place_and_here(self):
         self.check("thời tiết ở Đà Lạt thế nào", "weather_at", place="Đà Lạt")
         self.check("hôm nay có nóng không", "weather_at", place="")

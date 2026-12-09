@@ -211,7 +211,7 @@ void main() {
       await tester.ensureVisible(sources);
       await tester.tap(sources);
       await tester.pumpAndSettle();
-      expect(find.textContaining('ESP32 + SHT31'), findsOneWidget);
+      expect(find.textContaining('Trạm đo (SHT31)'), findsOneWidget);
       expect(find.textContaining('Trạm Sân trường'), findsOneWidget);
     },
   );

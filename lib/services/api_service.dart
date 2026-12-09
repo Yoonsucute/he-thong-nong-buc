@@ -108,11 +108,14 @@ class ApiService {
   /// giờ, nên app chờ lâu hơn tổng thời gian đó.
   static const openMeteoTimeout = Duration(seconds: 30);
 
-  Future<LocalWeather> weather(LatLng point) async {
+  /// [fresh]: người dùng vừa hỏi hoặc chọn nơi này, máy chủ lấy số mới
+  /// (không dùng số đã lưu 10 phút).
+  Future<LocalWeather> weather(LatLng point, {bool fresh = false}) async {
     final latitude = point.latitude.toStringAsFixed(2);
     final longitude = point.longitude.toStringAsFixed(2);
     final data = await _get('/api/weather', {
       'point': '$latitude,$longitude',
+      if (fresh) 'fresh': '1',
     }, openMeteoTimeout);
     try {
       return LocalWeather.fromJson(data as Map<String, dynamic>);
@@ -124,11 +127,15 @@ class ApiService {
   Future<Map<String, dynamic>> environment(
     LatLng point, {
     double? heatIndex,
+    bool fresh = false,
   }) async {
     final latitude = point.latitude.toStringAsFixed(2);
     final longitude = point.longitude.toStringAsFixed(2);
     // Cảnh báo UV/nóng bức là cảnh báo chung cho mọi người.
-    final query = <String, String>{'point': '$latitude,$longitude'};
+    final query = <String, String>{
+      'point': '$latitude,$longitude',
+      if (fresh) 'fresh': '1',
+    };
     if (heatIndex != null) {
       query['heat_index'] = heatIndex.toStringAsFixed(1);
     }

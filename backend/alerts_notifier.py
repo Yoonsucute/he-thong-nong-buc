@@ -8,8 +8,10 @@ import urllib.request
 
 try:
     from .notify_links import hub as notify_hub
+    from .station_names import station_label
 except ImportError:
     from notify_links import hub as notify_hub
+    from station_names import station_label
 
 LOCAL_TZ = timezone(timedelta(hours=7))
 LOGGER = logging.getLogger("heatwatch.alerts")
@@ -134,7 +136,7 @@ def build_alert_message(device_id, reading):
     pm25 = reading.get("pm2_5") if reading.get("pm2_5") is not None else reading.get("dust_ug_m3")
     rain = reading.get("rain_detected")
     parts = [
-        f"⚠️ CẢNH BÁO HEATWATCH [{device_id}]",
+        f"⚠️ CẢNH BÁO HEATWATCH [{station_label(device_id)}]",
         f"• Chỉ số nóng bức (HI): {hi} °C (Nhiệt độ: {temp} °C | Độ ẩm: {hum}%)",
     ]
     if uv is not None:

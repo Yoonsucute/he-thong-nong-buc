@@ -304,8 +304,15 @@ class AppStrings {
       ? 'Gọi trợ lý bằng câu "Xin chào HeatWatch"'
       : 'Wake the assistant with "Hey HeatWatch"';
   String get wakeWordSubtitle => isVi
-      ? 'Đang mở app thì nói "Xin chào HeatWatch" là trợ lý tự bật lên và nói chuyện, không cần bấm. Chỉ nghe khi app đang mở trên màn hình.'
-      : 'While the app is open, say "Hey HeatWatch" and the assistant pops up and talks. Listens only while the app is on screen.';
+      ? 'Đang mở app thì nói "Xin chào HeatWatch" hoặc "hey HeatWatch" là trợ lý tự bật lên và nói chuyện, không cần bấm. Câu nói khác không làm trợ lý bật lên. Im lặng 12 giây thì trợ lý tự tắt. Chỉ nghe khi app đang mở trên màn hình.'
+      : 'While the app is open, say "Hey HeatWatch" and the assistant pops up and talks. Anything else is ignored. It turns off after 12 seconds of silence. Listens only while the app is on screen.';
+  String get wakeBlocked => isVi
+      ? 'Đang không nghe được câu gọi: máy chưa cho dùng micro hoặc không có bộ nhận giọng nói. Cho phép micro rồi bấm "Thử lại".'
+      : 'Not listening for the call: microphone not allowed or no speech recogniser. Allow the microphone, then tap Retry.';
+  String get wakeRetrying => isVi
+      ? 'Mất kết nối nhận giọng, app sẽ tự nghe lại.'
+      : 'Speech service unreachable, retrying shortly.';
+  String get wakeRetry => isVi ? 'Thử lại' : 'Retry';
   String get assistantRole => isVi
       ? 'Tìm đường tránh mưa, dẫn đường, xem thời tiết'
       : 'Rain-safe routes, navigation and weather';
@@ -364,6 +371,10 @@ class AppStrings {
   String get voiceDone => isVi ? 'Xong' : 'Done';
   String get voiceThinkingShort => isVi ? 'Đang hiểu…' : 'Thinking…';
   String get voiceKeyboard => isVi ? 'Gõ chữ' : 'Type instead';
+  // Trò chuyện liên tục ở khung nhỏ (sau khi trợ lý làm lệnh).
+  String get liveClose => isVi ? 'Tắt trợ lý' : 'Close the assistant';
+  String get liveListening =>
+      isVi ? 'Đang nghe, bạn cứ nói tiếp…' : 'Listening, go ahead…';
   // Dẫn đường từng bước.
   String get navStart => isVi ? 'Bắt đầu dẫn đường' : 'Start navigation';
   String get navStop => isVi ? 'Dừng' : 'Stop';
@@ -493,8 +504,8 @@ class AppStrings {
   String get noSearchResultsTitle =>
       isVi ? 'Không tìm thấy điểm đo' : 'No Matching Stations';
   String get noStationsMessage => isVi
-      ? 'Bật ESP32 có kết nối MQTT. Thiết bị sẽ tự xuất hiện khi gửi dữ liệu.'
-      : 'Power on an ESP32 connected to MQTT. Stations register automatically.';
+      ? 'Bật trạm đo có kết nối MQTT. Trạm sẽ tự xuất hiện khi gửi dữ liệu.'
+      : 'Power on a station connected to MQTT. Stations register automatically.';
   String get noSearchResultsMessage => isVi
       ? 'Thử tìm bằng tên hoặc mã thiết bị khác.'
       : 'Try another station name or device ID.';
@@ -506,7 +517,7 @@ class AppStrings {
   // Metrics & Status
   String get heatIndexLabel => isVi ? 'Chỉ số nóng bức' : 'Heat Index';
   String get heatIndexCardHeader =>
-      isVi ? 'Chỉ số nóng bức · ESP32' : 'Heat Index · ESP32';
+      isVi ? 'Chỉ số nóng bức · Trạm đo' : 'Heat Index · Station';
   String get temperatureLabel => isVi ? 'Nhiệt độ' : 'Temperature';
   String get humidityLabel => isVi ? 'Độ ẩm' : 'Humidity';
   String get stationOnline => isVi ? 'Đang hoạt động' : 'Online';
@@ -515,7 +526,7 @@ class AppStrings {
       isVi ? 'Chưa có tín hiệu mới' : 'No recent signal';
   String get stationLostSignal => isVi ? 'Mất tín hiệu' : 'Signal lost';
   String get stationAwaitingCoords =>
-      isVi ? 'Chờ tọa độ từ ESP32' : 'Awaiting ESP32 coordinates';
+      isVi ? 'Chờ tọa độ từ trạm' : 'Awaiting station coordinates';
   String get quickViewCachedNotice => isVi
       ? 'Đang hiển thị số đo gần nhất đã lưu.'
       : 'Showing the most recent saved reading.';
@@ -684,9 +695,11 @@ class AppStrings {
   String get statsMax => isVi ? 'Cao nhất' : 'Max';
 
   // Weather tab
-  String get weatherHeader => isVi
-      ? 'Thời tiết hiện tại từ Open-Meteo'
-      : 'Current Weather from Open-Meteo';
+  String get weatherHeader => weatherHeaderFrom('Open-Meteo');
+
+  /// [source]: nguồn máy chủ dùng ("MET Norway" khi Open-Meteo không phản hồi).
+  String weatherHeaderFrom(String source) =>
+      isVi ? 'Thời tiết hiện tại từ $source' : 'Current Weather from $source';
   String get referenceStation =>
       isVi ? 'Điểm đo tham chiếu' : 'Reference Station';
   String get weatherLocationFailed => isVi
@@ -723,7 +736,7 @@ class AppStrings {
   String get forecastCardTitle =>
       isVi ? 'Dự báo nóng bức 5 giờ tới' : '5-Hour Heat Forecast';
   String get forecastCardSubtitle =>
-      isVi ? 'Mô hình LSTM · Số đo ESP32' : 'LSTM Model · ESP32 Telemetry';
+      isVi ? 'Mô hình LSTM · Số đo trạm' : 'LSTM Model · Station data';
   String get loadingForecast =>
       isVi ? 'Đang tải dự báo LSTM…' : 'Loading LSTM forecast…';
   String get noStationForForecast => isVi
@@ -794,8 +807,8 @@ class AppStrings {
       ? 'Màu đoạn đường: xanh nguy cơ thấp, cam cảnh báo, đỏ nguy cơ cao, xám thiếu dữ liệu. Màu lấy mức cao hơn giữa nóng bức và mưa.'
       : 'Segment colors: green low risk, amber caution, red high risk, gray missing data. Color reflects the higher risk of heat or rain.';
   String get routeLegendSourceNote => isVi
-      ? 'Nguồn chỉ số nóng bức: nét liền ESP32, nét chấm LSTM thử nghiệm, nét đứt Open-Meteo. Tuyến đường từ Valhalla/OpenStreetMap; mưa từ Open-Meteo.'
-      : 'Heat sources: solid ESP32, dotted experimental LSTM, dashed Open-Meteo. Routing by Valhalla/OSM; rain by Open-Meteo.';
+      ? 'Nguồn chỉ số nóng bức: nét liền trạm đo, nét chấm LSTM thử nghiệm, nét đứt Open-Meteo. Tuyến đường từ Valhalla/OpenStreetMap; mưa từ Open-Meteo.'
+      : 'Heat sources: solid station, dotted experimental LSTM, dashed Open-Meteo. Routing by Valhalla/OSM; rain by Open-Meteo.';
 
   String routeRiskLabel(RouteRisk risk) => isVi
       ? risk.label
@@ -809,7 +822,7 @@ class AppStrings {
   String routeHeatSourceLabel(RouteHeatSource source) => isVi
       ? source.label
       : switch (source) {
-          RouteHeatSource.esp32 => 'ESP32 + SHT31',
+          RouteHeatSource.esp32 => 'Station (SHT31)',
           RouteHeatSource.lstm => 'LSTM Forecast',
           RouteHeatSource.openMeteo => 'Open-Meteo Estimate',
           RouteHeatSource.unknown => 'No source',

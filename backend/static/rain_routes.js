@@ -107,7 +107,7 @@ window.HeatWatchRainRoutes = (() => {
       const featured = new Set([shortest, recommended, lowestRisk]);
       const colors = { low: "#14785d", moderate: "#c46c13", high: "#c62742", unknown: "#687887" };
       const levels = { low: "Thấp", moderate: "Cảnh báo", high: "Cao", unknown: "Chưa đủ dữ liệu" };
-      const sources = { esp32: "ESP32 + SHT31", lstm: "Dự báo LSTM", open_meteo: "Ước tính từ Open-Meteo" };
+      const sources = { esp32: "Trạm đo (SHT31)", lstm: "Dự báo LSTM", open_meteo: "Ước tính từ Open-Meteo" };
       const display = (value, unit, digits = 0) => Number.isFinite(value) ? value.toFixed(digits) + unit : "—";
       const cardButtons = [];
       function draw(route, label, role, focus) {
@@ -162,7 +162,7 @@ window.HeatWatchRainRoutes = (() => {
             }
           }
           if (bar.children.length) item.append(bar);
-          item.append(make("p", "", "Theo thời gian tuyến: ESP32 " + display(coverage.esp32, "%", 1) + " · LSTM " + display(coverage.lstm, "%", 1) + " · Open-Meteo " + display(coverage.open_meteo, "%", 1)));
+          item.append(make("p", "", "Theo thời gian tuyến: trạm đo " + display(coverage.esp32, "%", 1) + " · LSTM " + display(coverage.lstm, "%", 1) + " · Open-Meteo " + display(coverage.open_meteo, "%", 1)));
           if (!route.heat_complete || !route.weather_complete) item.append(make("p", "", "Bao phủ: nóng bức " + display(route.heat_coverage_percent, "%", 1) + " · mưa " + display(route.weather_coverage_percent, "%", 1)));
           if (data.reasons?.[kind]) item.append(make("p", "route-reason", data.reasons[kind]));
           if (kind !== "recommended" && route === recommended) item.append(make("p", "same-route", "Trùng với tuyến phù hợp nhất"));

@@ -1,13 +1,56 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:he_thong_nong_buc/main.dart';
+import 'package:he_thong_nong_buc/models/sensor.dart';
+import 'package:he_thong_nong_buc/models/weather.dart';
 import 'package:he_thong_nong_buc/services/api_service.dart';
 import 'package:he_thong_nong_buc/services/user_location_service.dart';
+import 'package:he_thong_nong_buc/widgets/weather_panel.dart';
 import 'package:http/testing.dart';
 
 import 'widget_test.dart' as fixtures;
 
 void main() {
+  group('sky now: the nearby ESP32 rain sensor wins', () {
+    CurrentWeather model(String icon, String description) =>
+        CurrentWeather.fromJson({
+          'time': '2026-12-08T13:00+07:00',
+          'icon': icon,
+          'description': description,
+        });
+    Reading station({bool? rain}) => Reading.fromJson({'rain_detected': rain});
+
+    test('model says rain, station sees none: cloudy', () {
+      final sky = skyNow(
+        model('rain', 'Mưa rất nhỏ'),
+        station(rain: false),
+        english: false,
+      );
+      expect(sky.icon, 'cloudy');
+      expect(sky.description, 'Nhiều mây, trạm đo gần đó không thấy mưa');
+    });
+
+    test('station sees rain the model missed', () {
+      final sky = skyNow(
+        model('cloudy', 'Nhiều mây'),
+        station(rain: true),
+        english: false,
+      );
+      expect((sky.icon, sky.description), ('rain', 'Đang mưa (trạm đo gần đó)'));
+    });
+
+    test('no station nearby: keep the model', () {
+      final sky = skyNow(model('rain', 'Mưa nhỏ'), null, english: false);
+      expect((sky.icon, sky.description), ('rain', 'Mưa nhỏ'));
+      final unknown = skyNow(
+        model('rain', 'Mưa nhỏ'),
+        station(),
+        english: false,
+      );
+      expect(unknown.description, 'Mưa nhỏ');
+    });
+  });
+
   for (final size in [const Size(320, 800), const Size(1100, 850)]) {
     testWidgets('weather keeps ESP32 and opt-in GPS separate at ${size.width}px', (
       tester,
@@ -79,7 +122,7 @@ void main() {
       expect(points.last, '10.77,106.70');
       expect(points, isNot(contains('10.76,106.68')));
       expect(
-        find.text('Số đo trực tiếp từ ESP32 · Mưa & môi trường từ Open-Meteo'),
+        find.text('Số đo trực tiếp từ trạm · Mưa & môi trường từ Open-Meteo'),
         findsOneWidget,
       );
       expect(find.text('31.2 °C'), findsOneWidget);

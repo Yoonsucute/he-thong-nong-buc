@@ -408,7 +408,7 @@ def assess_routes(routes, departure):
         stations = list(station_candidates(load_stations(), now, distance))
     except MySQLError:
         stations = []
-        warnings.append("Chưa truy cập được số đo ESP32.")
+        warnings.append("Chưa truy cập được số đo của trạm.")
 
     def forecast(station):
         key = station["device_id"]

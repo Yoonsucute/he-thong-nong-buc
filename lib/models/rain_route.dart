@@ -15,7 +15,7 @@ enum RouteRisk {
 }
 
 enum RouteHeatSource {
-  esp32('esp32', 'ESP32 + SHT31'),
+  esp32('esp32', 'Trạm đo (SHT31)'),
   lstm('lstm', 'Dự báo LSTM'),
   openMeteo('open_meteo', 'Ước tính từ Open-Meteo'),
   unknown('unknown', 'Chưa có nguồn');
