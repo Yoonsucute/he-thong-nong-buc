@@ -1328,6 +1328,9 @@ class _DashboardScreenState extends State<DashboardScreen>
                 child: RefreshIndicator(
                   onRefresh: _load,
                   child: SingleChildScrollView(
+                    // Mỗi tab có thanh cuộn riêng: chuyển tab là mở tab mới từ
+                    // đầu trang, không theo vị trí cuộn của tab cũ.
+                    key: ValueKey('tab-$_tab'),
                     physics: const AlwaysScrollableScrollPhysics(),
                     // Chừa chỗ dưới cùng cho nút trợ lý nổi (56 + lề 16) để
                     // nút không che nội dung cuối trang (thẻ tuyến đường).
@@ -1858,7 +1861,7 @@ class _DashboardScreenState extends State<DashboardScreen>
               style: TextStyle(fontWeight: FontWeight.w700, color: hw.ink),
             ),
             subtitle: Text(
-              '${station.code != station.name ? '${station.code}\n' : ''}${s.stationLocationDescription(station)}\n${measurement(station.latest?.heatIndex)} · '
+              '${station.code != station.name ? '${station.code}\n' : ''}${s.stationLocationDescription(station)}\n${s.heatIndexLabel} ${measurement(station.latest?.heatIndex)} · '
               '${station.hasLocation ? (station.online ? s.stationConnected : s.stationLostSignal) : s.stationAwaitingCoords}',
               style: TextStyle(fontSize: 12, color: hw.muted),
             ),

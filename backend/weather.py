@@ -11,10 +11,12 @@ from flask import Blueprint, current_app, jsonify, request
 try:
     from .rain_routes import RouteError, _budget, coordinate, distance, http_json, number, route_error
     from .alerts_notifier import classify_pm25, classify_uv, health_advisory
+    from .station_names import display_name as station_display_name
     from .ml.ml_service import calculate_heat_index
 except ImportError:
     from rain_routes import RouteError, _budget, coordinate, distance, http_json, number, route_error
     from alerts_notifier import classify_pm25, classify_uv, health_advisory
+    from station_names import display_name as station_display_name
     from ml.ml_service import calculate_heat_index
 
 weather_api = Blueprint("weather", __name__)
@@ -235,7 +237,8 @@ def nearby_sensor(latitude, longitude):
             continue
         km = distance((latitude, longitude), (lat, lon))
         if km <= SENSOR_RADIUS_KM and (best is None or km < best["distance_km"]):
-            best = {"station_id": station["device_id"], "station_name": station.get("name"),
+            best = {"station_id": station["device_id"],
+                    "station_name": station_display_name(station.get("name"), station["device_id"]),
                     "distance_km": round(km, 2), "measured_at": reading["created_at"],
                     "uv_index": reading.get("uv_index"), "rain_detected": reading.get("rain_detected"),
                     "dust_ug_m3": reading.get("dust_ug_m3")}

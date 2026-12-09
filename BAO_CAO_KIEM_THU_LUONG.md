@@ -480,3 +480,19 @@ Người dùng hiện tên trạm theo số, không ghi mã mạch. Mã thiết 
 | Trang quản trị | Đọc mã (cần mật khẩu nên không mở thử) | Tên trạm theo số; riêng ô "Mã thiết bị: ESP32_01" và ô nhập mã giữ mã thật để cấu hình mạch |
 
 Tổng: backend 266 test đạt, Flutter 229 test đạt (2 bỏ qua), `flutter analyze` sạch.
+
+### Lần 13 (09/12/2026, dò lỗi app trên Chrome)
+
+Chạy bản web của app với máy chủ thật, đi qua 4 tab, màn chi tiết trạm và chế độ tiếng Anh.
+
+| Lỗi tìm thấy | Nguyên nhân | Đã sửa |
+|---|---|---|
+| Dòng trên ghi "trạm đo gần đó không thấy mưa" nhưng thẻ Môi trường ghi "Có mưa · Đang mưa tại chỗ" | Thẻ coi lượng mưa mô hình (0,25 mm) là đang mưa, bỏ qua cảm biến mưa của trạm | Có cảm biến của trạm thì theo cảm biến |
+| Thẻ Môi trường ghi "đo tại trạm ESP32_13" | Máy chủ gửi tên trạm là mã mạch | Máy chủ và app đều đổi thành "Trạm 13" |
+| Tiếng Anh vẫn hiện "UV TẠI TRẠM", "BỤI MỊN PM2.5", "UV Thấp" và lời khuyên tiếng Việt | Nhãn viết cứng; nhãn và lời khuyên của máy chủ chỉ có tiếng Việt | App tự dịch theo mức (UV, bụi mịn, nóng bức, mưa) |
+| Cuộn tab Bản đồ xuống cuối rồi mở Cài đặt hoặc Cảnh báo thì trang mở ở giữa/cuối, phần đầu bị khuất | Bốn tab dùng chung một thanh cuộn | Mỗi tab một thanh cuộn, mở ra từ đầu trang |
+| Danh sách trạm ghi "36.5 °C", ghim bản đồ cùng trạm ghi "33.3 °C" | Danh sách là chỉ số nóng bức, ghim là nhiệt độ, không ghi rõ | Danh sách ghi "Chỉ số nóng bức 36.5 °C" |
+
+Kiểm tra: `test/environment_card_test.dart` (5 test; test chuyển tab chạy thử với mã cũ thì báo lỗi). Flutter 234 test đạt (2 bỏ qua), backend 266 test đạt, `flutter analyze` sạch. Xem lại trên Chrome: thẻ ghi "No rain" khớp dòng trên, tiếng Anh đủ, chuyển tab mở từ đầu trang.
+
+Chưa sửa (nhỏ): app ghi số thập phân bằng dấu chấm ("32.6 °C") trong khi trợ lý đọc dấu phẩy; ở chế độ tiếng Anh tên trạm vẫn là "Trạm 01"; nhật ký cảnh báo ghi một dòng mỗi 10 giây khi trạm còn vượt ngưỡng nên dài và lặp.

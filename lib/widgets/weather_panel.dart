@@ -1155,19 +1155,27 @@ class WeatherPanelState extends State<WeatherPanel> {
         ? Map<String, dynamic>.from(env['uv'] as Map)
         : const <String, dynamic>{};
     final uvLevel = uvMap['level']?.toString() ?? 'unknown';
-    final uvLabel = uvMap['label']?.toString() ?? '—';
+    // Máy chủ chỉ viết nhãn tiếng Việt: tiếng Anh thì dịch theo mức.
+    final uvLabel = s.isVi
+        ? uvMap['label']?.toString() ?? '—'
+        : englishUvLabel(uvLevel);
 
     final pm25 = env['pm2_5'];
     final airMap = env['air_quality'] is Map
         ? Map<String, dynamic>.from(env['air_quality'] as Map)
         : const <String, dynamic>{};
     final airLevel = airMap['level']?.toString() ?? 'unknown';
-    final airLabel = airMap['label']?.toString() ?? '—';
+    final airLabel = s.isVi
+        ? airMap['label']?.toString() ?? '—'
+        : englishAirLabel(airLevel);
 
     final rainMm = env['rain_mm'];
     final rainProb = env['rain_probability'];
-    final isRainingNow =
-        (rainMm is num && rainMm > 0.1) || env['is_raining'] == true;
+    // Cảm biến mưa của trạm gần đó là số đo thật: có nó thì theo nó, không
+    // để lượng mưa mô hình (Open-Meteo) nói "có mưa" khi trạm thấy khô.
+    final isRainingNow = env['rain_source'] == 'esp32'
+        ? env['is_raining'] == true
+        : (rainMm is num && rainMm > 0.1) || env['is_raining'] == true;
     final rainBadgeText = isRainingNow
         ? (s.isVi ? 'Đang mưa tại chỗ' : 'Raining now')
         : (s.isVi
@@ -1180,7 +1188,18 @@ class WeatherPanelState extends State<WeatherPanel> {
         ? Map<String, dynamic>.from(env['advisory'] as Map)
         : const <String, dynamic>{};
     final overallLevel = advisory['overall_level']?.toString() ?? 'normal';
-    final recs = (advisory['recommendations'] is List)
+    final recs = !s.isVi
+        ? englishAdvice(
+            uvIndex: uv is num ? uv : null,
+            uvLevel: uvLevel,
+            heatIndex: env['heat_index'] is num
+                ? env['heat_index'] as num
+                : null,
+            pm25: pm25 is num ? pm25 : null,
+            airLevel: airLevel,
+            raining: advisory['is_raining'] == true,
+          )
+        : (advisory['recommendations'] is List)
         ? (advisory['recommendations'] as List).map((e) => '$e').toList()
         : const <String>[];
 
@@ -1213,16 +1232,18 @@ class WeatherPanelState extends State<WeatherPanel> {
         ? null
         : s.isVi
         ? '${uvFromStation && rainFromStation ? 'UV và mưa' : (uvFromStation ? 'UV' : 'Mưa')} '
-              'đo tại trạm ${sensor['station_name'] ?? sensor['station_id']} '
+              'đo tại ${stationLabel('${sensor['station_name'] ?? sensor['station_id']}')} '
               '(cách ${sensor['distance_km']} km); còn lại theo Open-Meteo.'
         : '${uvFromStation && rainFromStation ? 'UV and rain' : (uvFromStation ? 'UV' : 'Rain')} '
-              'measured at station ${sensor['station_name'] ?? sensor['station_id']} '
+              'measured at ${stationLabel('${sensor['station_name'] ?? sensor['station_id']}')} '
               '(${sensor['distance_km']} km away); the rest from Open-Meteo.';
 
     final uvTile = _envStatusTile(
       hw,
       icon: Icons.wb_sunny_rounded,
-      title: uvFromStation ? 'UV TẠI TRẠM' : 'CHỈ SỐ UV',
+      title: uvFromStation
+          ? (s.isVi ? 'UV TẠI TRẠM' : 'STATION UV')
+          : (s.isVi ? 'CHỈ SỐ UV' : 'UV INDEX'),
       value: uv == null ? '—' : (uv as num).toStringAsFixed(1),
       badge: uvLabel,
       accent: levelColor(uvLevel),
@@ -1230,7 +1251,7 @@ class WeatherPanelState extends State<WeatherPanel> {
     final pmTile = _envStatusTile(
       hw,
       icon: Icons.air_rounded,
-      title: 'BỤI MỊN PM2.5',
+      title: s.isVi ? 'BỤI MỊN PM2.5' : 'PM2.5 DUST',
       value: pm25 == null ? '—' : '${(pm25 as num).toStringAsFixed(1)} µg/m³',
       badge: airLabel,
       accent: levelColor(airLevel),
@@ -1591,4 +1612,75 @@ String weatherSpeech({
   }
   if (rainChance != null && rainChance >= 50) advice.add('Nhớ mang áo mưa.');
   return [text, ...advice].join(' ');
+}
+
+/// Nhãn UV tiếng Anh theo mức máy chủ trả về.
+String englishUvLabel(String level) => switch (level) {
+  'low' => 'Low UV',
+  'moderate' => 'Moderate UV',
+  'high' => 'High UV',
+  'very_high' => 'Very high UV',
+  'extreme' => 'Extreme UV',
+  _ => 'No UV data',
+};
+
+/// Nhãn bụi mịn PM2.5 tiếng Anh theo mức máy chủ trả về.
+String englishAirLabel(String level) => switch (level) {
+  'good' => 'Good air',
+  'moderate' => 'Moderate PM2.5',
+  'sensitive' => 'Poor for sensitive groups',
+  'unhealthy' => 'Unhealthy PM2.5',
+  'hazardous' => 'Hazardous PM2.5',
+  _ => 'No PM2.5 data',
+};
+
+/// Lời khuyên sức khỏe tiếng Anh, cùng ý với câu tiếng Việt của máy chủ
+/// (`health_advisory` trong backend/alerts_notifier.py).
+List<String> englishAdvice({
+  num? uvIndex,
+  required String uvLevel,
+  num? heatIndex,
+  num? pm25,
+  required String airLevel,
+  required bool raining,
+}) {
+  final out = <String>[];
+  final uvText = uvIndex == null ? '' : ' (${uvIndex.toStringAsFixed(1)})';
+  final uvAdvice = switch (uvLevel) {
+    'low' => 'safe, no special protection needed.',
+    'moderate' => 'wear sunglasses and a hat when riding.',
+    'high' => 'wear sun-protective clothes and SPF 30+ sunscreen.',
+    'very_high' => 'limit sun exposure from 10 am to 3 pm, cover up well.',
+    'extreme' => 'avoid strong sun; sunburn can happen very quickly.',
+    _ => null,
+  };
+  if (uvAdvice != null) out.add('${englishUvLabel(uvLevel)}$uvText: $uvAdvice');
+  if (heatIndex != null) {
+    final hi = heatIndex.toStringAsFixed(1);
+    out.add(
+      heatIndex >= 38
+          ? 'Dangerous heat (HI $hi °C): avoid long sun exposure, drink water regularly and pick a cooler route.'
+          : heatIndex >= 32
+          ? 'Hot weather (HI $hi °C): drink enough water and wear sun-protective clothes when riding.'
+          : 'Safe temperature (HI $hi °C).',
+    );
+  }
+  final airAdvice = switch (airLevel) {
+    'moderate' => 'wear a regular mask when riding.',
+    'sensitive' => 'wear a PM2.5 filter mask (N95/KF94).',
+    'unhealthy' => 'a PM2.5 filter mask is a must; avoid long rides.',
+    'hazardous' => 'stay indoors as much as possible.',
+    _ => null,
+  };
+  if (airAdvice != null && pm25 != null) {
+    out.add(
+      '${englishAirLabel(airLevel)} (${pm25.toStringAsFixed(1)} µg/m³): $airAdvice',
+    );
+  }
+  if (raining) {
+    out.add(
+      'Rain or a high chance of rain: bring a raincoat and slow down when riding.',
+    );
+  }
+  return out;
 }
