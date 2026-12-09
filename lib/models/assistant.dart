@@ -80,16 +80,30 @@ class AssistantCommand {
 
   /// "departure": trợ lý vừa hỏi lại giờ khởi hành (giờ đã nói quá 5 giờ).
   /// "origin": app không lấy được GPS nên hỏi người dùng đang ở đâu.
+  /// "intent", "confirm_route", "confirm_weather", "plan_time": câu nói có tên
+  /// nơi nhưng chưa rõ muốn làm gì, nên trợ lý hỏi lại (tìm đường hay xem thời
+  /// tiết, có muốn... không, đi lúc mấy giờ) thay vì tự đoán.
   static const awaitingValues = {
     '',
     'destination',
     'confirm_nav',
     'departure',
     'origin',
+    'intent',
+    'confirm_route',
+    'confirm_weather',
+    'plan_time',
   };
 
-  /// Câu chờ trả lời cần nhớ chuyến đi đang tìm dở.
-  static const tripAwaiting = {'departure', 'origin'};
+  /// Câu chờ trả lời cần nhớ chuyến đi (hoặc nơi) đang hỏi dở.
+  static const tripAwaiting = {
+    'departure',
+    'origin',
+    'intent',
+    'confirm_route',
+    'confirm_weather',
+    'plan_time',
+  };
 
   /// Chuyến đi cần nhớ khi trợ lý hỏi lại giờ đi (quá 5 giờ dự báo) hoặc nơi
   /// đi (không có GPS): lượt sau người dùng chỉ cần nói giờ hoặc nơi đứng.

@@ -173,7 +173,7 @@ CASES = [
     ("ngày mai có mưa không", W, {"place": ""}),
     ("thời tiết ở đây", W, {"place": ""}),
     ("có nắng không", W, {"place": ""}),
-    ("trời nóng quá", W, {"place": ""}),
+    ("trời có nóng quá không", W, {"place": ""}),
     ("bụi mịn hôm nay thế nào", W, {"place": ""}),
     ("chất lượng không khí", W, {"place": ""}),
     ("chỉ số nóng bức là bao nhiêu", W, {"place": ""}),
@@ -352,7 +352,132 @@ STILL_IN_APP = [
 ]
 
 
+# Nguyên tắc: không làm gì chỉ vì nghe thấy tên một nơi. Chưa rõ người dùng muốn tìm đường hay xem
+# thời tiết thì hỏi lại ("awaiting" là câu đang hỏi, "destination" là nơi cần nhớ).
+ASK_BACK = [
+    # Chỉ có tên nơi.
+    ("chợ Bến Thành", "intent", "chợ Bến Thành"),
+    ("Đà Lạt", "intent", "Đà Lạt"),
+    ("Thủ Dầu Một", "intent", "Thủ Dầu Một"),
+    ("bến xe Mỹ Đình", "intent", "bến xe Mỹ Đình"),
+    ("nhà thờ Đức Bà", "intent", "nhà thờ Đức Bà"),
+    ("chợ Bến Thành à", "intent", "chợ Bến Thành"),
+    ("Đà Lạt nhé", "intent", "Đà Lạt"),
+    ("trạm xe buýt Bến Thành", "intent", "trạm xe buýt Bến Thành"),
+    ("Ben Thanh market", "intent", "Ben Thanh market"),
+    # Hỏi chung chung: thời tiết hay đường đi?
+    ("Đà Lạt thế nào", "intent", "Đà Lạt"),
+    ("Vũng Tàu sao rồi", "intent", "Vũng Tàu"),
+    # Kể dự định nhưng không nhờ tìm đường.
+    ("mình đi chợ Bến Thành", "confirm_route", "chợ Bến Thành"),
+    ("tôi sẽ đến Thủ Dầu Một", "confirm_route", "Thủ Dầu Một"),
+    ("mai mình đi Vũng Tàu", "plan_time", "Vũng Tàu"),
+    ("tối nay mình đi Vũng Tàu", "plan_time", "Vũng Tàu"),
+    ("mình định đi Vũng Tàu", "confirm_route", "Vũng Tàu"),
+    ("em sắp về Thủ Đức", "confirm_route", "Thủ Đức"),
+    # Cảm thán, không hỏi gì.
+    ("Đà Lạt lạnh lắm", "confirm_weather", "Đà Lạt"),
+    ("trời nóng quá", "confirm_weather", ""),
+    ("hôm nay nóng ghê", "confirm_weather", ""),
+    ("it's so hot", "confirm_weather", ""),
+]
+
+# Không nhờ gì, không phải tên nơi để hỏi lại: không được tìm đường hay mở thời tiết.
+NO_ACTION = [
+    "hôm qua mình đi chợ Bến Thành",
+    "mình vừa đi Vũng Tàu về",
+    "mình từng đến Đà Lạt",
+    "mình đi ngủ",
+    "mình đi ăn",
+    "mình đi làm",
+    "tôi thích Đà Lạt",
+    "Đà Lạt đẹp không",
+    "chợ Bến Thành có gì ngon",
+    "mình sống ở Thủ Đức",
+    "bạn mình ở Đà Lạt",
+    "da lat",
+]
+
+# Câu trả lời cho câu hỏi lại: (câu hỏi lại, câu trả lời, việc phải làm, trường phải có).
+ASK_BACK_ANSWERS = [
+    ("chợ Bến Thành", "tìm đường", R, {"destination": "chợ Bến Thành"}),
+    ("chợ Bến Thành", "đi thôi", R, {"destination": "chợ Bến Thành"}),
+    ("chợ Bến Thành", "thời tiết", W, {"place": "chợ Bến Thành"}),
+    ("chợ Bến Thành", "xem thời tiết đi", W, {"place": "chợ Bến Thành"}),
+    ("Ben Thanh market", "the weather", W, {"place": "Ben Thanh market"}),
+    ("Ben Thanh market", "route please", R, {"destination": "Ben Thanh market"}),
+    # "có" chưa nói là việc nào: hỏi lại, không đoán.
+    ("chợ Bến Thành", "có", A, {"awaiting": "intent", "destination": "chợ Bến Thành"}),
+    ("chợ Bến Thành", "không", A, {"awaiting": "", "destination": ""}),
+    ("mình đi chợ Bến Thành", "có", R, {"destination": "chợ Bến Thành"}),
+    ("mình đi chợ Bến Thành", "ừ tìm đi", R, {"destination": "chợ Bến Thành"}),
+    ("mình đi chợ Bến Thành", "không cần", A, {"awaiting": "", "destination": ""}),
+    ("mình đi chợ Bến Thành", "thời tiết thì sao", W, {"place": "chợ Bến Thành"}),
+    # Dự định đi sau: "có" mà chưa nói giờ thì hỏi giờ, không coi là đi ngay.
+    ("mai mình đi Vũng Tàu", "có", A, {"awaiting": "plan_time", "destination": "Vũng Tàu"}),
+    ("tối nay mình đi Vũng Tàu", "3 giờ chiều", R, {"destination": "Vũng Tàu", "depart_minutes": 110}),
+    ("tối nay mình đi Vũng Tàu", "đi ngay", R, {"destination": "Vũng Tàu", "depart_minutes": 0}),
+    ("mai mình đi Vũng Tàu", "thôi", A, {"awaiting": "", "destination": ""}),
+    ("Đà Lạt lạnh lắm", "có", W, {"place": "Đà Lạt"}),
+    ("Đà Lạt lạnh lắm", "không", A, {"awaiting": "", "place": ""}),
+    ("trời nóng quá", "ừ xem đi", W, {"place": ""}),
+]
+
+
+def _follow(first, answer):
+    """Hỏi lại rồi trả lời, gửi kèm ngữ cảnh như app gửi."""
+    asked = va.parse_rules(first, now=NOON)
+    context = {"awaiting": asked["awaiting"], "trip": {
+        "origin": asked["origin"], "destination": asked["destination"], "depart_minutes": asked["depart_minutes"]}}
+    return va.parse_rules(answer, context, now=NOON)
+
+
 class VoiceCorpusTests(unittest.TestCase):
+    def test_place_name_alone_is_not_an_action(self):
+        failures = []
+        for text, awaiting, place in ASK_BACK:
+            result = va.parse_rules(text, now=NOON)
+            if result["action"] != A or result["awaiting"] != awaiting or result["destination"] != place \
+                    or "?" not in result["reply"]:
+                failures.append(f"{text!r}: {result['action']} aw={result['awaiting']!r} "
+                                f"dest={result['destination']!r} / {result['reply']!r}")
+        for text in NO_ACTION:
+            result = va.parse_rules(text, now=NOON)
+            if result["action"] != A or result["destination"] or result["place"]:
+                failures.append(f"{text!r}: {result['action']} {result}")
+        self.assertFalse(failures, "\n" + "\n".join(failures))
+
+    def test_answers_to_the_ask_back(self):
+        failures = []
+        for first, answer, action, fields in ASK_BACK_ANSWERS:
+            result = _follow(first, answer)
+            wrong = [f"{k}={result.get(k)!r}" for k, v in fields.items() if result.get(k) != v]
+            if result["action"] != action or wrong:
+                failures.append(f"{first!r} -> {answer!r}: {result['action']} {wrong} / {result['reply']!r}")
+        self.assertFalse(failures, "\n" + "\n".join(failures))
+
+    def test_claude_does_not_guess_from_a_place_name(self):
+        guess = {"action": R, "origin": "", "destination": "Đà Lạt", "place": "", "tab": "none",
+                 "reply": "Đang tìm đường đến Đà Lạt.", "awaiting": "", "depart_minutes": 0}
+        with mock.patch.object(va, "claude_enabled", return_value=True), \
+                mock.patch.object(va, "parse_claude", return_value=dict(guess)) as claude:
+            # Bộ luật thấy chưa rõ ý: hỏi lại luôn, không hỏi Claude.
+            result = va.interpret("Đà Lạt")
+            self.assertEqual((result["action"], result["awaiting"]), (A, "intent"))
+            claude.assert_not_called()
+            # Câu bộ luật không hiểu, Claude đoán tìm đường dù không có chữ nào nói muốn đi: không làm.
+            result = va.interpret("Đà Lạt đẹp ghê")
+            self.assertEqual(result["action"], A)
+            self.assertEqual(result["source"], "rules")
+            # Nói rõ muốn đi thì vẫn theo Claude.
+            result = va.interpret("chở mình lên Đà Lạt với")
+            self.assertEqual((result["action"], result["source"]), (R, "claude"))
+
+    def test_claude_prompt_asks_back_on_unclear_intent(self):
+        self.assertIn("Không thực hiện thao tác chỉ vì câu nói có tên một nơi", va.SYSTEM_PROMPT)
+        self.assertIn('"awaiting" = "intent"', va.SYSTEM_PROMPT)
+
+
     def test_refuses_to_control_outside_the_app(self):
         failures = []
         for text in OUTSIDE_APP:

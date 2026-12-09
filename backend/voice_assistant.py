@@ -23,8 +23,10 @@ try:
 except ImportError:  # SDK chưa cài: chỉ dùng bộ luật.
     anthropic = None
 try:
+    from .assistant_examples import EXAMPLE_TIME, EXAMPLES
     from .station_names import station_label, station_number
 except ImportError:
+    from assistant_examples import EXAMPLE_TIME, EXAMPLES
     from station_names import station_label, station_number
 
 bp = Blueprint("voice_assistant", __name__)
@@ -32,7 +34,13 @@ bp = Blueprint("voice_assistant", __name__)
 ACTIONS = ("rain_route", "weather_at", "open_tab", "locate_me", "answer", "nav_start", "nav_stop", "reroute")
 # Trợ lý đang chờ người dùng trả lời gì ở lượt sau.
 # "departure": vừa hỏi lại giờ khởi hành (giờ người dùng nói vượt quá 5 giờ dự báo).
-AWAITING = ("", "destination", "confirm_nav", "departure", "origin")
+AWAITING = ("", "destination", "confirm_nav", "departure", "origin", "intent", "confirm_route", "confirm_weather", "plan_time")
+# Câu hỏi lại cần nhớ nơi (và chuyến đi) để lượt sau người dùng chỉ cần trả lời ngắn.
+# "intent": vừa hỏi "tìm đường hay xem thời tiết" ở một nơi; "confirm_route"/"confirm_weather":
+# vừa hỏi có muốn tìm đường/xem thời tiết không; "plan_time": người dùng kể dự định đi ("mai mình đi
+# Vũng Tàu"), trợ lý hỏi có muốn tìm đường không và đi lúc mấy giờ.
+_ASK_BACK = ("intent", "confirm_route", "confirm_weather", "plan_time")
+_TRIP_AWAITING = ("departure", "origin") + _ASK_BACK
 TABS = ("weather", "map", "alerts", "settings", "none")
 MAX_TEXT = 300
 # Mô hình LSTM dự báo 5 giờ tới, nên chỉ tìm đường cho giờ khởi hành trong 5 giờ.
@@ -90,7 +98,16 @@ nói rõ bạn chỉ điều khiển được trong app HeatWatch và gợi ý v
 - Dự báo mưa và nóng (mô hình LSTM) chỉ có cho 5 giờ tới: "depart_minutes" tối đa 300. Người dùng muốn đi \
 muộn hơn thì chọn "answer", nói rõ chỉ dự báo được trong 5 giờ tới và hỏi lại giờ đi; đặt "awaiting" = "departure" \
 và vẫn điền "origin", "destination" để lượt sau tìm tiếp.
-- Khi "reply" là câu hỏi có/không về việc bắt đầu dẫn đường, đặt "awaiting" = "confirm_nav". Còn lại để "awaiting" = ""."""
+- Khi "reply" là câu hỏi có/không về việc bắt đầu dẫn đường, đặt "awaiting" = "confirm_nav". Còn lại để "awaiting" = "".
+- Không thực hiện thao tác chỉ vì câu nói có tên một nơi. Phải xác định được người dùng muốn gì và muốn làm gì: \
+chỉ chọn "rain_route" khi người dùng nói rõ muốn đi hoặc tìm đường đến đó; chỉ chọn "weather_at" khi người dùng hỏi \
+về thời tiết, nóng, mưa ở đó. Câu chỉ có tên nơi ("Đà Lạt"), câu hỏi chung chung ("Đà Lạt thế nào"), câu kể chuyện \
+("hôm qua mình đi chợ Bến Thành"), câu cảm thán ("Đà Lạt lạnh lắm") hay bất cứ câu nào chưa rõ ý thì chọn "answer" và \
+hỏi lại, không tự đoán: hỏi "tìm đường hay xem thời tiết" thì "awaiting" = "intent"; hỏi "có muốn tìm đường đến đó \
+không" thì "awaiting" = "confirm_route"; hỏi "có muốn xem thời tiết không" thì "awaiting" = "confirm_weather"; \
+ghi nơi đó vào "destination" (để "" nếu là chỗ người dùng đứng).
+- "awaiting" là "intent", "confirm_route" hoặc "confirm_weather" thì nơi đang hỏi nằm trong "chuyen_cho": người dùng \
+đồng ý hoặc chọn việc thì làm đúng việc đó với nơi đó; từ chối thì chọn "answer" và không làm gì. "plan_time" = người dùng vừa kể dự định đi đến nơi trong "chuyen_cho", bạn đã hỏi có muốn tìm đường không và đi lúc mấy giờ: người dùng nói giờ thì chọn "rain_route"; chỉ nói "có" mà chưa nói giờ thì hỏi lại giờ, giữ "awaiting" = "plan_time"."""
 
 OUTPUT_SCHEMA = {
     "type": "object",
@@ -351,7 +368,8 @@ _ROUTE_INTENT = [
     r"\b(tim|chi|dan|xem|tra|kiem)\s+(duong|lo trinh|tuyen|huong)\b",
     r"\bduong\s+(di|den|toi|ve|ra|sang|qua|tu)\b",
     r"\b(tranh|ne)\s+(mua|nang|nong)\b",
-    r"\b(muon|can|phai|se|dinh|sap|chuan bi)\s+(di|den|toi|ve|ra|sang|qua)\b",
+    # "muốn/cần/phải đi" là nhờ tìm đường; "sẽ/định/sắp đi" chỉ là kể dự định (hỏi lại, xem _PLAN).
+    r"\b(muon|can|phai)\s+(di|den|toi|ve|ra|sang|qua)\b",
     r"\b(duong|loi|tuyen)\s+nao\b.*\s(den|toi|ve|ra|sang|qua)\s+\S",
     r"\b(tu|from)\s+\S.*\s(den|toi|ve|sang|qua|di|ra|to)\s+\S",
     r"\b(route|directions?|navigate|way|take me|get me|go|get|head|heading|going|drive|ride)\b.*\bto\b",
@@ -666,6 +684,13 @@ _MISHEARD_WEATHER = re.compile(
     r"\bthời\s+(tiếc|tiệc|tiếp|tiến|tiêt|tiêc|tiết)\b"
     r"|\bthời\b(?!\s+(gian|điểm|kỳ|kì|hạn|trang|khóa|khoá|sự|đại|buổi|thế|vụ|cơ|hiệu|lượng|thơ|xưa|nay|đó|ấy))"
 )
+# Câu cảm thán (nói cho vui, không nhờ gì): "Đà Lạt lạnh lắm", "trời nóng quá", "so hot".
+_EXCLAIM = re.compile(r"\b(mua|nang|nong|lanh|ret|oi buc|oi|am|nong buc|hot|cold|humid)\s+"
+                      r"(qua|lam|the|ghe|vai|kinh khung|chet|qua di|lam luon)\b|"
+                      r"\b(so|too|really|very)\s+(hot|cold|humid)\b|\bit'?s\s+(so\s+)?(hot|cold|humid)\b")
+# Có hỏi hoặc có nhờ thì là yêu cầu thật, không phải cảm thán.
+_ASKS = re.compile(r"\b(khong|ko|chua|bao nhieu|the nao|ra sao|sao|gi|xem|kiem tra|cho (minh|toi|em) biet|mo|"
+                   r"check|show|is it|will it|whats|what)\b")
 # Hỏi ngắn kèm tên nơi: "Đà Lạt ra sao", "hôm nay Cần Thơ thế nào".
 _HOW_IS = re.compile(r"\b(the nao|ra sao|sao roi)(\s+(vay|a|nhi|the|ha|nhe))?\s*[?.!]*$")
 
@@ -735,8 +760,9 @@ def _dialog_context(context):
     nav = nav if isinstance(nav, dict) and nav.get("active") is True else None
     route = ctx.get("route")
     route = route if isinstance(route, dict) and _finite(route, "distance_km") is not None else None
-    trip = ctx.get("trip") if awaiting in ("departure", "origin") else None
-    if isinstance(trip, dict) and _ctx_text(trip, "destination"):
+    trip = ctx.get("trip") if awaiting in _TRIP_AWAITING else None
+    # Hỏi "có muốn xem thời tiết không" có thể là chỗ người dùng đứng (nơi rỗng).
+    if isinstance(trip, dict) and (_ctx_text(trip, "destination") or awaiting == "confirm_weather"):
         depart = trip.get("depart_minutes")
         if isinstance(depart, str) and depart.strip().isdigit():
             depart = int(depart.strip())
@@ -744,7 +770,7 @@ def _dialog_context(context):
                 "depart_minutes": min(MAX_DEPART_MINUTES, max(0, int(depart))) if _is_number(depart) else 0}
     else:
         trip = None
-    if awaiting in ("departure", "origin") and not trip:
+    if awaiting in _TRIP_AWAITING and not trip:
         awaiting = ""
     return {"awaiting": awaiting, "nav": nav, "route": route, "trip": trip}
 
@@ -826,6 +852,9 @@ _REROUTE = (r"\b(di sai|di nham|di lac|lac duong|bi lac|lac roi|sai duong|nham d
             r"qua mat|qua cho re|lo cho re|quay nham|chay sai|chay nham)\b|"
             r"\b(tim|chon|doi|chi|lay)\s+(duong|tuyen|lo trinh|huong)\s+(khac|moi)\b|\b(duong|tuyen|lo trinh)\s+khac\b|"
             r"\b(tim|tinh|chi)\s+(lai|lai duong)\b|\b(bi|dang)\s+(ket xe|tac duong|tac|ngap|chan|cam)\b|"
+            # "đường này ngập rồi", "phía trước kẹt xe quá", "cầu bị chặn"
+            r"\b(duong|pho|cau|doan|phia truoc|dang truoc|o day|cho nay)(\s+(nay|do|kia|truoc))?\s+"
+            r"(ngap|ket xe|ket|tac|tac duong|chan|cam|sua|dao|lut)\b|"
             r"\breroute\b|\b(wrong (way|turn)|i'?m lost|got lost|missed (the|my) turn|another route|different route)\b")
 _ON_ROUTE_Q = (r"\b(co\s+)?(dang\s+)?di\s+(dung|sai)\s+(duong|tuyen|huong)\s*(khong|ko|chua|a|ha|nhi|hong)\b|"
                r"\b(dung|sai)\s+(duong|tuyen|huong)\s+(khong|ko|chua|a|ha|hong)\b|\bam i on (the )?(right )?(route|track|way)\b")
@@ -956,6 +985,123 @@ def _dialog(original, plain, english, ctx):
             return _action("answer", _rain_reply(nav, "rain_ahead", "heat_ahead", True, english, heat_only))
         return _action("answer", _rain_reply(route, "peak_rain", "peak_heat", False, english, heat_only))
     return None
+
+
+def _weather_action(place, english):
+    if place:
+        return _action("weather_at", _say(f"Checking the weather in {place}.",
+                                          f"Đang xem thời tiết ở {place}.", english), place=place)
+    return _action("weather_at", _say("Checking the weather where you are.",
+                                      "Đang xem thời tiết ở chỗ bạn.", english))
+
+
+# Nguyên tắc: không làm gì chỉ vì nghe thấy tên một nơi. Chưa rõ người dùng muốn tìm đường hay
+# xem thời tiết thì hỏi lại, không tự đoán.
+def _ask_intent(place, english):
+    return _action("answer", _say(
+        f"Do you want a rain-free route to {place}, or the weather there?",
+        f"Bạn muốn mình tìm đường đến {place} hay xem thời tiết ở {place}?", english),
+        destination=place, awaiting="intent")
+
+
+def _ask_route(place, english, depart=0):
+    return _action("answer", _say(
+        f"Do you want me to find a rain-free route to {place}?",
+        f"Bạn có muốn mình tìm đường tránh mưa đến {place} không?", english),
+        destination=place, depart_minutes=depart, awaiting="confirm_route")
+
+
+def _ask_weather(place, english):
+    return _action("answer", _say(
+        f"Do you want me to check the weather {'in ' + place if place else 'where you are'}?",
+        f"Bạn có muốn mình xem thời tiết {'ở ' + place if place else 'chỗ bạn'} không?", english),
+        destination=place, awaiting="confirm_weather")
+
+
+_AGREE = re.compile(r"(co|co a|co chu|co nhe|u|uh|um|uhm|ok|oke|oki|okay|duoc|duoc a|dong y|vang|da|da vang|"
+                  r"yes|yeah|yep|sure|please|of course|tim di|lam di|xem di|tim giup|xem giup)"
+                  r"( nhe| nha| a| di| luon| giup minh| giup toi| please)*")
+_DECLINE = re.compile(r"(khong|ko|k|thoi|khoi|khong can|chua|de sau|no|nope|no thanks|not now|nah)"
+                 r"( nhe| nha| a| dau| can| thoi| cam on| thanks)*")
+_WANTS_ROUTE = re.compile(r"\b(tim duong|duong di|chi duong|dan duong|duong den|di den|den do|di do|route|"
+                          r"directions?|go there|take me)\b|^(tim|di|di thoi|di luon|duong)( di| nhe| nha)?$")
+_WANTS_WEATHER = re.compile(r"\b(thoi tiet|weather|nhiet do|troi|mua|nang|nong|do am|uv|temperature|forecast)\b")
+
+
+def _answer_ask_back(original, plain, english, ctx, now):
+    """Trả lời câu trợ lý vừa hỏi lại (tìm đường hay xem thời tiết, có muốn... không)."""
+    trip, asked = ctx["trip"], ctx["awaiting"]
+    place = trip["destination"]
+    if _DECLINE.fullmatch(plain):
+        return _action("answer", _say("Okay. Tell me whenever you need something.",
+                                      "Được rồi, bạn cần gì cứ nói nhé.", english))
+    yes = _AGREE.fullmatch(plain)
+    route = bool(_WANTS_ROUTE.search(plain))
+    weather = bool(_WANTS_WEATHER.search(plain))
+    if asked == "confirm_route" and (yes or (route and not weather)):
+        return _trip(trip["origin"], place, english, trip["depart_minutes"], now)
+    if asked == "confirm_weather" and (yes or (weather and not route)):
+        return _weather_action(place, english)
+    if weather and not route and not _weather_place(original, plain, english):
+        return _weather_action(place, english)  # "thời tiết thì sao": thời tiết ở nơi đang nói
+    if asked == "plan_time":
+        depart = _depart_minutes(original, plain, english, now)
+        if depart is not None:
+            return _trip(trip["origin"], place, english, depart, now)
+        if yes or route:  # đồng ý nhưng chưa nói giờ: không đoán là đi ngay
+            return _action("answer", _say("What time will you leave?", "Bạn định đi lúc mấy giờ?", english),
+                           destination=place, awaiting="plan_time")
+    if asked == "intent":
+        if route and not weather:
+            return _trip(trip["origin"], place, english, trip["depart_minutes"], now)
+        if weather and not route:
+            return _weather_action(place, english)
+        if yes:  # "có" chưa nói là việc nào: hỏi lại cho rõ
+            return _ask_intent(place, english)
+    return None
+
+
+# Câu kể dự định có tên nơi nhưng không nhờ làm gì: "mai mình đi Vũng Tàu" → hỏi có muốn tìm đường không.
+_PLAN = re.compile(
+    r"^(?P<when>(?:hom nay|ngay mai|mai|toi nay|chieu nay|sang mai|chieu mai|toi mai|trua mai|sang nay|trua nay|"
+    r"cuoi tuan|cuoi tuan nay|tuan sau|lat nua|ti nua|chut nua)\s+)?"
+    r"(?:minh|toi|em|tui|chung minh|chung toi|ca nha minh|bon minh)\s+(?:se\s+|sap\s+|dinh\s+|chuan bi\s+)?"
+    r"(?:di|den|ve|qua|ra|toi)\s+(?=\S)")
+_PAST = re.compile(r"\b(vua|da|tung|hom qua|hom kia|tuan truoc|thang truoc|nam ngoai|ve roi|xong roi)\b|\bve$")
+_NOT_A_PLACE = re.compile(r"(ngu|an|an com|choi|lam|di lam|hoc|di hoc|tam|lam viec|cho|ve sinh|nhau|tap the duc|"
+                          r"chay bo|dao|mua sam|mua do|cafe|ca phe|nha|que|truong|cong ty)$")
+# Câu chỉ có tên nơi: bắt đầu bằng loại địa điểm, hoặc các chữ đều viết hoa ("Đà Lạt", "Ben Thanh Market").
+_PLACE_KIND = re.compile(
+    r"^(cho|sieu thi|ben xe|ben tau|nha ga|ga|san bay|nha tho|chua|den|cong vien|bao tang|truong|dai hoc|"
+    r"benh vien|quan|phuong|huyen|tinh|thanh pho|tp|duong|pho|cau|nga ba|nga tu|vong xoay|khu|lang|ho|bien|"
+    r"bai bien|nui|dao|tram xe|ben|cang|trung tam|toa nha|chung cu|vincom|aeon|lotte|big c|coopmart)\b")
+# Gõ có dấu thì so cả dấu: "chở mình…" không phải "chợ", "đi…" không phải "đi(nh)".
+_PLACE_KIND_ACCENTED = re.compile(
+    r"^(chợ|siêu thị|bến xe|bến tàu|nhà ga|ga|sân bay|nhà thờ|chùa|đền|công viên|bảo tàng|trường|đại học|"
+    r"bệnh viện|quận|phường|huyện|tỉnh|thành phố|tp|đường|phố|cầu|ngã ba|ngã tư|vòng xoay|khu|làng|hồ|biển|"
+    r"bãi biển|núi|đảo|trạm xe|bến|cảng|trung tâm|tòa nhà|toà nhà|chung cư|vincom|aeon|lotte|big c|coopmart)\b",
+    re.I)
+# Câu có người nói, động từ hay chữ đệm thì không phải chỉ có tên nơi.
+_NOT_BARE = re.compile(r"\b(minh|toi|tui|em|ban|anh|chi|no|ho|chung|voi|giup|di|den|lam|cho minh|cho toi|len|xuong|"
+                       r"nay|do|kia|roi|qua|lam|ngap|ket|tac|chan|dong|vang)\b")
+_PARTICLES = re.compile(r"\s+(a|à|ạ|nhé|nha|nhá|ha|hả|nhỉ|đó|đấy|kìa)$", re.I)
+
+
+def _bare_place(original, plain):
+    """Tên nơi đứng một mình (không kèm việc muốn làm); không phải tên nơi thì trả về ""."""
+    text = _strip(_PARTICLES.sub("", _strip(original)))
+    words = text.split()
+    if not 1 <= len(words) <= 7 or re.search(r"[\d?]", text):
+        return ""
+    bare = _plain(text)
+    if re.search(r"\b(gi|sao|nao|ai|khong|ko|chua|bao|may|la|co|thich|yeu|ghet|dep|xau|xa|gan|what|where|how|is)\b",
+                 bare):
+        return ""
+    capitalized = all(w[:1].isupper() for w in words if w.isalpha() or len(w) > 1)
+    kind = _PLACE_KIND_ACCENTED.search(text) if not text.isascii() else _PLACE_KIND.search(bare)
+    if not kind and (not capitalized or _NOT_BARE.search(bare)):
+        return ""
+    return text
 
 
 def _as_destination(original, english, now):
@@ -1135,6 +1281,13 @@ def parse_rules(text, context=None, now=None):
         answer = _as_origin(original, english, ctx["trip"], now)
         if answer:
             return answer
+    if ctx["awaiting"] in _ASK_BACK:
+        answer = _answer_ask_back(original, plain, english, ctx, now)
+        if answer:
+            return answer
+    if ctx["awaiting"] == "departure" and _DECLINE.fullmatch(plain):
+        return _action("answer", _say("Okay. Tell me whenever you need something.",
+                                      "Được rồi, bạn cần gì cứ nói nhé.", english))
     dialog = _dialog(original, plain, english, ctx)
     if dialog:
         return dialog
@@ -1187,6 +1340,8 @@ def parse_rules(text, context=None, now=None):
         return _action("open_tab", _say("Opening alerts.", "Mở danh sách cảnh báo.", english), tab="alerts")
     if any(re.search(p, plain) for p in _WEATHER_INTENT) or _MISHEARD_WEATHER.search(original.lower()):
         place = _weather_place(original, plain, english)
+        if _EXCLAIM.search(plain) and not _ASKS.search(plain) and "?" not in original:
+            return _ask_weather(place, english)
         if place:
             return _action("weather_at", _say(f"Checking the weather in {place}.",
                                               f"Đang xem thời tiết ở {place}.", english), place=place)
@@ -1195,17 +1350,32 @@ def parse_rules(text, context=None, now=None):
     if ctx["awaiting"] == "destination" and not re.search(
             r"\b(ban do|map|mo|xem|bat|open|show|thoi tiet|weather)\b", plain):
         return _as_destination(original, english, now)
-    if re.search(r"\b(ban do|tram|tram do|diem do|thiet bi|map|stations?|devices?)\b", plain):
+    # "trạm xe buýt", "trạm dừng" là tên nơi, không phải trạm đo.
+    if re.search(r"\b(ban do|tram(?!\s+(xe|bus|buyt|dung|xang|y te))|diem do|thiet bi|map|stations?|devices?)\b", plain):
         return _action("open_tab", _say("Opening the station map.", "Mở bản đồ trạm đo.", english), tab="map")
     if re.search(r"\b(trang chu|man hinh chinh|home|trang dau)\b", plain):
         return _action("open_tab", _say("Back to the home screen.", "Về màn hình chính.", english), tab="weather")
     if _HOW_IS.search(plain) and ctx["awaiting"] != "destination":
         place = _weather_place(original, plain, english)
         if place:
-            return _action("weather_at", _say(f"Checking the weather in {place}.",
-                                              f"Đang xem thời tiết ở {place}.", english), place=place)
+            return _ask_intent(place, english)
     if ctx["awaiting"] == "destination":
         return _as_destination(original, english, now)
+    if _EXCLAIM.search(plain) and not _ASKS.search(plain) and "?" not in original:
+        return _ask_weather(_weather_place(original, plain, english), english)
+    plan = _PLAN.match(plain)
+    if plan and not _PAST.search(plain):
+        place = _clean_place(original[plan.end():])
+        if place and not _NOT_A_PLACE.fullmatch(_plain(place)):
+            if plan["when"]:  # "mai", "tối nay": chưa biết giờ đi, hỏi luôn giờ
+                return _action("answer", _say(
+                    f"Do you want me to find a rain-free route to {place}? If so, what time will you leave?",
+                    f"Bạn có muốn mình tìm đường tránh mưa đến {place} không? Nếu có, bạn định đi lúc mấy giờ?",
+                    english), destination=place, awaiting="plan_time")
+            return _ask_route(place, english)
+    place = _bare_place(original, plain)
+    if place:
+        return _ask_intent(place, english)
     # Câu lạ: nói rõ trợ lý chỉ giúp được trong phạm vi HeatWatch.
     return _action("answer", _say(
         "Sorry, I didn't get that. I only help with weather, heat, rain and routes in HeatWatch. ",
@@ -1296,7 +1466,8 @@ def parse_claude(text, context=None):
     params = dict(
         model=model,
         max_tokens=2048,
-        system=SYSTEM_PROMPT,
+        # Lời dặn và câu mẫu giống nhau mọi lần: lưu cache, các lần sau đọc lại rẻ và nhanh hơn.
+        system=[{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],
         messages=[{"role": "user", "content": content}],
         # effort thấp: lệnh ngắn, cần phản hồi nhanh.
         output_config={"effort": "low", "format": {"type": "json_schema", "schema": OUTPUT_SCHEMA}},
@@ -1368,6 +1539,35 @@ def _rate_limited(key, limit=20, window=60.0):
         return False
 
 
+# Chữ cho thấy người dùng muốn đi/tìm đường hoặc hỏi thời tiết.
+_STATES_INTENT = re.compile(
+    r"\b(tim|duong|chi duong|dan duong|di|den|toi|ve|qua|sang|ra|chay|cho (minh|toi|em)|route|go|get|take|"
+    r"navigate|directions?|way|drive|walk|ride|thoi tiet|nhiet do|do am|mua|nang|nong|lanh|ret|gio|troi|uv|bui|"
+    r"du bao|weather|rain|sunny|hot|cold|temperature|forecast|humid|xem|kiem tra|check|show|open|mo)\b")
+
+
+def _examples_text():
+    """Câu mẫu nghiệp vụ (assistant_examples.py) viết thành ví dụ cho Claude, đúng dạng Claude nhận."""
+    now = datetime(*EXAMPLE_TIME, tzinfo=VIETNAM_TZ)
+    lines = ["", "", f"Ví dụ (giờ hiện tại {now:%H:%M}). Kết quả chỉ ghi các trường có giá trị; trường còn lại "
+             "để \"\" (\"tab\" để \"none\", \"depart_minutes\" để 0):"]
+    group = None
+    for name, text, context, want in EXAMPLES:
+        if name != group:
+            lines.append(f"# {name}")
+            group = name
+        lines.append(f"Câu nói: {text}")
+        ctx = json.loads(_context_text(context, now))
+        ctx.pop("gio_hien_tai", None)
+        if ctx:
+            lines.append(f"Ngữ cảnh: {json.dumps(ctx, ensure_ascii=False)}")
+        lines.append(f"Kết quả: {json.dumps(want, ensure_ascii=False)}")
+    return "\n".join(lines)
+
+
+SYSTEM_PROMPT += _examples_text()
+
+
 def interpret(text, context=None):
     # Câu ngoài phạm vi thì từ chối luôn bằng bộ luật, không gửi cho Claude.
     plain = _plain(unicodedata.normalize("NFKC", str(text or "")))
@@ -1377,13 +1577,19 @@ def interpret(text, context=None):
         if refusal:
             refusal["source"] = "rules"
             return refusal
+    rules = parse_rules(text, context)
+    rules["source"] = "rules"
+    if rules["awaiting"] in _ASK_BACK:
+        return rules  # chưa rõ ý: hỏi lại, không để Claude đoán
+    if awaiting in _ASK_BACK and (rules["action"] in ("rain_route", "weather_at") or _DECLINE.fullmatch(plain)):
+        return rules  # trả lời đúng câu trợ lý vừa hỏi lại
     result = parse_claude(text, context) if claude_enabled() else None
     if result is not None:
+        if result["action"] in ("rain_route", "weather_at") and not awaiting and not _STATES_INTENT.search(plain):
+            return rules  # Claude đoán việc từ một tên nơi: không làm
         result["source"] = "claude"
         return result
-    result = parse_rules(text, context)
-    result["source"] = "rules"
-    return result
+    return rules
 
 
 @bp.post("/api/assistant")

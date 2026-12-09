@@ -3191,6 +3191,31 @@ void main() {
       chat.addAssistant('Đang tìm đường.');
       expect(chat.trip, isNull);
     });
+
+    test('a place name alone: the place is kept while asking what to do', () {
+      // Nghe "chợ Bến Thành" chưa rõ muốn gì: trợ lý hỏi lại, app nhớ nơi để
+      // lượt sau người dùng chỉ cần nói "tìm đường" hay "thời tiết".
+      for (final awaiting in [
+        'intent',
+        'confirm_route',
+        'confirm_weather',
+        'plan_time',
+      ]) {
+        final asked = AssistantCommand.fromJson(
+          command('answer', awaiting: awaiting, destination: 'chợ Bến Thành'),
+        );
+        expect(asked.awaiting, awaiting);
+        expect(asked.isConversation, isTrue);
+        final chat = AssistantConversation()
+          ..addAssistant(
+            'Bạn muốn tìm đường hay xem thời tiết?',
+            awaiting: asked.awaiting,
+            trip: asked.pendingTrip,
+          );
+        expect(chat.awaiting, awaiting);
+        expect(chat.trip?['destination'], 'chợ Bến Thành');
+      }
+    });
   });
 
   testWidgets('nav_start without any route says to find one first', (

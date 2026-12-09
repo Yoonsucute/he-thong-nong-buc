@@ -516,3 +516,35 @@ Hỏi máy chủ thật (chưa có khóa Claude nên chạy bộ luật) và gõ
 Khi có Claude: câu ngoài luồng bị bộ luật từ chối trước, không gửi cho Claude; câu khác thì lời dặn Claude có thêm quy tắc chỉ trả lời trong phạm vi HeatWatch, kể cả khi người dùng nài nỉ.
 
 Kiểm tra: `backend/test_voice_corpus.py` có 52 câu ngoài luồng phải bị từ chối và 23 câu trong phạm vi không được từ chối, kèm test "không gọi Claude cho câu ngoài luồng". Backend 272 test đạt.
+
+### Lần 15 (09/12/2026, không làm gì chỉ vì nghe thấy tên nơi)
+
+Nguyên tắc: phải xác định được người dùng muốn làm gì; chưa rõ thì hỏi lại, không tự đoán.
+
+| Câu nói | Trước | Sau |
+|---|---|---|
+| "chợ Bến Thành", "Đà Lạt", "Ben Thanh market" | "Mình chưa hiểu…" | "Bạn muốn mình tìm đường đến chợ Bến Thành hay xem thời tiết ở chợ Bến Thành?" |
+| "Đà Lạt thế nào", "Vũng Tàu sao rồi" | Tự mở thời tiết | Hỏi tìm đường hay xem thời tiết |
+| "mình định đi Vũng Tàu", "tôi sẽ đến Thủ Dầu Một" | Tự tìm đường | "Bạn có muốn mình tìm đường tránh mưa đến … không?" |
+| "mai mình đi Vũng Tàu" → "có" | "Mình chưa hiểu…" | Hỏi có muốn tìm đường và đi lúc mấy giờ → "Bạn định đi lúc mấy giờ?" (không coi "có" là đi ngay) |
+| "Đà Lạt lạnh lắm", "trời nóng quá", "it's so hot" | Tự mở thời tiết | "Bạn có muốn mình xem thời tiết ở Đà Lạt không?" |
+| "trạm xe buýt Bến Thành" | Mở bản đồ trạm đo | Hỏi tìm đường hay xem thời tiết |
+| "hôm qua mình đi chợ Bến Thành", "mình đi ngủ", "tôi thích Đà Lạt" | Không làm gì | Không làm gì |
+| Trả lời câu hỏi lại: "tìm đường", "thời tiết", "có", "không", "thời tiết thì sao" | — | Làm đúng việc với nơi vừa nhắc; "có" khi chưa nói việc nào thì hỏi lại; "không" thì dừng |
+| Câu nói rõ ý: "tìm đường đến…", "đến bến xe Mỹ Đình đi", "Đà Lạt có mưa không", "mình muốn đi Vũng Tàu" | Đúng | Vẫn làm ngay |
+
+Thử trên Chrome: gõ "chợ Bến Thành" → trợ lý hỏi lại; gõ "thời tiết" → app tìm thời tiết ở chợ Bến Thành (dịch vụ tìm địa chỉ bên ngoài lúc thử bị lỗi mạng, trả 503). "mai mình đi Vũng Tàu" → "có" → "Bạn định đi lúc mấy giờ?".
+
+Kiểm tra: `backend/test_voice_corpus.py` thêm 21 câu phải hỏi lại, 12 câu không được làm gì, 19 cặp câu hỏi lại/trả lời và test Claude không được đoán từ tên nơi. Backend 276 test đạt, Flutter 235 test đạt.
+
+### Lần 16 (09/12/2026, câu mẫu nghiệp vụ)
+
+30 câu mẫu chia 6 nhóm (Tìm đường, Hỏi lại, Thời tiết, Điều khiển app, Dẫn đường, Từ chối), đủ 8 thao tác và 6 kiểu hỏi lại. Chạy từng câu qua bộ luật:
+
+| Câu nói | Trước | Sau |
+|---|---|---|
+| Đang dẫn đường: "đường này ngập rồi" | Hỏi "Bạn muốn mình tìm đường đến đường này ngập rồi hay xem thời tiết…?" | Tìm lại đường từ chỗ đang đứng |
+| Đang dẫn đường: "phía trước kẹt xe quá", "cầu bị chặn" | "Mình chưa hiểu…" | Tìm lại đường |
+| 29 câu còn lại | Đúng | Đúng |
+
+Kiểm tra: `backend/test_assistant_examples.py` (câu mẫu hợp lệ, bộ luật làm đúng câu mẫu, đủ nhóm và thao tác, câu mẫu có trong lời dặn Claude, lời dặn được lưu cache). Backend 281 test đạt.

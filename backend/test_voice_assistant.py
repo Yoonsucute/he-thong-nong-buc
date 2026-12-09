@@ -64,10 +64,11 @@ class RuleParserTests(unittest.TestCase):
         self.assertNotEqual(va.parse_rules("thời gian đi Huế bao lâu")["action"], "weather_at")
         self.assertNotEqual(va.parse_rules("thôi dẫn đường")["action"], "weather_at")
 
-    def test_weather_short_question_with_a_place(self):
-        self.check("Thủ Dầu Một thế nào", "weather_at", place="Thủ Dầu Một")
-        self.check("Đà Lạt ra sao", "weather_at", place="Đà Lạt")
-        self.check("hôm nay Cần Thơ thế nào", "weather_at", place="Cần Thơ")
+    def test_short_question_with_a_place_asks_what_to_do(self):
+        # "Đà Lạt thế nào" chưa rõ hỏi thời tiết hay muốn đi: hỏi lại, không tự đoán.
+        self.check("Thủ Dầu Một thế nào", "answer", destination="Thủ Dầu Một", awaiting="intent")
+        self.check("Đà Lạt ra sao", "answer", destination="Đà Lạt", awaiting="intent")
+        self.check("hôm nay Cần Thơ thế nào", "answer", destination="Cần Thơ", awaiting="intent")
         self.assertEqual(va.parse_rules("bạn thế nào")["action"], "answer")
         self.assertEqual(va.parse_rules("dạo này thế nào")["action"], "answer")
 
