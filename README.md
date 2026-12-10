@@ -4,7 +4,7 @@
 
 Website `/` dành cho người xem công khai, không cần đăng nhập/đăng ký. Quản trị viên đăng nhập tại `/admin` để thêm, sửa hoặc tạm ngưng thiết bị; các API quản lý được bảo vệ bằng phiên admin và CSRF. Cách tạo/đổi tài khoản: [QUAN_TRI.md](QUAN_TRI.md).
 
-Hệ thống dùng chung một REST API Flask/MySQL cho website quản trị và ứng dụng Flutter. Dữ liệu cảm biến được nhận qua MQTT. Không tự điền số 0 hoặc dữ liệu mô phỏng khi mất kết nối.
+Hệ thống dùng chung một REST API Flask/MySQL cho website quản trị và ứng dụng Flutter. Dữ liệu cảm biến được nhận qua MQTT. Không tự điền số 0 hoặc dữ liệu mô phỏng khi mất kết nối. Trạm mô phỏng (trạm ảo, chỉ để thử nghiệm) luôn được ghi rõ "Trạm mô phỏng" trên website, app, trợ lý và bản đồ — xem mục [Dữ liệu thật và dữ liệu mô phỏng](#dữ-liệu-thật-và-dữ-liệu-mô-phỏng).
 
 ## Chức năng theo yêu cầu đồ án
 
@@ -15,7 +15,7 @@ Hệ thống dùng chung một REST API Flask/MySQL cho website quản trị và
 | Lọc lịch sử theo thiết bị/thời gian, bảng, biểu đồ và xuất CSV | Bản đồ vị trí các điểm đo; chạm ghim để mở chi tiết |
 | Biểu đồ và kết quả dự báo từng giờ trong 5 giờ tiếp theo | Mức cảnh báo, thời gian đo, lịch sử và dự báo từng trạm |
 | Nhật ký cảnh báo từ các bản đo thực tế | Kết nối Flask qua REST API; đổi địa chỉ máy chủ trong ứng dụng |
-| Thời tiết hiện tại từ Open-Meteo | Thời tiết hiện tại theo trạm hoặc vị trí của người xem |
+| Thời tiết hiện tại từ trạm đo gần nhất | Thời tiết hiện tại theo trạm hoặc vị trí của người xem |
 | So sánh tuyến đường theo nóng bức, mưa, quãng đường và thời gian | Cùng API định tuyến, hiển thị nguy cơ và nguồn dữ liệu từng đoạn |
 
 Hai giao diện dùng ảnh vệ tinh Esri không có nhãn địa danh in sẵn; giữ nhãn tiếng Việt Hoàng Sa và Trường Sa. Cần Internet để tải ảnh bản đồ và các thư viện CDN của website.
@@ -107,13 +107,24 @@ Firmware gửi gói JSON mỗi 10 giây qua MQTT (`AT+CMQTT*` chia cụm 64 byte
 
 LSTM nhận **12 giờ dữ liệu liên tiếp của cùng một thiết bị**, gộp trung bình theo giờ, rồi xuất 5 mốc giờ tiếp theo. Khi thiếu dữ liệu, thiếu tệp mô hình hoặc không tải được TensorFlow, API trả lỗi rõ ràng và giao diện hiển thị “Chưa có dự báo”.
 
-Mô hình đi kèm được huấn luyện bằng `backend/ml/train_model.py` trên dữ liệu đo thực tế dạng CSV (`backend/ml/phu_hoa_tdm_45d.csv`, khoảng 45 ngày). Kết quả trên tập kiểm tra: MAE 1,90 °C, RMSE 2,52 °C, R² 0,61 (xem `backend/ml/evaluation_metrics.json` hoặc `/api/model/metrics`). Cần thêm dữ liệu từ ESP32 để mô hình chính xác hơn; `backend/ml/auto_finetune.py` huấn luyện lại định kỳ. Trên máy phát triển đã có tác vụ Windows **HeatWatch Auto Finetune** chạy `tool/auto_finetune_task.cmd` mỗi Chủ nhật 21:00 (nhật ký `backend/ml/auto_finetune.log`). Script chỉ huấn luyện khi đã qua 30 ngày và có ít nhất 17 giờ dữ liệu ESP32 liên tục, và chỉ thay mô hình khi mô hình mới có RMSE thấp hơn.
+Mô hình đi kèm được huấn luyện hai bước bằng `backend/ml/train_model.py`: mô hình nền trên dữ liệu khí tượng dài hạn (279.660 giờ), rồi tinh chỉnh (fine-tune) trên `backend/ml/phu_hoa_tdm_45d.csv` (1.080 giờ, 45 ngày). **Tệp CSV này không phải số đo của cảm biến:** nó được tạo bằng `backend/ml/fetch_local_sensor_csv.py` từ số liệu Open-Meteo tại tọa độ Phú Hòa (Thủ Dầu Một) cộng dao động cục bộ mô phỏng (AR(1)); cột `device_id = ESP32_01` và `location_source = gps` trong tệp chỉ là nhãn để tương thích định dạng. Kết quả trên tập kiểm tra của chính tệp này: MAE 1,90 °C, RMSE 2,52 °C, R² 0,61 (xem `backend/ml/evaluation_metrics.json` hoặc `/api/model/metrics`). **Các chỉ số này chưa được kiểm chứng trên dữ liệu cảm biến thật.** Tính đến 10/12/2026, trạm thật `ESP32_01` mới có 41 giờ dữ liệu, chuỗi liên tục dài nhất 6 giờ, nên chưa đủ 12 giờ liên tục để dự báo trực tiếp và chưa đủ để đánh giá; cần để trạm chạy liên tục (khuyến nghị từ 7 ngày) rồi đánh giá lại. `backend/ml/auto_finetune.py` huấn luyện lại định kỳ. Trên máy phát triển đã có tác vụ Windows **HeatWatch Auto Finetune** chạy `tool/auto_finetune_task.cmd` mỗi Chủ nhật 21:00 (nhật ký `backend/ml/auto_finetune.log`). Script chỉ huấn luyện khi đã qua 30 ngày và có ít nhất 17 giờ dữ liệu ESP32 liên tục, và chỉ thay mô hình khi mô hình mới có RMSE thấp hơn.
 
 App Android có **Thông báo khi đóng app** (tab Cài đặt, mặc định bật): 15 phút/lần kiểm tra `/api/alerts` tại địa chỉ máy chủ đã lưu, gộp cảnh báo của trạm thật trong 20 phút gần nhất thành 1 thông báo, tối đa 1 lần mỗi giờ trừ khi mức cảnh báo tăng. Trạm ảo không tạo thông báo.
 
 Ngưỡng đang dùng theo cấu hình đồ án: chỉ số nóng bức dưới 32 °C: “An toàn”; từ 32 °C: “Cảnh báo nóng”; từ 38 °C: “Cực kỳ nguy hiểm”. Trạng thái thiết bị đang hoạt động khi có bản đo trong 120 giây, có thể chỉnh bằng `DEVICE_ONLINE_SECONDS`.
 
-Trên **Bản đồ**, mở **Tìm đường tránh nóng bức và hạn chế mưa**, chọn điểm đi, điểm đến, phương tiện và giờ khởi hành. Valhalla cung cấp tuyến; HeatWatch so sánh theo thời gian đi qua từng đoạn. Nguồn chỉ số nóng bức lần lượt là ESP32 có GPS và số đo còn mới trong bán kính 2 km, LSTM nếu đủ lịch sử và có dự báo tại giờ đi qua, rồi Open-Meteo. Open-Meteo cung cấp dự báo mưa. Đoạn thiếu dữ liệu có màu xám; tuyến ngắn nhất vẫn hiển thị khi chưa đủ dữ liệu để xếp hạng rủi ro.
+Trên **Bản đồ**, mở **Tìm đường tránh nóng bức và hạn chế mưa**, chọn điểm đi, điểm đến, phương tiện và giờ khởi hành. Valhalla cung cấp tuyến; HeatWatch so sánh theo thời gian đi qua từng đoạn. Nguồn chỉ số nóng bức lần lượt là ESP32 có GPS và số đo còn mới trong bán kính 2 km, rồi LSTM nếu đủ lịch sử và có dự báo tại giờ đi qua (đã bỏ Open-Meteo; chưa có dự báo mưa dọc tuyến). Đoạn thiếu dữ liệu có màu xám; tuyến ngắn nhất vẫn hiển thị khi chưa đủ dữ liệu để xếp hạng rủi ro. Tìm đường chỉ có trên app Flutter.
+
+### Dữ liệu thật và dữ liệu mô phỏng
+
+| Nguồn | Thật hay mô phỏng | Dùng ở đâu |
+| --- | --- | --- |
+| Trạm `ESP32_01` (SHT31, mưa, bụi, GPS qua 4G/MQTT) | **Thật** | Số đo, lịch sử, cảnh báo, dự báo khi đủ 12 giờ liên tục |
+| Trạm ảo `ESP32_11..18` (`VIRTUAL_DEVICES=1`) | **Mô phỏng** — bám theo trạm thật ± lệch nhỏ, hoặc Open-Meteo khi trạm thật tắt | Chỉ để minh họa mạng lưới nhiều trạm; luôn ghi "Trạm mô phỏng NN", ghim rỗng/vùng nhạt trên bản đồ; không gửi Telegram/Zalo, không dùng để huấn luyện |
+| `phu_hoa_tdm_45d.csv` | **Mô phỏng** — Open-Meteo + dao động AR(1) | Fine-tune LSTM hiện tại |
+| Cảm biến bụi GP2Y1010 | Thật nhưng **chưa hiệu chuẩn** | Chỉ hiện "Bụi (ước tính) · chưa hiệu chuẩn" để tham khảo; không xếp loại chất lượng không khí, không dùng cho khuyến nghị hay cảnh báo cho tới khi đặt `DUST_CALIBRATED=1` sau khi hiệu chuẩn với máy đo chuẩn |
+
+Dự báo của trạm mô phỏng được API gắn `simulated: true` và giao diện ghi "Dự báo trên chuỗi số liệu của trạm mô phỏng". Gọi `/api/sensor/forecast` không kèm `device_id` sẽ chọn trạm thật gửi gần nhất.
 
 ## 5. Kiểm tra và đóng gói
 
@@ -144,7 +155,18 @@ Script dùng đường dẫn Flutter đã cài tại `C:\sr\Flutter\flutter`; s�
 | GET | `/api/sensor/history?device_id=...&start=...&end=...&limit=200` | Lịch sử theo thời gian, thứ tự tăng dần |
 | GET | `/api/sensor/forecast?device_id=...` | Dự báo 5 giờ riêng từng thiết bị |
 | GET | `/api/alerts?device_id=...&limit=100` | Các bản đo vượt ngưỡng, mới nhất trước |
-| GET | `/api/weather?point=lat,lon&current_only=1` | Thời tiết hiện tại và xác suất mưa trong khung giờ hiện tại từ Open-Meteo |
-| GET | `/api/rain-route?start=lat,lon&end=lat,lon&vehicle=motorcycle` | So sánh tuyến và nguồn dữ liệu từng đoạn |
+| GET | `/api/weather?point=lat,lon&current_only=1` | Thời tiết hiện tại trực tiếp từ trạm đo ESP32 gần nhất (không dùng Open-Meteo ở runtime) |
+| GET | `/api/rain-route?start=lat,lon&end=lat,lon&vehicle=motorcycle` | So sánh tuyến xe máy và nguồn dữ liệu từng đoạn (ESP32 + LSTM) |
 
 Thời gian API dùng ISO 8601 kèm múi giờ Việt Nam `+07:00`; bộ lọc chấp nhận cả UTC. Thư mục `lib/models`, `lib/services`, `lib/screens`, `lib/widgets` tách dữ liệu, REST API, màn hình và các thành phần giao diện.
+
+## Dữ liệu khí tượng lịch sử 5 năm & Thử nghiệm LSTM v2 (ngoại tuyến)
+
+- **Thu thập dữ liệu ngoại tuyến** (`backend/ml/fetch_historical_era5_noaa.py`, lưu tại `backend/ml/datasets/` — tách biệt hoàn toàn với runtime Web/App và cảm biến thật `ESP32_01`):
+  - **ERA5-Land (tái phân tích lưới `~9–11 km` tại Phú Hòa, không phải đo trực tiếp):** `43.183` giờ hợp lệ từ `01/01/2022 00:00` đến `05/12/2026 06:00` (`43.167` cửa sổ 17h, 0 giờ nội suy; 137 giờ cuối chưa phát hành đã cắt bỏ).
+  - **NOAA ISD / METAR Tân Sơn Nhất (`VVTS`, quan trắc trực tiếp độc lập):** `31.389` giờ (`2022–25/08/2025`) + `400` bản tin METAR (`02/12–10/12/2026`), chỉ dùng đối chiếu độc lập, không trộn vào chuỗi Phú Hòa.
+  - **Cảm biến thật `ESP32_01`:** trích xuất riêng (`41` giờ rời rạc, chuỗi liên tục dài nhất `6` giờ — chưa đủ `17` giờ để đánh giá dự báo 5 giờ độc lập).
+- **Huấn luyện & so sánh LSTM v2** (`backend/ml/train_lstm_v2.py`, lưu riêng tại `backend/ml/v2_era5_land/` — **giữ nguyên mô hình sản xuất `heat_index_lstm.keras` không ghi đè**):
+  - Trên tập Test ERA5-Land 2026 (`6.462` mẫu): `LSTM v2` đạt `MAE = 1,4873 °C`, `RMSE = 2,0121 °C`, `R² = 0,7770` (vượt `Persistence`: `MAE = 2,5963 °C`, `R² = 0,2957`).
+  - Trên tập đối chứng địa phương Phú Hòa 45 ngày (`213` mẫu): `LSTM v1` hiện tại vẫn tốt hơn (`MAE = 1,9041 °C`, `R² = 0,6132`) so với `LSTM v2 Zero-shot` (`2,4409 °C`) và `LSTM v2 Fine-tuned` (`2,2168 °C`) → **giữ nguyên `LSTM v1` làm mô hình chạy thật**.
+- **Báo cáo chi tiết (`backend/ml/reports/`):** `DATA_SOURCE_DOCUMENTATION.md`, `DATA_QUALITY_REPORT.md`, `LSTM_TRAINING_REPORT.md`, `MODEL_EVALUATION_REPORT.md`.

@@ -1866,16 +1866,31 @@ class _DashboardScreenState extends State<DashboardScreen>
                 station.latest?.level ?? -1,
               ).withValues(alpha: 0.14),
               child: Icon(
-                Icons.place_outlined,
+                station.isVirtual
+                    ? Icons.science_outlined
+                    : Icons.place_outlined,
                 color: adaptiveLevelColor(context, station.latest?.level ?? -1),
               ),
             ),
-            title: Text(
-              station.name,
-              style: TextStyle(fontWeight: FontWeight.w700, color: hw.ink),
+            title: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    station.name,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: hw.ink,
+                    ),
+                  ),
+                ),
+                if (station.isVirtual) ...[
+                  const SizedBox(width: 6),
+                  const SimulatedBadge(fontSize: 10),
+                ],
+              ],
             ),
             subtitle: Text(
-              '${station.code != station.name ? '${station.code}\n' : ''}${s.stationLocationDescription(station)}\n${s.heatIndexLabel} ${measurement(station.latest?.heatIndex)} · '
+              '${station.isVirtual ? '${s.simulatedStationNote}\n' : ''}${station.code != station.name ? '${station.code}\n' : ''}${s.stationLocationDescription(station)}\n${s.heatIndexLabel} ${measurement(station.latest?.heatIndex)} · '
               '${station.hasLocation ? (station.online ? s.stationConnected : s.stationLostSignal) : s.stationAwaitingCoords}',
               style: TextStyle(fontSize: 12, color: hw.muted),
             ),

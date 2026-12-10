@@ -18,21 +18,28 @@
   const clockFormat = new Intl.DateTimeFormat("vi-VN", { timeZone, hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
   const dateFormat = new Intl.DateTimeFormat("vi-VN", { timeZone, day: "2-digit", month: "2-digit", year: "numeric" });
   const shortClock = new Intl.DateTimeFormat("vi-VN", { timeZone, hour: "2-digit", minute: "2-digit", hour12: false });
-  // Tên trạm cho người đọc: không ghi mã mạch "ESP32_01" mà ghi "Trạm 01" ("VIRTUAL_02" → "Trạm ảo 02").
-  // Mã thiết bị chỉ hiện ở chỗ quản trị ghi rõ "Mã thiết bị".
+  // Tên trạm cho người đọc: không ghi mã mạch "ESP32_01" mà ghi "Trạm 01".
+  // Trạm ảo (máy chủ gắn cờ is_virtual) sinh số liệu giả lập nên luôn là "Trạm mô phỏng 11",
+  // không bao giờ trông giống trạm IoT thật. Mã thiết bị chỉ hiện ở chỗ quản trị ghi rõ "Mã thiết bị".
+  function isSimulated(id) {
+    const text = String(id ?? "").trim();
+    return /^VIRTUAL[\s_-]*\d+$/i.test(text) || state.devices.some((device) => device.device_id === text && device.is_virtual);
+  }
   function stationCode(id) {
     const text = String(id ?? "").trim();
-    const board = /^ESP32[\s_-]*0*(\d+)$/i.exec(text);
-    if (board) return `Trạm ${board[1].padStart(2, "0")}`;
-    const virtual = /^VIRTUAL[\s_-]*0*(\d+)$/i.exec(text);
-    if (virtual) return `Trạm ảo ${virtual[1].padStart(2, "0")}`;
-    return text;
+    const match = /^(?:ESP32|VIRTUAL)[\s_-]*0*(\d+)$/i.exec(text);
+    if (!match) return text;
+    return `${isSimulated(text) ? "Trạm mô phỏng" : "Trạm"} ${match[1].padStart(2, "0")}`;
   }
   function namedStation(name, id) {
     const text = String(name ?? "").trim();
     const unnamed = !text || text.toUpperCase() === String(id ?? "").trim().toUpperCase() || /^ESP32[\s_-]*\d+$/i.test(text);
-    return unnamed ? stationCode(id) : text;
+    if (unnamed) return stationCode(id);
+    return isSimulated(id) && !/mô phỏng|simulated/i.test(text) ? `${text} (mô phỏng)` : text;
   }
+  const SIMULATED_NOTE = "Trạm mô phỏng · số liệu giả lập, không phải cảm biến thật";
+  const DUST_UNCALIBRATED_NOTE = "Cảm biến bụi chưa hiệu chuẩn: chỉ để tham khảo kỹ thuật, không dùng đánh giá chất lượng không khí.";
+  const dustCalibrated = (reading) => reading?.dust_calibrated === true;
   const stationName = (device) => namedStation(device?.name, device?.device_id);
   const readingStation = (reading) => namedStation(reading?.device_name, reading?.device_id);
   function todayIsoDate() {
@@ -250,10 +257,13 @@
         };
       } else {
         const clean = !(Number(dust.ug_m3) > 0);
+        const calibrated = dustCalibrated(device?.latest);
         dustState = {
           status: "ok",
-          badge: "Bình thường",
-          detail: clean ? `Không khí sạch · ${dustValue}` : `Bụi ước tính ${dustValue}`,
+          badge: calibrated ? "Bình thường" : "Chưa hiệu chuẩn",
+          detail: calibrated
+            ? (clean ? `Không khí sạch · ${dustValue}` : `Bụi ước tính ${dustValue}`)
+            : `Tín hiệu bình thường · bụi ước tính ${dustValue}. ${DUST_UNCALIBRATED_NOTE}`,
         };
       }
     }
@@ -355,7 +365,7 @@
       ["Nhiệt độ", measure(reading?.temperature, " °C"), false],
       ["Độ ẩm", measure(reading?.humidity, " %"), false],
       ["Trạng thái mưa", rainVal, Boolean(rainBroken)],
-      ["Bụi mịn GP2Y1010", dustVal, Boolean(dustBroken)],
+      [dustCalibrated(reading) ? "Bụi mịn GP2Y1010" : "Bụi (ước tính) · chưa hiệu chuẩn", dustVal, Boolean(dustBroken)],
     ];
     $("detail-dialog-readings").replaceChildren(...readingItems.map(([k, v, isWarn]) => {
       const box = node("div", `hw-reading-pill${isWarn ? " warn" : ""}`);
@@ -429,7 +439,7 @@
       open.type = "button";
       open.addEventListener("click", () => selectDevice(device.device_id, true));
       const idLine = node("span", "device-id", device.device_id);
-      if (device.is_virtual) idLine.append(" ", node("span", "virtual-tag", "Mô phỏng"));
+      if (device.is_virtual) idLine.append(" ", node("span", "virtual-tag", "TRẠM MÔ PHỎNG"));
       name.append(open, idLine);
       const coordinates = node("td", "coordinate");
       const position = trustedPosition(device);
@@ -482,6 +492,10 @@
       card.setAttribute("aria-label", `${stationName(device)}, ${device.is_online ? "đang kết nối" : "mất kết nối"}, ${level.label}`);
       const top = node("div", "station-item-heading");
       top.append(node("strong", "", stationName(device)), node("b", "station-number", measure(device.latest?.heat_index, "°")));
+      if (device.is_virtual) {
+        card.classList.add("simulated");
+        top.querySelector("strong").append(" ", node("span", "sim-tag", "MÔ PHỎNG"));
+      }
       const status = node("div", "station-status-line");
       status.append(node("span", "status-label", device.is_online ? "● Đang kết nối" : "○ Mất kết nối"), node("span", "", trustedPosition(device) ? level.label : "Đang định vị"));
       const metrics = node("div", "station-mini-metrics");
@@ -624,18 +638,24 @@
         // Mỗi vùng thuộc đúng 1 trạm (trạm gần nhất), không chồng lên vùng khác nên màu không bị pha.
         const thermalColor = heatLevel === "danger" ? "#ef4444" : heatLevel === "caution" ? "#f59e0b" : heatLevel === "normal" ? "#14b8a6" : "#64748b";
         const radius = zoneRadius[index];
+        // Vùng của trạm mô phỏng: viền nét đứt, tô nhạt, để không lẫn với số đo thật.
+        const simulated = Boolean(device.is_virtual);
         L.circle([position.latitude, position.longitude], {
           radius, color: thermalColor, fillColor: thermalColor,
-          fillOpacity: 0.18, weight: 1.5, opacity: 0.7, interactive: false,
+          fillOpacity: simulated ? 0.08 : 0.18, weight: 1.5, opacity: 0.7, interactive: false,
+          dashArray: simulated ? "6 6" : null,
         }).addTo(state.thermalLayer);
-        L.circle([position.latitude, position.longitude], {
-          radius: radius * 0.4, color: thermalColor, fillColor: thermalColor,
-          fillOpacity: 0.22, weight: 0, interactive: false,
-        }).addTo(state.thermalLayer);
+        if (!simulated) {
+          L.circle([position.latitude, position.longitude], {
+            radius: radius * 0.4, color: thermalColor, fillColor: thermalColor,
+            fillOpacity: 0.22, weight: 0, interactive: false,
+          }).addTo(state.thermalLayer);
+        }
       }
-      const pin = node("div", `station-pin ${device.is_online && position.status !== "last_known" ? warning(device.latest).level : "offline"}`);
+      const pin = node("div", `station-pin ${device.is_online && position.status !== "last_known" ? warning(device.latest).level : "offline"}${device.is_virtual ? " simulated" : ""}`);
       const popup = node("div");
       popup.append(node("div", "popup-title", stationName(device)));
+      if (device.is_virtual) popup.append(node("div", "popup-line sim-note", SIMULATED_NOTE));
       popup.append(node("div", "popup-line", device.is_online ? "● Đang kết nối" : "○ Mất kết nối · Số đo gần nhất"));
       popup.append(node("div", `popup-heat ${warning(device.latest).level}`, measure(device.latest?.heat_index, "°C")));
       popup.append(node("div", "popup-line", `Chỉ số nóng bức · ${warning(device.latest).label}`));
@@ -894,6 +914,7 @@
       }));
       return;
     }
+    if ($("dust-note")) $("dust-note").hidden = rows.some((reading) => dustCalibrated(reading));
     $("history-rows").replaceChildren(...[...rows].reverse().map((reading) => {
       const row = node("tr");
       row.append(node("td", "", timeText(reading.created_at)), node("td", "", measure(reading.temperature, " °C")), node("td", "", measure(reading.humidity, " %")), node("td", "", measure(reading.heat_index, " °C")),
@@ -962,7 +983,7 @@
       );
       $("weather-hours").dataset.source = "lstm";
       $("weather-hours").hidden = false;
-      publicForecastNote("");
+      publicForecastNote(data.simulated ? "Dự báo LSTM trên chuỗi số liệu của trạm mô phỏng (giả lập), không phải cảm biến thật." : "");
       const selected = hours[state.selectedForecastIndex];
       const todayKey = new Intl.DateTimeFormat("sv-SE", { timeZone }).format(new Date());
       const crossesMidnight = typeof selected.time === "string" && selected.time.length >= 10 && selected.time.slice(0, 10) !== todayKey;
@@ -983,7 +1004,8 @@
     $("forecast-status").textContent = level.label;
     $("forecast-status").className = `badge-status ${level.level}`;
     $("forecast-generated").textContent = `Tạo lúc ${timeText(data.generated_at)}`;
-    $("model-note").textContent = data.model_note || "Mô hình thử nghiệm phục vụ đồ án. Kết quả dự báo có thể khác điều kiện thực tế.";
+    $("model-note").textContent = (data.simulated ? "⚠ Trạm mô phỏng: chuỗi đầu vào là số liệu giả lập, không phải cảm biến thật. " : "")
+      + (data.model_note || "Mô hình thử nghiệm phục vụ đồ án. Kết quả dự báo có thể khác điều kiện thực tế.");
     const renderAdminHours = () => {
       $("forecast-hours").replaceChildren(
         ...hours.map((hour, index) =>
@@ -1423,7 +1445,7 @@
       if (/^[=+@\-\t\r]/.test(text)) text = `'${text}`;
       return `"${text.replaceAll('"', '""')}"`;
     };
-    const records = [["Mã thiết bị", "Thời gian (UTC+7)", "Nhiệt độ (°C)", "Độ ẩm (%)", "Chỉ số nóng bức (°C)", "Mưa", "Bụi (µg/m³)", "Cảnh báo"], ...state.history.map((reading) => [reading.device_id, timeText(reading.created_at), reading.temperature, reading.humidity, reading.heat_index, reading.rain_detected == null ? "" : rainText(reading.rain_detected), reading.dust_ug_m3, warning(reading).label])];
+    const records = [["Mã thiết bị", "Thời gian (UTC+7)", "Nhiệt độ (°C)", "Độ ẩm (%)", "Chỉ số nóng bức (°C)", "Mưa", "Bụi ước tính – chưa hiệu chuẩn (µg/m³)", "Cảnh báo"], ...state.history.map((reading) => [reading.device_id, timeText(reading.created_at), reading.temperature, reading.humidity, reading.heat_index, reading.rain_detected == null ? "" : rainText(reading.rain_detected), reading.dust_ug_m3, warning(reading).label])];
     const blob = new Blob(["\uFEFF", records.map((record) => record.map(safeCell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const anchor = node("a");

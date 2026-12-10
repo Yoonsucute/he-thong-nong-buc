@@ -24,6 +24,8 @@ Map<String, Object?> environment() => {
   'rain_probability': 88,
   'is_raining': false,
   'pm2_5': 15.2,
+  // Giả lập cảm biến bụi đã hiệu chuẩn; trường hợp chưa hiệu chuẩn ở test riêng.
+  'dust_calibrated': true,
   'air_quality': {'level': 'moderate', 'label': 'Bụi mịn trung bình'},
   'advisory': {
     'overall_level': 'caution',
@@ -41,7 +43,7 @@ Map<String, Object?> environment() => {
   },
 };
 
-ApiService environmentApi() => ApiService(
+ApiService environmentApi({Map<String, Object?>? env}) => ApiService(
   baseUrl: 'http://iot.test',
   client: MockClient((request) async {
     switch (request.url.path) {
@@ -56,7 +58,7 @@ ApiService environmentApi() => ApiService(
       case '/api/weather':
         return fixtures.respond(fixtures.mockWeather());
       case '/api/environment':
-        return fixtures.respond(environment());
+        return fixtures.respond(env ?? environment());
       case '/api/sensor/forecast':
         return fixtures.respond(
           fixtures.mockForecast(request.url.queryParameters['device_id']),
@@ -76,9 +78,13 @@ Finder tabScroll(int tab) => find
     .first;
 
 void main() {
-  Future<void> openApp(WidgetTester tester, {bool english = false}) async {
+  Future<void> openApp(
+    WidgetTester tester, {
+    bool english = false,
+    Map<String, Object?>? env,
+  }) async {
     fixtures.phoneSize(tester, const Size(1100, 900));
-    final api = environmentApi();
+    final api = environmentApi(env: env);
     addTearDown(api.close);
     await tester.pumpWidget(
       MyApp(
@@ -106,9 +112,37 @@ void main() {
       expect(find.textContaining('ESP32'), findsNothing);
       // Cảm biến UV đã bỏ: thẻ Môi trường không còn ô hay chữ UV.
       expect(find.textContaining('UV'), findsNothing);
-      expect(find.text('Bụi mịn PM2.5 và mưa tại khu vực'), findsOneWidget);
+      expect(find.text('Bụi và mưa tại khu vực'), findsOneWidget);
     },
   );
+
+  testWidgets('uncalibrated dust is reference only, never an air rating', (
+    tester,
+  ) async {
+    // Máy chủ mặc định DUST_CALIBRATED=0: số bụi vẫn có nhưng không xếp loại.
+    final env = environment()
+      ..remove('dust_calibrated')
+      ..['pm2_5'] = 80.0
+      ..['air_quality'] = {
+        'level': 'uncalibrated',
+        'label': 'Bụi (ước tính) – chưa hiệu chuẩn',
+      };
+    await openApp(tester, env: env);
+    await tester.scrollUntilVisible(
+      find.text('BỤI (ƯỚC TÍNH) · CHƯA HIỆU CHUẨN'),
+      200,
+      scrollable: tabScroll(0),
+    );
+    expect(find.text('80.0 µg/m³'), findsOneWidget);
+    expect(find.text('Chỉ tham khảo'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('dust-uncalibrated-note')),
+      findsOneWidget,
+    );
+    for (final rating in ['BỤI MỊN PM2.5', 'Bụi mịn trung bình', 'Ô nhiễm']) {
+      expect(find.textContaining(rating), findsNothing, reason: rating);
+    }
+  });
 
   testWidgets('English mode has no Vietnamese labels or advice', (
     tester,

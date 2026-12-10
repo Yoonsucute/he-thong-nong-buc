@@ -2471,3 +2471,38 @@ body.theme-dark .forecast-detail-badge.danger { background: rgba(251, 113, 133, 
 @media (max-width: 560px) {
   .forecast-detail-grid { grid-template-columns: 1fr; }
 }
+
+/* Trạm mô phỏng (số liệu giả lập): ghim nét đứt, huy hiệu "MÔ PHỎNG" để không lẫn với trạm IoT thật. */
+.station-pin.simulated {
+  border-style: dashed;
+  border-color: #475569;
+  opacity: 0.85;
+}
+.legend-dot.simulated {
+  background: transparent;
+  border: 2px dashed #64748b;
+}
+.sim-tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  vertical-align: middle;
+  background: #e2e8f0;
+  color: #475569;
+  border: 1px dashed #94a3b8;
+}
+.sim-note {
+  color: #64748b;
+  font-style: italic;
+}
+body.theme-dark .sim-tag {
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.5);
+}
+body.theme-dark .station-pin.simulated { border-color: #cbd5e1; }
+body.theme-dark .sim-note { color: #94a3b8; }

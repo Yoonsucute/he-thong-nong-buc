@@ -179,6 +179,8 @@ class _StationDetailScreenState extends State<StationDetailScreen>
                                       ),
                                     ),
                                   ),
+                                  if (_station.isVirtual)
+                                    SimulatedBadge(fontSize: 12),
                                   if (_station.code != _station.name)
                                     Container(
                                       padding: const EdgeInsets.symmetric(
@@ -672,6 +674,11 @@ class _StationDetailScreenState extends State<StationDetailScreen>
             s.forecastGeneratedAt(forecast.generatedAt),
             style: TextStyle(fontSize: 11, color: hw.muted),
           ),
+          if (forecast.simulated || _station.isVirtual)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: SimulatedNote(text: s.simulatedForecastNote),
+            ),
           if (forecast.modelStatus == 'experimental' ||
               forecast.modelNote.isNotEmpty)
             Padding(
@@ -828,11 +835,13 @@ class _StationDetailScreenState extends State<StationDetailScreen>
         const SizedBox(width: 8),
         _statPill(
           hw,
-          s.isVi ? 'Bụi (ước tính)' : 'Dust (est.)',
+          reading.dustCalibrated
+              ? (s.isVi ? 'Bụi (ước tính)' : 'Dust (est.)')
+              : s.dustUncalibratedShort,
           reading.dust == null
               ? '—'
               : '${reading.dust!.toStringAsFixed(0)} µg/m³',
-          hw.ink,
+          reading.dustCalibrated ? hw.ink : hw.muted,
         ),
       ],
     );

@@ -255,15 +255,16 @@ CASES = [
 # Câu hỏi về trạm đo: trả lời từ số đo app gửi kèm (ngữ cảnh).
 STATION_CASES = [
     # Gọi trạm theo số ("trạm 12"), không đọc mã mạch "ESP32_12".
-    ("trạm nào nóng nhất", "trạm 12"),
-    ("chỗ nào nóng nhất", "trạm 12"),
+    # ESP32_12, ESP32_13 là trạm mô phỏng: luôn đọc kèm chữ "mô phỏng".
+    ("trạm nào nóng nhất", "trạm mô phỏng 12"),
+    ("chỗ nào nóng nhất", "trạm mô phỏng 12"),
     ("trạm nào mát nhất", "trạm 01"),
     ("có bao nhiêu trạm đang hoạt động", "2"),
     ("mấy trạm đang kết nối", "2"),
     ("trạm ESP32_01 bao nhiêu độ", "33,4"),
     ("nhiệt độ trạm ESP32_13", "30,1"),
     ("trạm 1 bao nhiêu độ", "Trạm 01: nhiệt độ 33,4"),
-    ("trạm số 12 thế nào", "Trạm 12"),
+    ("trạm số 12 thế nào", "Trạm mô phỏng 12"),
     ("nhiệt độ trạm 13", "30,1"),
     ("trạm 99 bao nhiêu độ", "không thấy trạm 99"),
 ]
@@ -604,13 +605,16 @@ class VoiceCorpusTests(unittest.TestCase):
 
     def test_english_station_answers_use_station_numbers(self):
         hot = va.parse_rules("which station is hottest", STATIONS)
-        self.assertIn("Station 12", hot["reply"])
+        self.assertIn("Simulated station 12", hot["reply"])
         self.assertNotIn("ESP32", hot["reply"])
 
     def test_claude_gets_station_names_and_is_told_not_to_read_codes(self):
         self.assertIn("không đọc mã thiết bị", va.SYSTEM_PROMPT)
         context = json.loads(va._context_text(STATIONS))
-        self.assertEqual([row["ten"] for row in context["tram_do"]], ["Trạm 01", "Trạm 12", "Trạm 13"])
+        self.assertEqual([row["ten"] for row in context["tram_do"]], ["Trạm 01", "Trạm mô phỏng 12", "Trạm mô phỏng 13"])
+        # Claude được báo trạm nào là mô phỏng.
+        self.assertEqual([row.get("mo_phong", False) for row in context["tram_do"]], [False, True, True])
+        self.assertIn('"mo_phong" = true là trạm mô phỏng', va.SYSTEM_PROMPT)
 
     def test_station_questions_without_data_say_so(self):
         result = va.parse_rules("trạm nào nóng nhất", {"stations": []})

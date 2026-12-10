@@ -479,8 +479,26 @@ class AppStrings {
       ? '$count điểm đo đang định vị, chưa có tọa độ hợp lệ.'
       : '$count stations locating, awaiting valid coordinates.';
   String get mapLegendSummary => isVi
-      ? 'Ghim màu: đang kết nối  ·  Ghim xám: vị trí gần nhất'
-      : 'Colored pin: connected  ·  Gray pin: last known';
+      ? 'Ghim màu: đang kết nối  ·  Ghim xám: vị trí gần nhất  ·  Ghim rỗng, nhãn "Mô phỏng": trạm mô phỏng (số liệu giả lập)'
+      : 'Colored pin: connected  ·  Gray pin: last known  ·  Hollow pin labelled "Simulated": simulated station (synthetic data)';
+
+  // Trạm mô phỏng (trạm ảo): số liệu giả lập, luôn ghi rõ để không nhầm với cảm biến thật.
+  String get simulatedBadge => isVi ? 'MÔ PHỎNG' : 'SIMULATED';
+  String get simulatedStationNote => isVi
+      ? 'Trạm mô phỏng · số liệu giả lập, không phải cảm biến thật'
+      : 'Simulated station · synthetic data, not a real sensor';
+  String get simulatedForecastNote => isVi
+      ? 'Dự báo LSTM trên chuỗi số liệu của trạm mô phỏng (giả lập), không phải cảm biến thật.'
+      : 'LSTM forecast from a simulated station\'s synthetic data, not a real sensor.';
+
+  // Cảm biến bụi GP2Y1010 chưa hiệu chuẩn với máy đo chuẩn.
+  String get dustUncalibratedTitle =>
+      isVi ? 'BỤI (ƯỚC TÍNH) · CHƯA HIỆU CHUẨN' : 'DUST (EST.) · UNCALIBRATED';
+  String get dustUncalibratedShort =>
+      isVi ? 'Bụi (ước tính) · chưa hiệu chuẩn' : 'Dust (est.) · uncalibrated';
+  String get dustUncalibratedNote => isVi
+      ? 'Cảm biến bụi chưa hiệu chuẩn: chỉ để tham khảo kỹ thuật, không dùng đánh giá chất lượng không khí.'
+      : 'Dust sensor not calibrated: technical reference only, not an air-quality assessment.';
   String get devicesOnMapTitle =>
       isVi ? 'Thiết bị trên bản đồ' : 'Stations on Map';
   String get devicesOnMapSubtitle => isVi

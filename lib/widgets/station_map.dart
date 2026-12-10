@@ -107,6 +107,8 @@ class _StationMapState extends State<StationMap> {
         LatLng(station.mapLatitude!, station.mapLongitude!),
     ];
     final radii = StationMap.thermalZoneRadii(points);
+    // Trạm mô phỏng: vùng tô rất nhạt, không có lõi đậm, để không trông như
+    // số đo thật của cảm biến.
     return [
       for (var i = 0; i < located.length; i++) ...[
         CircleMarker(
@@ -115,20 +117,21 @@ class _StationMapState extends State<StationMap> {
           useRadiusInMeter: true,
           color: levelColor(
             StationMap.zoneLevel(located[i]),
-          ).withValues(alpha: 0.18),
+          ).withValues(alpha: located[i].isVirtual ? 0.07 : 0.18),
           borderColor: levelColor(
             StationMap.zoneLevel(located[i]),
-          ).withValues(alpha: 0.7),
-          borderStrokeWidth: 1.5,
+          ).withValues(alpha: located[i].isVirtual ? 0.45 : 0.7),
+          borderStrokeWidth: located[i].isVirtual ? 1 : 1.5,
         ),
-        CircleMarker(
-          point: points[i],
-          radius: radii[i] * 0.4,
-          useRadiusInMeter: true,
-          color: levelColor(
-            StationMap.zoneLevel(located[i]),
-          ).withValues(alpha: 0.22),
-        ),
+        if (!located[i].isVirtual)
+          CircleMarker(
+            point: points[i],
+            radius: radii[i] * 0.4,
+            useRadiusInMeter: true,
+            color: levelColor(
+              StationMap.zoneLevel(located[i]),
+            ).withValues(alpha: 0.22),
+          ),
       ],
     ];
   }
@@ -786,6 +789,7 @@ class _StationMapState extends State<StationMap> {
       button: true,
       label:
           '${station.name}, '
+          '${station.isVirtual ? '${s.simulatedStationNote}, ' : ''}'
           '${station.online ? 'đang kết nối' : 'vị trí đã lưu, mất tín hiệu'}, ${station.locationDescription}',
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -820,13 +824,22 @@ class _StationMapState extends State<StationMap> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Text(
-                    station.code,
+                    // Nhãn ghim hẹp: trạm mô phỏng ghi "Mô phỏng 11".
+                    station.isVirtual
+                        ? station.code.replaceFirst(
+                            'Trạm mô phỏng',
+                            s.isVi ? 'Mô phỏng' : 'Sim.',
+                          )
+                        : station.code,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w800,
-                      color: hw.ink,
+                      fontStyle: station.isVirtual
+                          ? FontStyle.italic
+                          : FontStyle.normal,
+                      color: station.isVirtual ? hw.muted : hw.ink,
                     ),
                   ),
                   Text(
@@ -844,7 +857,14 @@ class _StationMapState extends State<StationMap> {
                 ],
               ),
             ),
-            Icon(Icons.location_on, size: 40, color: pinColor),
+            Icon(
+              // Ghim rỗng cho trạm mô phỏng, ghim đặc cho trạm IoT thật.
+              station.isVirtual
+                  ? Icons.location_on_outlined
+                  : Icons.location_on,
+              size: 40,
+              color: pinColor,
+            ),
           ],
         ),
       ),

@@ -11,13 +11,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-  <link rel="stylesheet" href="{{ url_for('static', filename='public.css', v='ui-v28') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='public.css', v='ui-v31') }}">
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"></script>
   <link rel="stylesheet" href="{{ url_for('static', filename='user_location.css', v='ui-v16') }}">
   <script defer src="{{ url_for('static', filename='user_location.js', v='ui-v16') }}"></script>
   <script defer src="{{ url_for('static', filename='weather.js', v='ui-v30') }}"></script>
-  <script defer src="{{ url_for('static', filename='dashboard.js', v='ui-v30') }}"></script>
+  <script defer src="{{ url_for('static', filename='dashboard.js', v='ui-v31') }}"></script>
 </head>
 <body class="public-view theme-dark" data-active-tab="weather">
   <a class="skip-link" href="#main">Đến nội dung chính</a>
@@ -244,6 +244,7 @@
             <span><i class="legend-dot caution"></i> Nóng bức</span>
             <span><i class="legend-dot danger"></i> Rất nóng</span>
             <span><i class="legend-dot offline"></i> Chưa cập nhật mới</span>
+            <span><i class="legend-dot simulated"></i> Trạm mô phỏng (số liệu giả lập)</span>
           </div>
           <span class="imagery-label">Cập nhật <span id="sync-time">—</span><span id="sync-date" class="visually-hidden"></span></span>
         </div>

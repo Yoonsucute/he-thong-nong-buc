@@ -25,10 +25,10 @@ except ImportError:  # SDK chưa cài: chỉ dùng bộ luật.
     anthropic = None
 try:
     from .assistant_examples import EXAMPLE_TIME, EXAMPLES
-    from .station_names import station_label, station_number
+    from .station_names import is_simulated, station_label, station_number
 except ImportError:
     from assistant_examples import EXAMPLE_TIME, EXAMPLES
-    from station_names import station_label, station_number
+    from station_names import is_simulated, station_label, station_number
 
 bp = Blueprint("voice_assistant", __name__)
 
@@ -88,7 +88,9 @@ chọn "rain_route" với đúng nơi đi, nơi đến đó. "origin" = app khô
 - "noi_vua_nhac": nơi vừa nhắc trong hội thoại. "đến đó", "ở đấy", "chỗ đó", "there" là nơi này; không có thì \
 hỏi lại nơi nào (chọn "answer", "awaiting" = "destination"), không đoán. "đây", "chỗ này" là chỗ người dùng đứng.
 - "tram_do": các trạm đo. "online" = false là trạm mất kết nối; "age_min" = số phút từ lần đo cuối, trên 30 phút \
-thì nói rõ số đo đã cũ. Chỉ nói về trạm có trong danh sách; trạm không có thì nói không thấy trạm đó.
+thì nói rõ số đo đã cũ. "mo_phong" = true là trạm mô phỏng (số liệu giả lập, không phải cảm biến thật): luôn gọi \
+đúng "ten" có chữ "mô phỏng", không bao giờ gọi là trạm thật. Chỉ nói về trạm có trong danh sách; trạm không có thì \
+nói không thấy trạm đó.
 - "history": vài lượt hội thoại gần nhất, để hiểu câu nói tiếp nối.
 
 Quy tắc:
@@ -461,13 +463,13 @@ def _station_answer(plain, context, english):
         return _action("answer", _say(
             f"The coolest is {station_label(str(low['id'])[:40], True)}, "
             f"heat index {_num(low['heat_index'], True)}°C.",
-            f"Mát nhất là trạm {station_number(str(low['id'])[:40])}, "
+            f"Mát nhất là {_lower_first(station_label(str(low['id'])[:40]))}, "
             f"chỉ số nóng bức {_num(low['heat_index'])} độ.", english))
     top = max(ranked, key=lambda s: s["heat_index"])
     return _action("answer", _say(
         f"The hottest is {station_label(str(top['id'])[:40], True)}, "
         f"heat index {_num(top['heat_index'], True)}°C.",
-        f"Nóng nhất là trạm {station_number(str(top['id'])[:40])}, "
+        f"Nóng nhất là {_lower_first(station_label(str(top['id'])[:40]))}, "
         f"chỉ số nóng bức {_num(top['heat_index'])} độ.", english) + _freshness(top, english))
 
 
@@ -1735,8 +1737,11 @@ def _context_text(context, now=None):
             if isinstance(st, dict):
                 row = {k: st.get(k) for k in ("id", "temperature", "humidity", "heat_index", "online", "distance_km",
                                               "age_min") if k in st}
-                # Tên đọc cho người dùng: "Trạm 15", không đọc mã mạch "ESP32_15".
+                # Tên đọc cho người dùng: "Trạm 15", không đọc mã mạch "ESP32_15";
+                # trạm ảo là "Trạm mô phỏng 15" và được đánh dấu để Claude không gọi là trạm thật.
                 row["ten"] = station_label(st.get("id"))
+                if is_simulated(st.get("id")):
+                    row["mo_phong"] = True
                 rows.append(row)
         safe["tram_do"] = rows
     dialog = _dialog_context(context)

@@ -15,7 +15,7 @@ import pymysql
 try:
     from .cloud_voice import bp as voice_api, start_warm_up as start_voice_warm_up
     from .admin_auth import admin_required, init_admin_auth
-    from .alerts_notifier import dispatch_alert_async, health_advisory
+    from .alerts_notifier import dispatch_alert_async, dust_calibrated, health_advisory
     from .env_file import load_env_file
     from .notify_links import bp as notify_api, start_bots as start_notify_bots
     from .rain_routes import http_json, init_rain_routes
@@ -26,7 +26,7 @@ try:
 except ImportError:
     from cloud_voice import bp as voice_api, start_warm_up as start_voice_warm_up
     from admin_auth import admin_required, init_admin_auth
-    from alerts_notifier import dispatch_alert_async, health_advisory
+    from alerts_notifier import dispatch_alert_async, dust_calibrated, health_advisory
     from env_file import load_env_file
     from notify_links import bp as notify_api, start_bots as start_notify_bots
     from rain_routes import http_json, init_rain_routes
@@ -260,6 +260,9 @@ def reading_json(row):
         result["heat_index"] = calculate_heat_index(result["temperature"], result["humidity"])
     if result.get("rain_detected") is not None:
         result["rain_detected"] = bool(result["rain_detected"])
+    if result.get("dust_ug_m3") is not None:
+        # Web/app hiện nhãn "chưa hiệu chuẩn" khi cờ này là false.
+        result["dust_calibrated"] = dust_calibrated()
     result["created_at"] = iso_datetime(row.get("created_at"))
     result.update(location_json(row))
     result.update(gps_json(row))
@@ -754,11 +757,14 @@ def get_ai_forecast():
     )
     with database() as connection, connection.cursor() as cursor:
         if not device_id:
-            cursor.execute("SELECT device_id FROM sensor_logs ORDER BY id DESC LIMIT 1")
-            latest = cursor.fetchone()
-            if not latest:
+            # Không chỉ định trạm: ưu tiên trạm IoT thật gửi gần nhất, chỉ dùng trạm mô phỏng
+            # khi chưa có trạm thật nào (trạm ảo gửi dày nên thường là bản ghi mới nhất).
+            cursor.execute("""SELECT device_id FROM sensor_logs GROUP BY device_id
+                ORDER BY MAX(id) DESC""")
+            candidates = [row["device_id"] for row in cursor.fetchall()]
+            if not candidates:
                 raise ApiError("Chưa có dữ liệu để dự báo.", 422, "insufficient_data")
-            device_id = latest["device_id"]
+            device_id = next((item for item in candidates if not is_virtual(item)), candidates[0])
         cursor.execute("""SELECT DATE_FORMAT(created_at, '%%Y-%%m-%%d %%H:00:00') AS hour,
             AVG(temperature) AS temperature, AVG(humidity) AS humidity,
             AVG(heat_index) AS heat_index FROM sensor_logs
@@ -787,6 +793,8 @@ def get_ai_forecast():
         model_note=model_note,
         imputed_hours=imputed_hours,
         data_source="sensor+linear_imputation" if imputed_hours > 0 else "sensor",
+        # Trạm mô phỏng: chuỗi đầu vào là số liệu giả lập, giao diện phải ghi rõ.
+        simulated=is_virtual(device_id),
     )
     payload["advisory"] = health_advisory(heat_index=max(predictions))
     return jsonify(**payload)

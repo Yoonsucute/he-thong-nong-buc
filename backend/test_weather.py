@@ -59,6 +59,18 @@ class WeatherApiTests(unittest.TestCase):
         self.assertEqual(data["pm2_5"], 24.0)
         self.assertEqual(data["heat_index"], 36.2)
 
+    def test_environment_marks_uncalibrated_dust(self):
+        station = self.sample_station(dust=80.0)
+        for flag, calibrated, level in (("0", False, "uncalibrated"), ("1", True, "unhealthy")):
+            with patch.dict("os.environ", {"DUST_CALIBRATED": flag}), \
+                 patch.dict(app.extensions, route_heat=(lambda: [station], lambda s: [])):
+                data = app.test_client().get("/api/environment?point=11.02,106.65").get_json()
+            self.assertIs(data["dust_calibrated"], calibrated)
+            self.assertEqual(data["pm2_5"], 80.0, "số đo vẫn được trả để tham khảo kỹ thuật")
+            self.assertEqual(data["air_quality"]["level"], level)
+            dust_advice = any("bụi" in item.lower() for item in data["advisory"]["recommendations"])
+            self.assertEqual(dust_advice, calibrated)
+
 
 if __name__ == "__main__":
     unittest.main()

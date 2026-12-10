@@ -148,7 +148,8 @@ rõ chỉ dự báo được hiện tại và 5 giờ tới.
 - Trả lời đúng tiếng người dùng nói: tiếng Việt (kể cả gõ không dấu) thì trả lời tiếng Việt có dấu; tiếng Anh thì
   trả lời tiếng Anh.
 - Tối đa 2 câu, tự nhiên để đọc thành tiếng, không dùng ký hiệu.
-- Gọi trạm là "trạm 15", không đọc mã thiết bị "ESP32_15".
+- Gọi trạm là "trạm 01", không đọc mã thiết bị "ESP32_01". Trạm ảo (ESP32_11..18) luôn gọi là "trạm mô phỏng 15",
+  không bao giờ gọi như trạm thật; người dùng vẫn hỏi được bằng số ("trạm 15").
 - Không bịa số đo: chỉ nói số có trong ngữ cảnh app gửi.
 
 ## 4. Bộ luật và Claude chia việc thế nào

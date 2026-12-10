@@ -5,12 +5,12 @@ from flask import Blueprint, current_app, jsonify, request
 
 try:
     from .rain_routes import RouteError, coordinate, distance, number, route_error
-    from .alerts_notifier import classify_pm25, health_advisory
+    from .alerts_notifier import classify_pm25, dust_calibrated, health_advisory
     from .station_names import display_name as station_display_name
     from .ml.ml_service import calculate_heat_index
 except ImportError:
     from rain_routes import RouteError, coordinate, distance, number, route_error
-    from alerts_notifier import classify_pm25, health_advisory
+    from alerts_notifier import classify_pm25, dust_calibrated, health_advisory
     from station_names import display_name as station_display_name
     from ml.ml_service import calculate_heat_index
 
@@ -139,6 +139,8 @@ def environment():
         "rain_probability": None,
         "is_raining": advisory["is_raining"],
         "pm2_5": pm2_5,
+        # Cảm biến bụi chưa hiệu chuẩn: pm2_5 chỉ để tham khảo, air_quality không xếp loại.
+        "dust_calibrated": dust_calibrated(),
         "pm10": None,
         "us_aqi": None,
         "air_quality": classify_pm25(pm2_5),

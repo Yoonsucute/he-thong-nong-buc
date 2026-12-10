@@ -116,9 +116,11 @@ class WeatherPanelState extends State<WeatherPanel> {
       }
       return nearest;
     }
+    // Mặc định là trạm IoT thật; trạm mô phỏng chỉ khi chưa có trạm thật.
     return widget.stations
             .where((station) => station.id == _stationId)
             .firstOrNull ??
+        widget.stations.where((station) => !station.isVirtual).firstOrNull ??
         widget.stations.firstOrNull;
   }
 
@@ -145,7 +147,9 @@ class WeatherPanelState extends State<WeatherPanel> {
     final station = _station;
     if (station == null || !station.hasLocation) return s.defaultCity;
     // Trạm chưa đặt tên riêng ("Trạm 01"): ghi khu vực, không ghi tên trạm.
-    final isRawCode = station.name == station.code;
+    // Trạm mô phỏng luôn ghi tên ("Trạm mô phỏng 11") để số liệu giả lập không
+    // bị hiểu là số đo thật tại khu vực.
+    final isRawCode = station.name == station.code && !station.isVirtual;
     if (station.online) {
       return isRawCode
           ? (s.isVi ? 'Khu vực hiện tại' : 'Current area')
@@ -1063,6 +1067,10 @@ class WeatherPanelState extends State<WeatherPanel> {
             ],
           ),
           const SizedBox(height: 12),
+          if (useLstm && (_forecast!.simulated || _station!.isVirtual)) ...[
+            SimulatedNote(text: s.simulatedForecastNote),
+            const SizedBox(height: 12),
+          ],
           if (_forecastLoading)
             Text(s.loadingForecast, style: TextStyle(color: hw.muted))
           else if (items.isNotEmpty) ...[
@@ -1353,13 +1361,21 @@ class WeatherPanelState extends State<WeatherPanel> {
         : 'Rain measured at ${stationLabel('${sensor['station_name'] ?? sensor['station_id']}')} '
               '(${sensor['distance_km']} km away); other metrics from local forecast.';
 
+    // Cảm biến bụi chưa hiệu chuẩn: chỉ hiện số ước tính màu xám, không xếp
+    // loại chất lượng không khí.
+    final dustCalibrated = env['dust_calibrated'] == true;
+    final dustUncalibrated = pm25 != null && !dustCalibrated;
     final pmTile = _envStatusTile(
       hw,
       icon: Icons.air_rounded,
-      title: s.isVi ? 'BỤI MỊN PM2.5' : 'PM2.5 DUST',
+      title: dustUncalibrated
+          ? s.dustUncalibratedTitle
+          : (s.isVi ? 'BỤI MỊN PM2.5' : 'PM2.5 DUST'),
       value: pm25 == null ? '—' : '${(pm25 as num).toStringAsFixed(1)} µg/m³',
-      badge: airLabel,
-      accent: levelColor(airLevel),
+      badge: dustUncalibrated
+          ? (s.isVi ? 'Chỉ tham khảo' : 'Reference only')
+          : airLabel,
+      accent: dustUncalibrated ? hw.muted : levelColor(airLevel),
     );
     final rainTile = _envStatusTile(
       hw,
@@ -1410,8 +1426,8 @@ class WeatherPanelState extends State<WeatherPanel> {
                     const SizedBox(height: 2),
                     Text(
                       s.isVi
-                          ? 'Bụi mịn PM2.5 và mưa tại khu vực'
-                          : 'Local PM2.5 dust and rain status',
+                          ? 'Bụi và mưa tại khu vực'
+                          : 'Local dust and rain status',
                       style: TextStyle(fontSize: 12, color: hw.muted),
                     ),
                   ],
@@ -1451,6 +1467,23 @@ class WeatherPanelState extends State<WeatherPanel> {
               Expanded(child: rainTile),
             ],
           ),
+          if (dustUncalibrated) ...[
+            const SizedBox(height: 10),
+            Row(
+              key: const ValueKey('dust-uncalibrated-note'),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.info_outline_rounded, size: 14, color: hw.muted),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    s.dustUncalibratedNote,
+                    style: TextStyle(fontSize: 11.5, color: hw.muted),
+                  ),
+                ),
+              ],
+            ),
+          ],
           if (sensorNote != null) ...[
             const SizedBox(height: 10),
             Row(

@@ -20,9 +20,29 @@ _cooldown_lock = threading.Lock()
 _last_sent = {}
 
 
+def dust_calibrated():
+    """Cảm biến bụi GP2Y1010 đã hiệu chuẩn với máy đo chuẩn chưa (DUST_CALIBRATED=1 trong .env).
+
+    Chưa hiệu chuẩn (mặc định): số đo bụi chỉ để tham khảo kỹ thuật. Không xếp loại chất
+    lượng không khí, không đưa vào khuyến nghị sức khỏe và không gửi cảnh báo theo bụi.
+    """
+    return os.getenv("DUST_CALIBRATED", "0").strip().lower() in ("1", "true", "yes")
+
+
+UNCALIBRATED_DUST = {
+    "level": "uncalibrated",
+    "label": "Bụi (ước tính) – chưa hiệu chuẩn",
+    "advice": None,
+    "note": "Cảm biến bụi chưa hiệu chuẩn: số liệu chỉ để tham khảo kỹ thuật, "
+            "không dùng để đánh giá chất lượng không khí.",
+}
+
+
 def classify_pm25(pm2_5):
     if pm2_5 is None:
         return {"level": "unknown", "label": "Chưa có dữ liệu bụi mịn", "advice": None}
+    if not dust_calibrated():
+        return dict(UNCALIBRATED_DUST)
     val = float(pm2_5)
     if val <= 12:
         return {"level": "good", "label": "Không khí tốt", "advice": "Chất lượng không khí trong lành."}
@@ -107,7 +127,8 @@ def build_alert_message(device_id, reading):
         f"⚠️ CẢNH BÁO HEATWATCH [{station_label(device_id)}]",
         f"• Chỉ số nóng bức (HI): {hi} °C (Nhiệt độ: {temp} °C | Độ ẩm: {hum}%)",
     ]
-    if pm25 is not None:
+    if pm25 is not None and dust_calibrated():
+        # Bụi chưa hiệu chuẩn không được đưa vào tin cảnh báo chính thức.
         parts.append(f"• Bụi mịn PM2.5: {pm25} µg/m³ ({classify_pm25(pm25)['label']})")
     if rain:
         parts.append("• Trạng thái mưa: Phát hiện có mưa tại trạm")
@@ -120,7 +141,7 @@ def should_trigger_alert(reading):
     pm25 = reading.get("pm2_5") if reading.get("pm2_5") is not None else reading.get("dust_ug_m3")
     if hi is not None and float(hi) >= 38.0:
         return True
-    if pm25 is not None and float(pm25) >= 55.5:
+    if pm25 is not None and dust_calibrated() and float(pm25) >= 55.5:
         return True
     return False
 

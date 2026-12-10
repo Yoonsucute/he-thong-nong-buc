@@ -178,6 +178,27 @@ class ApiTests(TestCase):
             self.assertEqual(call.args[1], ("A",))
         self.assertIn("AVG(temperature)", self.cursor.execute.call_args_list[0].args[0])
 
+    def test_forecast_without_device_prefers_real_station_over_simulated(self):
+        # Trạm ảo gửi dày nên luôn là bản ghi mới nhất; dự báo mặc định vẫn phải là trạm thật.
+        self.cursor.fetchall.side_effect = [
+            [{"device_id": "ESP32_12"}, {"device_id": "ESP32_15"}, {"device_id": "ESP32_01"}],
+            self.hourly(),
+        ]
+        self.cursor.fetchone.return_value = self.reading("ESP32_01")
+        with patch.object(api, "run_lstm_forecast", return_value=[30, 31, 32, 33, 34]):
+            response = self.client.get("/api/sensor/forecast")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["device_id"], "ESP32_01")
+        self.assertIs(response.json["simulated"], False)
+
+    def test_forecast_of_simulated_station_is_flagged(self):
+        self.cursor.fetchall.return_value = self.hourly()
+        self.cursor.fetchone.return_value = self.reading("ESP32_12")
+        with patch.object(api, "run_lstm_forecast", return_value=[30, 31, 32, 33, 34]):
+            response = self.client.get("/api/sensor/forecast?device_id=ESP32_12")
+        self.assertEqual(response.status_code, 200)
+        self.assertIs(response.json["simulated"], True)
+
     def test_model_unavailable_does_not_return_fake_prediction(self):
         self.cursor.fetchall.return_value = self.hourly()
         self.cursor.fetchone.return_value = self.reading("A")
@@ -760,7 +781,8 @@ class ApiTests(TestCase):
         self.cursor.lastrowid = 77
         alerts_notifier._last_sent.clear()
         sent_messages = []
-        with patch.dict("os.environ", {"ZALO_WEBHOOK_URL": "https://zalo.test/hook"}), \
+        # Chỉ khi cảm biến bụi đã hiệu chuẩn (DUST_CALIBRATED=1) thì bụi mới là căn cứ cảnh báo.
+        with patch.dict("os.environ", {"ZALO_WEBHOOK_URL": "https://zalo.test/hook", "DUST_CALIBRATED": "1"}), \
              patch.object(alerts_notifier, "_http_post_json", side_effect=lambda u, p, **kw: sent_messages.append(p)), \
              patch("backend.alerts_notifier.threading.Thread") as mock_thread:
             mock_thread.side_effect = lambda target, **kw: MagicMock(start=target)
@@ -777,6 +799,28 @@ class ApiTests(TestCase):
         self.assertNotIn("UV", text)
         self.assertIn("Bụi mịn PM2.5: 62.0", text)
         self.assertIn("Phát hiện có mưa tại trạm", text)
+
+    def test_uncalibrated_dust_never_triggers_or_appears_in_alerts(self):
+        from . import alerts_notifier
+        alerts_notifier._last_sent.clear()
+        sent_messages = []
+        with patch.dict("os.environ", {"ZALO_WEBHOOK_URL": "https://zalo.test/hook", "DUST_CALIBRATED": "0"}), \
+             patch.object(alerts_notifier, "_http_post_json", side_effect=lambda u, p, **kw: sent_messages.append(p)), \
+             patch("backend.alerts_notifier.threading.Thread") as mock_thread:
+            mock_thread.side_effect = lambda target, **kw: MagicMock(start=target)
+            # Bụi rất cao nhưng chưa hiệu chuẩn, trời mát: không gửi gì.
+            self.assertFalse(alerts_notifier.dispatch_alert_async(
+                "A", {"heat_index": 27.0, "temperature": 26.5, "humidity": 55.0, "dust_ug_m3": 120.0}))
+            # Trời nguy hiểm: gửi cảnh báo nóng bức, nhưng không nhắc tới bụi chưa hiệu chuẩn.
+            self.assertTrue(alerts_notifier.dispatch_alert_async(
+                "B", {"heat_index": 40.1, "temperature": 35.0, "humidity": 60.0, "dust_ug_m3": 120.0}))
+        self.assertEqual(len(sent_messages), 1)
+        self.assertNotIn("Bụi", sent_messages[0]["message"])
+        info = alerts_notifier.classify_pm25(120.0)
+        self.assertEqual(info["level"], "uncalibrated")
+        advisory = alerts_notifier.health_advisory(heat_index=30.0, pm2_5=120.0)
+        self.assertEqual(advisory["overall_level"], "normal")
+        self.assertFalse(any("Bụi" in item or "bụi" in item for item in advisory["recommendations"]))
 
 if __name__ == "__main__":
     main()

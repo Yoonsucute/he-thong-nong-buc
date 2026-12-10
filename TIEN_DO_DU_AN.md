@@ -1,8 +1,20 @@
 # Tiến độ dự án HeatWatch
 
-Cập nhật: 09/12/2026. Bảng tổng hợp tích xanh/đỏ: [BAO_CAO_TINH_TRANG.md](BAO_CAO_TINH_TRANG.md). Dựa trên mã nguồn hiện tại và cấu hình `backend/.env` trên máy phát triển.
+Cập nhật: 10/12/2026. Bảng tổng hợp tích xanh/đỏ: [BAO_CAO_TINH_TRANG.md](BAO_CAO_TINH_TRANG.md). Dựa trên mã nguồn hiện tại và cấu hình `backend/.env` trên máy phát triển.
 
 ## ✅ Đã làm được
+
+### Trung thực dữ liệu — giai đoạn 1 hoàn thiện (10/12/2026)
+- [x] Trạm ảo `ESP32_11..18` luôn hiện là **"Trạm mô phỏng NN"** (máy chủ `station_names.py`, web `dashboard.js`, app `stationLabel`); tên riêng thêm "(mô phỏng)". Mã thiết bị và dữ liệu MySQL giữ nguyên.
+- [x] Huy hiệu "MÔ PHỎNG" ở danh sách trạm, chi tiết trạm, popup; ghim rỗng/nét đứt, vùng nhiệt nhạt trên bản đồ web và app; chú thích bản đồ. Trợ lý đọc "trạm mô phỏng 12" và Claude nhận cờ `mo_phong`.
+- [x] Dự báo: API gắn `simulated`; web và app ghi rõ khi dự báo chạy trên số liệu mô phỏng. `/api/sensor/forecast` không kèm `device_id` chọn trạm thật gửi gần nhất; tab Thời tiết mặc định chọn trạm thật.
+- [x] Bụi chưa hiệu chuẩn: `DUST_CALIBRATED=0` (mặc định) thì ghi "Bụi (ước tính) · chưa hiệu chuẩn", không xếp loại chất lượng không khí, không đưa vào khuyến nghị, không gửi cảnh báo Telegram/Zalo theo bụi.
+- [x] README ghi đúng: dữ liệu fine-tune `phu_hoa_tdm_45d.csv` là Open-Meteo + dao động mô phỏng, chỉ số MAE/R² chưa kiểm chứng trên cảm biến thật; thêm bảng "Dữ liệu thật và dữ liệu mô phỏng".
+- [x] Test: backend 299 đạt (thêm 5), Flutter 246 đạt, 2 bỏ qua (thêm 4); `flutter analyze` sạch.
+- [ ] Khởi động lại Flask để chạy code mới; mở web bằng Ctrl+F5 (tệp tĩnh đã lên `ui-v31`).
+- [ ] Build lại APK để điện thoại có nhãn trạm mô phỏng và bụi chưa hiệu chuẩn.
+- [ ] Giai đoạn 2: script tìm chuỗi giờ liên tục và đánh giá LSTM trên dữ liệu trạm thật (so với persistence); thẻ "Dữ liệu trạm thật" trên trang admin.
+- [ ] **Bật ESP32_01 chạy liên tục** (≥ 12 giờ để dự báo trạm thật, ≥ 7 ngày để đánh giá mô hình). Ngày 10/12: mới 41 giờ dữ liệu, chuỗi liên tục dài nhất 6 giờ.
 
 ### Thiết bị ESP32 (`firmware/`)
 - [x] Đo nhiệt độ, độ ẩm bằng SHT31; tính chỉ số nóng bức (HI) ngay trên mạch.

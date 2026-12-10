@@ -640,6 +640,7 @@ class StationQuickView extends StatelessWidget {
                           ),
                         ),
                       ),
+                      if (station.isVirtual) const SimulatedBadge(),
                       // Tên riêng (ví dụ trạm ảo "Ảo 01 · Chợ Bến Thành"):
                       // ghi thêm số trạm; tên đã là "Trạm 01" thì thôi.
                       if (station.code != station.name)
@@ -960,4 +961,74 @@ class _TrendPainter extends CustomPainter {
       oldDelegate.high != high ||
       oldDelegate.forecast != forecast ||
       oldDelegate.hw != hw;
+}
+
+/// Huy hiệu "MÔ PHỎNG" cho trạm ảo (số liệu giả lập): viền nét xám, để không
+/// lẫn với trạm IoT thật ở danh sách, chi tiết trạm và bản đồ.
+class SimulatedBadge extends StatelessWidget {
+  const SimulatedBadge({super.key, this.fontSize = 11});
+
+  final double fontSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final hw = HeatWatchColors.of(context);
+    return Semantics(
+      label: s.simulatedStationNote,
+      child: Container(
+        key: const ValueKey('simulated-badge'),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+        decoration: BoxDecoration(
+          color: hw.subtleSurface,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: hw.muted, width: 1.2),
+        ),
+        child: Text(
+          s.simulatedBadge,
+          style: TextStyle(
+            fontSize: fontSize,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.4,
+            color: hw.muted,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Ghi chú nền xám cho số liệu/dự báo của trạm mô phỏng.
+class SimulatedNote extends StatelessWidget {
+  const SimulatedNote({super.key, required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final hw = HeatWatchColors.of(context);
+    return Container(
+      key: const ValueKey('simulated-note'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: hw.subtleSurface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: hw.cardBorder),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.science_outlined, size: 15, color: hw.muted),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(fontSize: 11, color: hw.muted, height: 1.4),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
