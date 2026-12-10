@@ -1809,13 +1809,10 @@ class _DashboardScreenState extends State<DashboardScreen>
       key: _routePanelKey,
       api: _api,
       defaultOrigin: _userPosition,
-      onPlan: (plan) {
-        if (plan == null && _nav != null) _stopNavigation(speak: false);
-        setState(() {
-          _rainPlan = plan;
-          _selectedRouteId = null;
-        });
-      },
+      onPlan: (plan) => setState(() {
+        _rainPlan = plan;
+        _selectedRouteId = null;
+      }),
       onRouteSelected: (route) {
         setState(() => _selectedRouteId = route.id);
         final mapContext = _routeMapKey.currentContext;
