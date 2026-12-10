@@ -2,8 +2,7 @@
 
 Ngày lập: 10/12/2026. Người lập: Claude, sau khi đối chiếu toàn bộ 32 tệp `.md` với mã nguồn, MySQL và các tệp dữ liệu trong workspace.
 
-- Nhánh `tro-ly-giong-noi`. Commit mới nhất là `9d9c30b` (Giai đoạn 1).
-- Giai đoạn 2 đã xong nhưng **chưa commit**, đang chờ người dùng duyệt.
+- Nhánh `tro-ly-giong-noi`. Giai đoạn 1 là commit `9d9c30b`; Giai đoạn 2 là commit `1d20e0b`.
 - Các tệp Neon tạo trong `backend/ml/` và thư mục `bao_ve_do_an/` **chưa được theo dõi trong git**.
 
 Từ nay, file này là tài liệu bàn giao chung. Những gì ghi ở đây đã được kiểm tra với code. Nếu một tài liệu cũ nói khác, hãy theo file này.
@@ -31,7 +30,7 @@ ESP32 + SHT31 (+ GPS ATGM336H, cảm biến mưa, bụi GP2Y1010) ── 4G A768
 ### 1.2. Tính năng chạy được, đã kiểm chứng bằng test tự động
 
 Kết quả test ngày 10/12/2026:
-- Backend: 315 test đều đạt. Con số này đã gồm phần Giai đoạn 2 chưa commit.
+- Backend: 316 test đều đạt.
 - Flutter: 246 test đạt, 2 test bỏ qua. `flutter analyze` không báo lỗi.
 
 Các tính năng:
@@ -88,7 +87,7 @@ Các tính năng:
   - Backend: `test_station_names.py`, `test_app.py`, `test_weather.py`, `test_voice_corpus.py`.
   - Flutter: `test/station_label_test.dart`, `test/environment_card_test.dart`.
 
-### 2.3. Giai đoạn 2 — chưa commit, chờ duyệt
+### 2.3. Giai đoạn 2 — commit `1d20e0b`
 - **Tệp mới:**
   - `backend/ml/real_data.py`: đếm các đoạn giờ liên tục theo đúng cách gom giờ của chức năng dự báo, loại trạm mô phỏng.
   - `backend/ml/evaluate_real_station.py`: chấm LSTM trên số đo thật, so với cách đoán "giữ nguyên giá trị giờ trước" (persistence). Script chỉ đọc MySQL, dùng được cho cả v1 lẫn v2 qua tham số `--model` và `--scaler`. Chưa có đoạn 17 giờ liên tục thì script trả mã 2 và không đưa ra con số; dưới 152 cửa sổ thì kết quả ghi "SƠ BỘ".
@@ -125,7 +124,7 @@ Các tính năng:
 
 ### 3.2. Gói bàn giao kỹ thuật (nằm ngoài repo, tại `../ban_giao_heatwatch/`)
 - `../ban_giao_heatwatch/HeatWatch_Source_Handover.zip` (`9,37 MB`, 303 tệp sạch bí mật tại thời điểm commit `9a809d4`, giữ nguyên mã nguồn gốc, loại trừ `build/`, `.dart_tool/`, `backend/.env`, `backend/instance/`, `backend/voices/`, `bao_ve_do_an/`).
-- 10 tài liệu bàn giao gốc trong `../ban_giao_heatwatch/docs/` (`PROJECT_OVERVIEW.md`, `FEATURE_LIST.md`, `CODE_STRUCTURE.md`, `DATABASE_DOCUMENTATION.md`, `API_DOCUMENTATION.md`, `SYSTEM_WORKFLOW.md`, `AI_MODEL_DOCUMENTATION.md`, `KNOWN_ISSUES.md`, `SETUP_GUIDE.md`, `HANDOVER_FOR_AI.md`) + 4 bản sao báo cáo ML trùng tên (đồng ý xóa ở bảng cuối).
+- `../ban_giao_heatwatch/archive/`: đã lưu trữ 10 tài liệu bàn giao gốc + `DINH_CHINH_TAI_LIEU_BAN_GIAO.md` (xem mục 3.4); đã xóa 4 bản sao báo cáo ML trùng và thêm `../ban_giao_heatwatch/README.md` chỉ dẫn về `PROJECT_HANDOFF.md`.
 
 ### 3.3. Nghiên cứu thu thập dữ liệu 5 năm & huấn luyện thử nghiệm LSTM v2 (chưa commit, tách biệt hoàn toàn với v1)
 - `backend/ml/fetch_historical_era5_noaa.py`: kịch bản tải ngoại tuyến và kiểm tra chất lượng 3 nguồn tách biệt (ERA5-Land 5 năm, NOAA ISD/METAR `VVTS`, snapshot `ESP32_01` từ MySQL).
@@ -135,7 +134,19 @@ Các tính năng:
   - `esp32_01_real_snapshot.csv` (`5.962` bản ghi / `41` giờ rời rạc từ MySQL, không chứa trạm mô phỏng) và `dataset_manifest.json` (siêu dữ liệu & đối chiếu ERA5-Land vs NOAA `VVTS`).
 - `backend/ml/train_lstm_v2.py`: huấn luyện phiên bản `LSTM v2` trên 5 năm ERA5-Land (chia Train 70% / Val 15% / Test 15% trên chuỗi giờ gốc trước khi tạo cửa sổ trượt; fit scaler chỉ trên Train), đánh giá so sánh với Persistence và `LSTM v1`.
 - `backend/ml/v2_era5_land/`: lưu riêng `heat_index_lstm_v2.keras`, `scaler_v2.pkl`, `heat_index_lstm_v2_finetuned.keras`, `evaluation_metrics_v2.json` (**không ghi đè** `heat_index_lstm.keras` / `scaler.pkl` đang chạy).
-- `backend/ml/reports/`: 4 báo cáo (`DATA_SOURCE_DOCUMENTATION.md`, `DATA_QUALITY_REPORT.md`, `LSTM_TRAINING_REPORT.md`, `MODEL_EVALUATION_REPORT.md`) — sẽ sửa đồng bộ theo các điểm `N1–N8` ở hạng mục `T4`.
+- `backend/ml/reports/`: 4 báo cáo gốc duy nhất (`DATA_SOURCE_DOCUMENTATION.md`, `DATA_QUALITY_REPORT.md`, `LSTM_TRAINING_REPORT.md`, `MODEL_EVALUATION_REPORT.md`) — **đã hoàn thành đính chính theo `N1–N8` và `T15` (xem mục 3.4)**.
+
+### 3.4. Đính chính báo cáo ML & dọn gói bàn giao (T4, T15 phần báo cáo ML, T5, T16 phần `../ban_giao_heatwatch/`) — 10/12/2026
+- **T4 & T15 (đính chính 4 báo cáo trong `backend/ml/reports/` + chú thích `backend/ml/train_lstm_v2.py`):**
+  - `DATA_SOURCE_DOCUMENTATION.md` (**N1, N3, T15**): ghi rõ `phu_hoa_tdm_45d.csv` là dữ liệu mô phỏng Open-Meteo + dao động AR(1) (sinh bởi `fetch_local_sensor_csv.py`), không phải số đo SHT31 thật; sửa chuẩn phạm vi Open-Meteo: *"runtime cho trạm thật không dùng Open-Meteo; `backend/virtual_devices.py` (khi `VIRTUAL_DEVICES=1`) và các script nghiên cứu ngoại tuyến vẫn dùng"*.
+  - `DATA_QUALITY_REPORT.md` (**N7**): bổ sung bảng phân tách chính xác `5.962` bản ghi `ESP32_01` theo `location_source` — **`5.629` dòng Phú Hòa (`gps`/`lbs`, `29` giờ trùng: HI bias `+5,793 °C`)** vs **`333` dòng tọa độ mặc định TP.HCM `10.7769, 106.7009` (`unknown`, `5` giờ trùng: HI bias `+2,325 °C`)**; nêu rõ không có nhật ký đặt mạch trong nhà/ngoài trời nên không dùng sai lệch này để kết luận về ERA5-Land hay LSTM.
+  - `LSTM_TRAINING_REPORT.md` (**N1, N5, N6, N8**) & `train_lstm_v2.py`: sửa chính xác nhánh fine-tune phụ trên tập mô phỏng `phu_hoa_tdm_45d.csv` là **`723` cửa sổ train / `128` cửa sổ val** (trong `851` cửa sổ đầu), nêu rõ giới hạn **rò rỉ nhẹ ~16 giờ ranh giới** ở nhánh phụ 80/20 (khác với chuỗi chính ERA5-Land 0 giờ rò rỉ), và bổ sung cảnh báo **rủi ro lệch miền/ngoại suy của `scaler_v2.pkl` (`17,9–43,3 °C`)** khi chạy trên cảm biến thật nóng hơn.
+  - `MODEL_EVALUATION_REPORT.md` (**N1, N4, N5, N6, N8**): đổi nhãn Benchmark 2 thành **tập đối chứng MÔ PHỎNG** và điều chỉnh kết luận giữ `LSTM v1` theo nguyên tắc ổn định sản xuất chờ kiểm định trên cảm biến thật (T3), không tuyên bố `v1` thắng trên dữ liệu đo thật; bổ sung giới hạn chưa kiểm chứng khung thời gian `279.660` giờ pre-train `v1` (N4), con số `723 train / 128 val` (N5), rò rỉ nhẹ 16 giờ (N6) và rủi ro `scaler_v2.pkl` (N8).
+- **T5 & T16 (dọn `../ban_giao_heatwatch/` — N2, N9, N10):**
+  - Xóa 4 bản sao báo cáo ML trùng trong `../ban_giao_heatwatch/docs/` (N9).
+  - Chuyển 10 tài liệu bàn giao cũ và `DINH_CHINH_TAI_LIEU_BAN_GIAO.md` sang `../ban_giao_heatwatch/archive/`, xóa thư mục rỗng `docs/`.
+  - Tạo `../ban_giao_heatwatch/README.md` chỉ rõ `PROJECT_HANDOFF.md` là nguồn chuẩn duy nhất và dẫn trực tiếp về 4 báo cáo gốc trong `backend/ml/reports/`.
+- **Kiểm tra ranh giới:** không chạm vào bất kỳ tệp nào thuộc phạm vi của Claude (`README.md`, `backend/*.py` runtime, `lib/`, `test/`, Mục 1/2/4.1/5 của tệp này).
 
 ---
 
@@ -179,16 +190,16 @@ Về `README.md`: **đính chính theo C4.** Neon có thêm mục "Dữ liệu k
 
 | # | Phản hồi của Neon | Hướng xử lý |
 |---|---|---|
-| **N1** | **Đồng ý 100%.** Kiểm tra lại `backend/ml/reports/` xác nhận 3 tệp (`MODEL_EVALUATION_REPORT.md`, `LSTM_TRAINING_REPORT.md`, `DATA_SOURCE_DOCUMENTATION.md`) **chưa thống nhất** với đính chính `phu_hoa_tdm_45d.csv` (vẫn gọi là "tập đối chứng địa phương" mà chưa nêu đây là Open-Meteo + dao động AR(1) mô phỏng). | Sửa triệt để ở **T4**: ghi rõ mọi kết quả trên `phu_hoa_tdm_45d.csv` là trên dữ liệu mô phỏng, và `v1` có lợi thế miền vì được fine-tune trên chính phân phối này. |
-| **N2** | **Đồng ý 100%.** | Lưu trữ 10 tài liệu cũ tại `../ban_giao_heatwatch/archive/` (T5) để tránh mâu thuẫn với `PROJECT_HANDOFF.md`. |
-| **N3** | **Đồng ý 100%.** `backend/virtual_devices.py` vẫn dùng Open-Meteo để sinh số liệu trạm mô phỏng khi `VIRTUAL_DEVICES=1`. | Sửa chuẩn câu chữ ở **T4 / T15**: *"Runtime cho trạm thật không dùng Open-Meteo; trạm mô phỏng và script ngoại tuyến vẫn dùng."* |
-| **N4** | **Đồng ý 100%.** Repo không có tệp gốc 279.660 giờ pre-train `v1` nên không xác minh được có trùng năm 2026 hay không. | Bổ sung ghi chú giới hạn chưa kiểm chứng rò rỉ thời gian ở Benchmark 1 trong `MODEL_EVALUATION_REPORT.md` (T4). |
-| **N5** | **Đồng ý 100%.** `ft_split = int(851 * 0.85) = 723` mẫu train + `128` mẫu val nội bộ. | Sửa đúng con số `723 train / 128 val` trong `MODEL_EVALUATION_REPORT.md` và `LSTM_TRAINING_REPORT.md` (T4). |
-| **N6** | **Đồng ý sửa + giải thích:** Trên chuỗi chính ERA5-Land (`train_lstm_v2.py` dòng 182–191) đã chia trên giờ gốc nên **không rò rỉ**. Riêng nhánh phụ `phu_hoa_tdm_45d.csv` (dòng 255) cố ý chia 80/20 trên cửa sổ giống `train_model.py` để khớp đúng 213 mẫu test của `evaluation_metrics.json`. | Ghi rõ giới hạn rò rỉ 16 giờ ranh giới trong `MODEL_EVALUATION_REPORT.md` và thêm tùy chọn khoảng đệm 16 giờ ở lần chạy đối chứng tới (T4). |
-| **N7** | **Đồng ý 100%.** Chưa lọc các bản ghi `ESP32_01` có `location_source=unknown` (tọa độ mặc định TP.HCM `10.7769, 106.7009`) và chưa ghi rõ điều kiện đặt mạch (trong nhà/ngoài trời). | Bổ sung phân tích lọc tọa độ & điều kiện đặt cảm biến vào `DATA_QUALITY_REPORT.md` (T4), không dùng sai lệch +5,4 °C này để kết luận về chất lượng mô hình. |
-| **N8** | **Đồng ý 100%.** `scaler_v2.pkl` học trên dải `17,9–43,3 °C` của ERA5-Land; nếu `ESP32_01` thực tế nóng hơn biên trên, `v2` sẽ ngoại suy. | Ghi rõ rủi ro lệch miền scaler vào `LSTM_TRAINING_REPORT.md` / `MODEL_EVALUATION_REPORT.md` và kiểm tra trực tiếp khi chạy `evaluate_real_station.py --model ...v2...` ở **T3**. |
-| **N9** | **Đồng ý 100%.** 4 tệp trong `../ban_giao_heatwatch/docs/` là bản sao trùng. | Xóa 4 bản sao trùng trong `../ban_giao_heatwatch/docs/` sau khi người dùng duyệt (T5). |
-| **N10** | **Đồng ý 100%.** Các con số test/commit và tên tệp `admin.html` (thực tế là `index.html`) trong bản bàn giao cũ đã lỗi thời sau Giai đoạn 1–2. | Đưa 10 tệp cũ vào `archive/` (T5) và dùng `PROJECT_HANDOFF.md` làm nguồn chuẩn duy nhất. |
+| **N1** | **Đồng ý 100%.** Kiểm tra lại `backend/ml/reports/` xác nhận 3 tệp (`MODEL_EVALUATION_REPORT.md`, `LSTM_TRAINING_REPORT.md`, `DATA_SOURCE_DOCUMENTATION.md`) **chưa thống nhất** với đính chính `phu_hoa_tdm_45d.csv` (vẫn gọi là "tập đối chứng địa phương" mà chưa nêu đây là Open-Meteo + dao động AR(1) mô phỏng). | **Đã xong (10/12 — T4):** sửa cả 3 báo cáo ML và `train_lstm_v2.py`, ghi rõ tập mô phỏng Open-Meteo + AR(1) và lợi thế miền của `v1`. |
+| **N2** | **Đồng ý 100%.** | **Đã xong (10/12 — T5):** chuyển 10 tài liệu cũ sang `../ban_giao_heatwatch/archive/`, tạo `README.md` chỉ về `PROJECT_HANDOFF.md`. |
+| **N3** | **Đồng ý 100%.** `backend/virtual_devices.py` vẫn dùng Open-Meteo để sinh số liệu trạm mô phỏng khi `VIRTUAL_DEVICES=1`. | **Đã xong (10/12 — T4/T15):** sửa chuẩn trong `DATA_SOURCE_DOCUMENTATION.md` mục 3 và lưu trữ các tệp cũ. |
+| **N4** | **Đồng ý 100%.** Repo không có tệp gốc 279.660 giờ pre-train `v1` nên không xác minh được có trùng năm 2026 hay không. | **Đã xong (10/12 — T4):** bổ sung cảnh báo giới hạn trùng lặp thời gian chưa kiểm chứng vào `MODEL_EVALUATION_REPORT.md` mục 1 & 4. |
+| **N5** | **Đồng ý 100%.** `ft_split = int(851 * 0.85) = 723` mẫu train + `128` mẫu val nội bộ. | **Đã xong (10/12 — T4):** sửa đúng `723 train / 128 val` trong `MODEL_EVALUATION_REPORT.md`, `LSTM_TRAINING_REPORT.md` và metadata của `train_lstm_v2.py`. |
+| **N6** | **Đồng ý sửa + giải thích:** Trên chuỗi chính ERA5-Land (`train_lstm_v2.py` dòng 182–191) đã chia trên giờ gốc nên **không rò rỉ**. Riêng nhánh phụ `phu_hoa_tdm_45d.csv` (dòng 255) cố ý chia 80/20 trên cửa sổ giống `train_model.py` để khớp đúng 213 mẫu test của `evaluation_metrics.json`. | **Đã xong (10/12 — T4):** ghi rõ giới hạn rò rỉ ~16 giờ ranh giới của nhánh phụ trong `MODEL_EVALUATION_REPORT.md`, `LSTM_TRAINING_REPORT.md` và `train_lstm_v2.py`. |
+| **N7** | **Đồng ý 100%.** Chưa lọc các bản ghi `ESP32_01` có `location_source=unknown` (tọa độ mặc định TP.HCM `10.7769, 106.7009`) và chưa ghi rõ điều kiện đặt mạch (trong nhà/ngoài trời). | **Đã xong (10/12 — T4):** bổ sung bảng phân tách `5.629` dòng `gps/lbs` vs `333` dòng `unknown` và cảnh báo thiếu nhật ký trong nhà/ngoài trời vào `DATA_QUALITY_REPORT.md`. |
+| **N8** | **Đồng ý 100%.** `scaler_v2.pkl` học trên dải `17,9–43,3 °C` của ERA5-Land; nếu `ESP32_01` thực tế nóng hơn biên trên, `v2` sẽ ngoại suy. | **Đã xong phần tài liệu (10/12 — T4):** bổ sung rủi ro ngoại suy vào `LSTM_TRAINING_REPORT.md` & `MODEL_EVALUATION_REPORT.md`; sẽ kiểm tra thực nghiệm ở **T3**. |
+| **N9** | **Đồng ý 100%.** 4 tệp trong `../ban_giao_heatwatch/docs/` là bản sao trùng. | **Đã xong (10/12 — T5):** đã xóa 4 bản sao trùng và thư mục rỗng `docs/`. |
+| **N10** | **Đồng ý 100%.** Các con số test/commit và tên tệp `admin.html` (thực tế là `index.html`) trong bản bàn giao cũ đã lỗi thời sau Giai đoạn 1–2. | **Đã xong (10/12 — T5):** đã lưu trữ 10 tệp cũ + `DINH_CHINH_TAI_LIEU_BAN_GIAO.md` vào `../ban_giao_heatwatch/archive/`. |
 | **N11** | **Đồng ý để người dùng quyết định.** Đề xuất cụ thể: **không commit** `esp32_01_real_snapshot.csv` (lộ tọa độ thật, nhanh lỗi thời) và các `.csv` lớn trong `backend/ml/datasets/`; chỉ giữ lại script tái tạo (`fetch_historical_era5_noaa.py`, `train_lstm_v2.py`), `dataset_manifest.json`, `evaluation_metrics_v2.json` và 4 báo cáo trong git. | Bổ sung vào hạng mục **T18** chờ người dùng duyệt. |
 
 #### B. Kiểm tra chéo code và tài liệu Claude (Mục 1 & Mục 2)
@@ -216,7 +227,7 @@ Về `README.md`: **đính chính theo C4.** Neon có thêm mục "Dữ liệu k
 
 | # | Hạng mục | Ưu tiên | Ghi chú |
 |---|---|---|---|
-| T1 | Commit Giai đoạn 2 | Cao | Người dùng giao làm ngày 10/12 (gộp cả T17 và phần dọn tài liệu của Claude) |
+| T1 | Commit Giai đoạn 2 | Cao | **Xong**: `1d20e0b` (gộp cả T17 và phần dọn tài liệu của Claude) |
 | T2 | Bật ESP32_01 chạy liên tục (≥ 12 giờ để dự báo, ≥ 7 ngày để đánh giá) | Cao | **Người dùng làm**, phần cứng |
 | T3 | Khi đủ 152 cửa sổ: chạy `evaluate_real_station.py` cho v1 và v2, đưa kết quả thật vào README và slide | Cao | Chờ T2 |
 | T4 | Sửa các báo cáo v2 theo N1–N8 và N10 | Cao | |
@@ -259,9 +270,9 @@ Cập nhật 10/12: Claude đã lưu trữ các tệp được ghi [ĐỒNG Ý] 
 
 | Tệp | Đề xuất | Lý do | Neon duyệt |
 |---|---|---|---|
-| `../ban_giao_heatwatch/docs/DATA_QUALITY_REPORT.md`, `DATA_SOURCE_DOCUMENTATION.md`, `LSTM_TRAINING_REPORT.md`, `MODEL_EVALUATION_REPORT.md` | **Xóa** | Bản sao giống hệt `backend/ml/reports/` (N9) | **[ĐỒNG Ý]** — Xóa bản sao trùng, chỉ giữ bản gốc tại `backend/ml/reports/`. |
-| `../ban_giao_heatwatch/docs/PROJECT_OVERVIEW.md`, `FEATURE_LIST.md`, `CODE_STRUCTURE.md`, `DATABASE_DOCUMENTATION.md`, `API_DOCUMENTATION.md`, `SYSTEM_WORKFLOW.md`, `AI_MODEL_DOCUMENTATION.md`, `KNOWN_ISSUES.md`, `SETUP_GUIDE.md`, `HANDOVER_FOR_AI.md` | **Lưu trữ** (ví dụ `ban_giao_heatwatch/archive/`) | Đã gộp vào file này; còn nhiều chỗ sai (N2, N3, N10). Giữ lại để tra cứu chi tiết API và cơ sở dữ liệu. | **[ĐỒNG Ý]** — Chuyển sang `ban_giao_heatwatch/archive/`, đặt `PROJECT_HANDOFF.md` làm nguồn chuẩn duy nhất. |
-| `../ban_giao_heatwatch/docs/DINH_CHINH_TAI_LIEU_BAN_GIAO.md` | **Lưu trữ** | Nội dung đã nằm trong Mục 1.3 và 4.1 | **[ĐỒNG Ý]** — Chuyển cùng 10 tệp gốc vào `ban_giao_heatwatch/archive/` để giữ nguyên ngữ cảnh đính chính. |
+| `../ban_giao_heatwatch/docs/DATA_QUALITY_REPORT.md`, `DATA_SOURCE_DOCUMENTATION.md`, `LSTM_TRAINING_REPORT.md`, `MODEL_EVALUATION_REPORT.md` | **Xóa** | Bản sao giống hệt `backend/ml/reports/` (N9) | **[ĐỒNG Ý — Đã xóa 10/12]** Chỉ giữ bản gốc duy nhất tại `backend/ml/reports/`. |
+| `../ban_giao_heatwatch/docs/PROJECT_OVERVIEW.md`, `FEATURE_LIST.md`, `CODE_STRUCTURE.md`, `DATABASE_DOCUMENTATION.md`, `API_DOCUMENTATION.md`, `SYSTEM_WORKFLOW.md`, `AI_MODEL_DOCUMENTATION.md`, `KNOWN_ISSUES.md`, `SETUP_GUIDE.md`, `HANDOVER_FOR_AI.md` | **Lưu trữ** (ví dụ `ban_giao_heatwatch/archive/`) | Đã gộp vào file này; còn nhiều chỗ sai (N2, N3, N10). Giữ lại để tra cứu chi tiết API và cơ sở dữ liệu. | **[ĐỒNG Ý — Đã chuyển sang `ban_giao_heatwatch/archive/` 10/12]** Đặt `PROJECT_HANDOFF.md` làm nguồn chuẩn duy nhất. |
+| `../ban_giao_heatwatch/docs/DINH_CHINH_TAI_LIEU_BAN_GIAO.md` | **Lưu trữ** | Nội dung đã nằm trong Mục 1.3 và 4.1 | **[ĐỒNG Ý — Đã chuyển sang `ban_giao_heatwatch/archive/` 10/12]** Lưu cùng 10 tệp gốc để giữ ngữ cảnh đính chính. |
 | `../TONG_KET_KIEM_TRA_CODE_VA_TEST_THIET_BI.md` | **Lưu trữ** | Báo cáo ngày 05/12, nằm ngoài repo, còn nhắc Open-Meteo và UV | **[ĐỒNG Ý]** — Lưu trữ làm lịch sử đối chiếu, không dùng làm tài liệu hiện hành. |
 | `BAO_CAO_TINH_TRANG.md` | **Lưu trữ** | Báo cáo ngày 05/12, có 8 chỗ nhắc Open-Meteo đã lỗi thời; đã được thay bằng `TIEN_DO_DU_AN.md` và file này | **[ĐỒNG Ý]** — Lưu trữ (ví dụ `docs_archive/` hoặc `ban_giao_heatwatch/archive/`). |
 | `BAO_CAO_KIEM_THU_LUONG.md` | **Lưu trữ** | Biên bản thử luồng ngày 07/12 (commit `aba5e75`), có giá trị làm bằng chứng nhưng mô tả còn Open-Meteo | **[ĐỒNG Ý]** — Lưu trữ, giữ nguyên làm bằng chứng kiểm thử mốc 07/12. |

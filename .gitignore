@@ -51,3 +51,6 @@ app.*.map.json
 # Giọng đọc Piper (~63 MB): tải bằng python backend/download_voice.py
 backend/voices/
 voice_samples/
+
+# Du lieu huan luyen co toa do that: khong day len GitHub
+backend/ml/datasets/*.csv
