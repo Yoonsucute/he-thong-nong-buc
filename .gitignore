@@ -54,3 +54,4 @@ voice_samples/
 
 # Du lieu huan luyen co toa do that: khong day len GitHub
 backend/ml/datasets/*.csv
+backend/ml/phu_hoa_tdm_45d.csv
