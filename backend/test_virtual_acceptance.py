@@ -1,6 +1,6 @@
 """Kiểm thử nghiệm thu trạm ảo: các tình huống có thể xảy ra khi chạy thật.
 
-Mỗi test mang mã TCxx khớp với biên bản KIEM_THU_THIET_BI_AO.md. Các tình huống cơ
+Mỗi test mang mã TCxx khớp với biên bản docs_archive/KIEM_THU_THIET_BI_AO.md. Các tình huống cơ
 bản (vị trí, bản tin, theo trạm thật, Open-Meteo, mặc định, không gửi Telegram) nằm
 trong backend/test_virtual_devices.py.
 """

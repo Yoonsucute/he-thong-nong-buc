@@ -20,8 +20,8 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='refresh.css', v='ui-v18') }}">
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"></script>
-  <link rel="stylesheet" href="{{ url_for('static', filename='admin.css', v='ui-v31') }}">
-  <script defer src="{{ url_for('static', filename='dashboard.js', v='ui-v31') }}"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='admin.css', v='ui-v32') }}">
+  <script defer src="{{ url_for('static', filename='dashboard.js', v='ui-v32') }}"></script>
 </head>
 <body class="admin-view theme-dark" data-active-tab="overview">
   <a class="skip-link" href="#main">Đến nội dung chính</a>
@@ -154,6 +154,12 @@
             <p id="metric-meta" class="metric-meta"></p>
             <div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th scope="col">Mốc dự báo</th><th scope="col">MAE (°C)</th><th scope="col">RMSE (°C)</th><th scope="col">R²</th></tr></thead><tbody id="metric-horizon-rows"></tbody></table></div>
           </div>
+        </article>
+        <article id="real-data-panel" class="panel metrics-panel mt-3">
+          <div class="panel-heading"><div><span class="eyebrow">DỮ LIỆU TRẠM THẬT</span><h3>Số giờ đo liên tục của trạm IoT thật</h3></div><span id="real-data-badge" class="badge-status neutral">Đang kiểm tra…</span></div>
+          <p id="real-data-message" class="section-message" role="status">Đang đếm số giờ dữ liệu…</p>
+          <div id="real-data-rows" class="real-data-list"></div>
+          <p class="model-note">Chỉ tính trạm IoT thật, bỏ trạm mô phỏng; gom trung bình theo giờ, không bù giờ thiếu. Dự báo cần 12 giờ liên tục đến hiện tại. Đánh giá LSTM trên số đo thật cần khoảng 7 ngày liên tục (152 cửa sổ 17 giờ); chạy <code>python backend/ml/evaluate_real_station.py --device ESP32_01</code> để chấm điểm.</p>
         </article>
       </section>
 

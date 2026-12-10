@@ -1,5 +1,7 @@
 # HeatWatch — Theo dõi và dự báo nóng bức
 
+> **Tài liệu bàn giao chung (trạng thái thực tế, phân công Claude/Neon, việc còn lại): [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md).** Tiến độ chi tiết: [TIEN_DO_DU_AN.md](TIEN_DO_DU_AN.md). Báo cáo cũ đã lưu trữ ở `docs_archive/`.
+
 [Hướng dẫn chạy web, cài app Android và đăng nhập quản trị](HUONG_DAN_CHAY.md)
 
 Website `/` dành cho người xem công khai, không cần đăng nhập/đăng ký. Quản trị viên đăng nhập tại `/admin` để thêm, sửa hoặc tạm ngưng thiết bị; các API quản lý được bảo vệ bằng phiên admin và CSRF. Cách tạo/đổi tài khoản: [QUAN_TRI.md](QUAN_TRI.md).
@@ -126,6 +128,18 @@ Trên **Bản đồ**, mở **Tìm đường tránh nóng bức và hạn chế 
 
 Dự báo của trạm mô phỏng được API gắn `simulated: true` và giao diện ghi "Dự báo trên chuỗi số liệu của trạm mô phỏng". Gọi `/api/sensor/forecast` không kèm `device_id` sẽ chọn trạm thật gửi gần nhất.
 
+#### Kiểm tra dữ liệu trạm thật và đánh giá LSTM
+
+- Trang admin, mục Dự báo, thẻ **"Dữ liệu trạm thật"** (API `GET /api/model/real-data-status`): số giờ có số đo, chuỗi liên tục hiện tại, còn bao nhiêu giờ để dự báo (12 giờ) và tiến độ dữ liệu đánh giá (152 cửa sổ 17 giờ ≈ 7 ngày liên tục). Chỉ tính trạm IoT thật, không bù giờ thiếu.
+- Chấm điểm mô hình trên số đo thật, so với dự báo "giữ nguyên" (persistence); script chỉ đọc MySQL:
+
+```powershell
+python backend\ml\evaluate_real_station.py --device ESP32_01
+python backend\ml\evaluate_real_station.py --device ESP32_01 --model backend\ml\v2_era5_land\heat_index_lstm_v2.keras --scaler backend\ml\v2_era5_land\scaler_v2.pkl
+```
+
+Chưa có đoạn 17 giờ liên tục thì script chỉ báo "chưa đủ dữ liệu" (mã thoát 2); dưới 152 cửa sổ thì kết quả ghi **sơ bộ**. Ngày 10/12/2026: ESP32_01 có 41 giờ, dài nhất 6 giờ liên tục, **chưa có kết quả đánh giá trên dữ liệu thật**.
+
 ## 5. Kiểm tra và đóng gói
 
 ```powershell
@@ -167,6 +181,6 @@ Thời gian API dùng ISO 8601 kèm múi giờ Việt Nam `+07:00`; bộ lọc c
   - **NOAA ISD / METAR Tân Sơn Nhất (`VVTS`, quan trắc trực tiếp độc lập):** `31.389` giờ (`2022–25/08/2025`) + `400` bản tin METAR (`02/12–10/12/2026`), chỉ dùng đối chiếu độc lập, không trộn vào chuỗi Phú Hòa.
   - **Cảm biến thật `ESP32_01`:** trích xuất riêng (`41` giờ rời rạc, chuỗi liên tục dài nhất `6` giờ — chưa đủ `17` giờ để đánh giá dự báo 5 giờ độc lập).
 - **Huấn luyện & so sánh LSTM v2** (`backend/ml/train_lstm_v2.py`, lưu riêng tại `backend/ml/v2_era5_land/` — **giữ nguyên mô hình sản xuất `heat_index_lstm.keras` không ghi đè**):
-  - Trên tập Test ERA5-Land 2026 (`6.462` mẫu): `LSTM v2` đạt `MAE = 1,4873 °C`, `RMSE = 2,0121 °C`, `R² = 0,7770` (vượt `Persistence`: `MAE = 2,5963 °C`, `R² = 0,2957`).
-  - Trên tập đối chứng địa phương Phú Hòa 45 ngày (`213` mẫu): `LSTM v1` hiện tại vẫn tốt hơn (`MAE = 1,9041 °C`, `R² = 0,6132`) so với `LSTM v2 Zero-shot` (`2,4409 °C`) và `LSTM v2 Fine-tuned` (`2,2168 °C`) → **giữ nguyên `LSTM v1` làm mô hình chạy thật**.
+  - Trên tập Test ERA5-Land 2026 (`6.462` mẫu): `LSTM v2` đạt `MAE = 1,4873 °C`, `RMSE = 2,0121 °C`, `R² = 0,7770` (vượt `Persistence`: `MAE = 2,5963 °C`, `R² = 0,2957`). Đây là đánh giá trên dữ liệu tái phân tích, không phải số đo cảm biến; chưa xác minh được dữ liệu huấn luyện nền của v1 có trùng năm 2026 hay không.
+  - Trên `phu_hoa_tdm_45d.csv` (`213` mẫu test; **dữ liệu mô phỏng** Open-Meteo + dao động AR(1), cũng là dữ liệu v1 đã fine-tune nên v1 có lợi thế sẵn): `LSTM v1` hiện tại tốt hơn (`MAE = 1,9041 °C`, `R² = 0,6132`) so với `LSTM v2 Zero-shot` (`2,4409 °C`) và `LSTM v2 Fine-tuned` (`2,2168 °C`) → **giữ nguyên `LSTM v1` làm mô hình chạy thật**. So sánh v1/v2 trên số đo thật chỉ làm được khi ESP32_01 đủ dữ liệu liên tục (xem `evaluate_real_station.py` ở trên).
 - **Báo cáo chi tiết (`backend/ml/reports/`):** `DATA_SOURCE_DOCUMENTATION.md`, `DATA_QUALITY_REPORT.md`, `LSTM_TRAINING_REPORT.md`, `MODEL_EVALUATION_REPORT.md`.

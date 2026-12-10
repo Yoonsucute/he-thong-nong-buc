@@ -67,7 +67,7 @@ Thêm `--around ESP32_01`, `--radius 2000` hoặc `--center 10.97,106.68` nếu 
 
 Chỉ một nơi được gửi trạm ảo tại một thời điểm (khóa MySQL `GET_LOCK`). Nếu Flask đang chạy với `VIRTUAL_DEVICES=1` mà mở thêm `tool/virtual_devices.py`, tool sẽ báo "đang gửi ở nơi khác" và chờ; khi Flask tắt, tool tự gửi tiếp. Số đo không bị ghi trùng.
 
-Kết quả kiểm thử nghiệm thu: [KIEM_THU_THIET_BI_AO.md](KIEM_THU_THIET_BI_AO.md).
+Kết quả kiểm thử nghiệm thu: [docs_archive/KIEM_THU_THIET_BI_AO.md](docs_archive/KIEM_THU_THIET_BI_AO.md).
 
 ### Mở app Flutter trên Chrome (bản chạy nhanh)
 

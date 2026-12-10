@@ -694,7 +694,7 @@ class VoiceCorpusTests(unittest.TestCase):
         self.assertIn("30,3 độ", vietnamese["reply"])
 
     def test_found_in_user_flow_test(self):
-        """Các câu sai khi thử luồng người dùng ngày 07/12 (BAO_CAO_KIEM_THU_LUONG.md)."""
+        """Các câu sai khi thử luồng người dùng ngày 07/12 (docs_archive/BAO_CAO_KIEM_THU_LUONG.md)."""
         routes = {
             "dẫn mình đến bệnh viện Chợ Rẫy": "bệnh viện Chợ Rẫy",
             "đưa tôi về Thủ Dầu Một": "Thủ Dầu Một",

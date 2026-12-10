@@ -1631,7 +1631,8 @@
         $("metric-source-badge").textContent = srcLabel;
         $("metric-source-badge").className = `badge-status ${data.source === "mysql" ? "normal" : "caution"}`;
       }
-      $("metric-meta").textContent = `Huấn luyện lúc ${timeText(data.trained_at)} · ${data.train_samples} mẫu train / ${data.test_samples} mẫu test (${data.total_valid_hours} giờ hợp lệ).`;
+      $("metric-meta").textContent = `Huấn luyện lúc ${timeText(data.trained_at)} · ${data.train_samples} mẫu train / ${data.test_samples} mẫu test (${data.total_valid_hours} giờ hợp lệ).`
+        + (data.source === "mysql" ? "" : " Chỉ số đo trên dữ liệu huấn luyện, chưa phải trên số đo của trạm IoT thật — xem thẻ \"Dữ liệu trạm thật\" bên dưới.");
       const rows = (data.metrics.per_horizon || []).map((item) => {
         const tr = node("tr");
         tr.append(
@@ -1649,10 +1650,73 @@
       message("metric-message", `Không tải được chỉ số đánh giá: ${error.message}`, true);
     }
   }
+  async function loadRealDataStatus() {
+    const panel = $("real-data-panel");
+    if (!panel) return;
+    const badge = $("real-data-badge");
+    try {
+      const data = await api("/api/model/real-data-status");
+      const stations = data?.stations || [];
+      if (!stations.length) {
+        message("real-data-message", "Chưa có số đo nào từ trạm IoT thật. Dự báo và chỉ số đánh giá hiện chỉ có trên trạm mô phỏng.");
+        if (badge) { badge.textContent = "Chưa có dữ liệu"; badge.className = "badge-status caution"; }
+        $("real-data-rows").replaceChildren();
+        return;
+      }
+      const anyEval = stations.some((item) => item.eval_ready);
+      const anyForecast = stations.some((item) => item.forecast_ready);
+      if (badge) {
+        badge.textContent = anyEval ? "Đủ để đánh giá" : anyForecast ? "Đủ để dự báo" : "Chưa đủ 12 giờ";
+        badge.className = `badge-status ${anyEval ? "normal" : "caution"}`;
+      }
+      const rows = stations.map((item) => {
+        const row = node("div", "real-data-row");
+        const head = node("div", "real-data-head");
+        head.append(
+          node("strong", "", stationCode(item.device_id)),
+          node("span", `badge-status ${item.online ? "normal" : "neutral"}`, item.online ? "Đang gửi" : "Đã ngắt"),
+        );
+        const forecastText = item.forecast_ready
+          ? `Dự báo: đủ (${item.current_run_hours} giờ liên tục đến hiện tại).`
+          : item.online
+            ? `Dự báo: đang chạy ${item.current_run_hours}/${item.lookback_hours} giờ liên tục, còn ${item.hours_to_forecast} giờ.`
+            : `Dự báo: trạm không gửi trong giờ vừa qua; cần ${item.lookback_hours} giờ liên tục kể từ khi bật lại.`;
+        const evalPct = Math.min(100, Math.round((100 * item.eval_windows) / item.eval_target_windows));
+        const evalText = item.eval_ready
+          ? `Đánh giá LSTM: đủ ${item.eval_windows} cửa sổ 17 giờ.`
+          : `Đánh giá LSTM: ${item.eval_windows}/${item.eval_target_windows} cửa sổ 17 giờ (${evalPct}%).`;
+        const bar = node("div", "real-data-bar");
+        const fill = node("span");
+        fill.style.width = `${evalPct}%`;
+        bar.append(fill);
+        bar.setAttribute("role", "progressbar");
+        bar.setAttribute("aria-valuenow", String(evalPct));
+        bar.setAttribute("aria-valuemin", "0");
+        bar.setAttribute("aria-valuemax", "100");
+        bar.setAttribute("aria-label", "Tiến độ dữ liệu để đánh giá LSTM");
+        row.append(
+          head,
+          node("p", "", `Tổng ${item.total_hours} giờ có số đo · ${item.run_count} đoạn · dài nhất ${item.longest_run_hours} giờ liên tục · giờ gần nhất ${item.last_hour || "—"}.`),
+          node("p", "", forecastText),
+          node("p", "", evalText),
+          bar,
+        );
+        return row;
+      });
+      $("real-data-rows").replaceChildren(...rows);
+      message("real-data-message", "");
+    } catch (error) {
+      message("real-data-message", `Không tải được thống kê dữ liệu thật: ${error.message}`, true);
+      if (badge) badge.textContent = "Lỗi";
+    }
+  }
   initMap();
   window.addEventListener("resize", () => state.map?.invalidateSize());
   void refresh();
   void loadModelMetrics();
+  void loadRealDataStatus();
+  // Số giờ liên tục tăng theo thời gian: cập nhật thẻ mỗi 5 phút.
+  setInterval(() => { if (!document.hidden) void loadRealDataStatus(); }, 300000);
   connectAlertStream();
   window.addEventListener("beforeunload", () => { state.alertSource?.close(); });
   setInterval(() => { if (!document.hidden && !$("device-dialog")?.open) void refresh(); }, 15000);

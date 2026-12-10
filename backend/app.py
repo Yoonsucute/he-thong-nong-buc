@@ -37,8 +37,12 @@ except ImportError:
 load_env_file()
 try:
     from .ml.ml_service import calculate_heat_index, run_lstm_forecast, ForecastUnavailable
+    from .ml.real_data import status_report as real_data_status_report
+    from .virtual_devices import LEGACY_PREFIX, VIRTUAL_IDS
 except ImportError:
     from ml.ml_service import calculate_heat_index, run_lstm_forecast, ForecastUnavailable
+    from ml.real_data import status_report as real_data_status_report
+    from virtual_devices import LEGACY_PREFIX, VIRTUAL_IDS
 
 app = Flask(__name__, instance_path=str(Path(__file__).resolve().parent / "instance"))
 app.config["TEMPLATES_AUTO_RELOAD"] = True
@@ -697,6 +701,15 @@ def model_metrics():
             message="Chưa có báo cáo đánh giá. Chạy train_model.py để tạo chỉ số MAE, RMSE và R².",
         )
     return jsonify(available=True, **report)
+
+
+@app.get("/api/model/real-data-status")
+def model_real_data_status():
+    """Trạm IoT thật đã có bao nhiêu giờ liên tục: đủ dự báo chưa, đủ đánh giá LSTM chưa (chỉ đọc)."""
+    now = datetime.now(LOCAL_TZ).replace(tzinfo=None)
+    with database() as connection, connection.cursor() as cursor:
+        report = real_data_status_report(cursor, VIRTUAL_IDS, LEGACY_PREFIX, now)
+    return jsonify(**report)
 
 
 def impute_missing_hours(rows, latest):
