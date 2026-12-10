@@ -14,7 +14,7 @@ import 'theme/app_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  // App thật: nghe câu gọi "Xin chào HeatWatch" khi đang mở.
+  // App thật: nghe câu gọi "Xin chào trợ lý AI" khi đang mở.
   runApp(const MyApp(wakeWord: true));
   // Thông báo cảnh báo khi app đóng (Android): kiểm tra máy chủ 15 phút/lần.
   unawaited(BackgroundAlerts.setup());
@@ -48,7 +48,7 @@ class MyApp extends StatefulWidget {
   /// Nguồn tọa độ khi dẫn đường (test truyền bản giả).
   final Stream<UserPosition> Function()? navigationPositions;
 
-  /// Nghe câu gọi "Xin chào HeatWatch" (tắt trong test).
+  /// Nghe câu gọi "Xin chào trợ lý AI" (tắt trong test).
   final bool wakeWord;
 
   @override

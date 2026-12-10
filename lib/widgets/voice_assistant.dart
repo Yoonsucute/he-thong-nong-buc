@@ -22,11 +22,11 @@ import 'assistant_avatar.dart';
 /// ("Bạn muốn đi đến đâu?") thì tự nghe tiếp. Lệnh cần app làm (tìm đường, mở
 /// tab, dẫn đường…) thì trợ lý thu lại và trả về để màn hình chính làm.
 ///
-/// Có [question] (người dùng gọi "Xin chào HeatWatch, thời tiết ở Huế") thì
+/// Có [question] (người dùng gọi "Xin chào trợ lý AI, thời tiết ở Huế") thì
 /// trợ lý nhảy lên rồi trả lời luôn câu đó, không chào.
 ///
 /// Bấm X, chạm vào chỗ trống hoặc nút Quay lại: trợ lý ngừng nói, ngừng nghe,
-/// trả về null. Người dùng đã nói ít nhất một câu (gọi "Xin chào HeatWatch"
+/// trả về null. Người dùng đã nói ít nhất một câu (gọi "Xin chào trợ lý AI"
 /// cũng tính) mà sau đó im lặng
 /// [assistantIdleClose] thì trợ lý cũng tự tắt như vậy.
 Future<AssistantCommand?> showVoiceAssistant(
@@ -97,7 +97,7 @@ class VoiceAssistantSheet extends StatefulWidget {
   /// Câu người dùng nói ngay sau câu gọi: trả lời luôn.
   final String? question;
 
-  /// Mở bằng câu gọi "Xin chào HeatWatch": câu gọi là câu đầu tiên người
+  /// Mở bằng câu gọi "Xin chào trợ lý AI": câu gọi là câu đầu tiên người
   /// dùng nói, nên im lặng [assistantIdleClose] sau đó là tự tắt. Bấm nút mở
   /// thì chờ người dùng nói câu đầu.
   final bool calledByVoice;
@@ -138,7 +138,7 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
   bool _typing = false;
 
   /// Người dùng đã nói (hoặc gõ) ít nhất một câu trong lần mở này (kể cả
-  /// câu gọi "Xin chào HeatWatch").
+  /// câu gọi "Xin chào trợ lý AI").
   late bool _spoke = widget.calledByVoice;
 
   /// Đếm [assistantIdleClose] im lặng sau câu đầu tiên; hết giờ thì tắt.

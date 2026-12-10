@@ -321,7 +321,7 @@ class EndpointTests(HubCase):
         self.assertEqual(data["channels"][0]["linked_name"], "Lan")
 
     def test_zalo_link_uses_env_link(self):
-        with patch.dict(os.environ, {"ZALO_BOT_LINK": "https://zalo.me/123"}):
+        with patch.dict(os.environ, {"ZALO_BOT_LINK": "https://zalo.me/123", "ZALO_BOT_NAME": ""}):
             link = self.web.post("/api/notify/link", json={"channel": "zalo", "client": CLIENT}).get_json()
         self.assertEqual(link["url"], "https://zalo.me/123")
         self.assertEqual(link["bot"], "HeatWatch Zalo")
@@ -381,3 +381,15 @@ class EndpointTests(HubCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BotDisplayNameTest(unittest.TestCase):
+    def test_zalo_uses_configured_name(self):
+        with patch.dict(os.environ, {"ZALO_BOT_NAME": "Bot HeatWatch"}):
+            self.assertEqual(nl.bot_display_name("zalo", {"name": "bot.abc"}), "Bot HeatWatch")
+        with patch.dict(os.environ, {"ZALO_BOT_NAME": ""}):
+            self.assertEqual(nl.bot_display_name("zalo", {"name": "bot.abc"}), "bot.abc")
+
+    def test_telegram_uses_username(self):
+        self.assertEqual(nl.bot_display_name("telegram", {"username": "hw_bot", "name": "HW"}), "@hw_bot")
+

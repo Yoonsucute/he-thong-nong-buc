@@ -107,15 +107,6 @@ def observed_heat(segment, geometry, candidates, forecast, distance):
     return None
 
 
-def modeled_heat(hourly, times, arrival):
-    temperature = interpolate_hour(times, hourly.get("temperature_2m") or [], arrival)
-    humidity = interpolate_hour(times, hourly.get("relative_humidity_2m") or [], arrival)
-    if temperature is None or humidity is None or not -80 <= temperature <= 65 or not 0 <= humidity <= 100:
-        return None
-    return {"heat_index": calculate_heat_index(temperature, humidity), "temperature": temperature,
-            "humidity": humidity, "heat_source": "open_meteo"}
-
-
 def heat_risk(value):
     if value is None:
         return "unknown"

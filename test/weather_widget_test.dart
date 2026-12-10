@@ -122,7 +122,7 @@ void main() {
       expect(points.last, '10.77,106.70');
       expect(points, isNot(contains('10.76,106.68')));
       expect(
-        find.text('Số đo trực tiếp từ trạm · Mưa & môi trường từ Open-Meteo'),
+        find.text('Số đo trực tiếp từ trạm · Mưa & môi trường theo khu vực'),
         findsOneWidget,
       );
       expect(find.text('31.2 °C'), findsOneWidget);

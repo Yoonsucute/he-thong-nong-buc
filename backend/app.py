@@ -697,7 +697,7 @@ def model_metrics():
 
 
 def impute_missing_hours(rows, latest):
-    """Bù các giờ khuyết trong chuỗi 12 giờ bằng nội suy ngắn hoặc Open-Meteo tại tọa độ thiết bị."""
+    """Bù các giờ khuyết nhỏ trong chuỗi 12 giờ bằng nội suy tuyến tính thuần trên số đo cảm biến."""
     if not latest:
         return rows, 0
     seen = local_datetime(latest.get("created_at"))
@@ -715,68 +715,10 @@ def impute_missing_hours(rows, latest):
     if all(h in by_hour for h in target_hours):
         return [by_hour[h] for h in target_hours], 0
 
-    # Bước 1: kéo Open-Meteo past_days=2 nếu thiết bị có tọa độ để bù các khoảng trống dài
-    om_by_hour = {}
-    lat, lon = latest.get("latitude"), latest.get("longitude")
-    if lat is not None and lon is not None:
-        try:
-            data = http_json(
-                app.config.get("OPEN_METEO_URL", "https://api.open-meteo.com/v1/forecast"),
-                params={
-                    "latitude": f"{float(lat):.4f}",
-                    "longitude": f"{float(lon):.4f}",
-                    "hourly": "temperature_2m,relative_humidity_2m",
-                    "past_days": 2,
-                    "forecast_days": 1,
-                    "timezone": "Asia/Ho_Chi_Minh",
-                },
-                provider="imputation",
-                ttl=600,
-            )
-            hourly = (data or {}).get("hourly") or {}
-            for t_str, t_val, h_val in zip(
-                hourly.get("time") or [],
-                hourly.get("temperature_2m") or [],
-                hourly.get("relative_humidity_2m") or [],
-            ):
-                if t_val is None or h_val is None:
-                    continue
-                dt = datetime.fromisoformat(t_str).replace(tzinfo=LOCAL_TZ)
-                om_by_hour[dt] = (float(t_val), float(h_val))
-        except Exception:
-            om_by_hour = {}
-
-    # Tính sai lệch (offset) trung bình giữa cảm biến và Open-Meteo tại các giờ trùng nhau
-    t_diffs, h_diffs = [], []
-    for h, row in by_hour.items():
-        if h in om_by_hour and row.get("temperature") is not None and row.get("humidity") is not None:
-            om_t, om_h = om_by_hour[h]
-            t_diffs.append(float(row["temperature"]) - om_t)
-            h_diffs.append(float(row["humidity"]) - om_h)
-    t_offset = sum(t_diffs) / len(t_diffs) if t_diffs else 0.0
-    h_offset = sum(h_diffs) / len(h_diffs) if h_diffs else 0.0
-
-    filled = []
+    filled = [by_hour.get(h) for h in target_hours]
     imputed_count = 0
-    for h in target_hours:
-        if h in by_hour:
-            filled.append(by_hour[h])
-        elif h in om_by_hour:
-            om_t, om_h = om_by_hour[h]
-            adj_t = round(om_t + t_offset, 1)
-            adj_h = round(max(0.0, min(100.0, om_h + h_offset)), 1)
-            filled.append({
-                "hour": h.strftime("%Y-%m-%d %H:00:00"),
-                "temperature": adj_t,
-                "humidity": adj_h,
-                "heat_index": calculate_heat_index(adj_t, adj_h),
-                "imputed": True,
-            })
-            imputed_count += 1
-        else:
-            filled.append(None)
 
-    # Bước 2: nội suy tuyến tính cho khoảng trống nhỏ còn sót lại nếu có hai đầu mút
+    # Nội suy tuyến tính cho khoảng trống nhỏ còn sót lại nếu có hai đầu mút cảm biến thật
     for idx in range(len(filled)):
         if filled[idx] is not None:
             continue
@@ -844,7 +786,7 @@ def get_ai_forecast():
         model_status=model_status,
         model_note=model_note,
         imputed_hours=imputed_hours,
-        data_source="sensor+open_meteo_imputation" if imputed_hours > 0 else "sensor",
+        data_source="sensor+linear_imputation" if imputed_hours > 0 else "sensor",
     )
     payload["advisory"] = health_advisory(heat_index=max(predictions))
     return jsonify(**payload)

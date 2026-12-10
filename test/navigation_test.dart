@@ -1,9 +1,11 @@
 import 'dart:math' as math;
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:he_thong_nong_buc/models/rain_route.dart';
 import 'package:he_thong_nong_buc/services/navigation.dart';
 import 'package:he_thong_nong_buc/services/user_location_service.dart';
+import 'package:he_thong_nong_buc/widgets/station_map.dart';
 import 'package:latlong2/latlong.dart';
 
 // Tuyến thử: đi thẳng lên phía bắc 600 m, rẽ phải sang đông 600 m.
@@ -343,4 +345,72 @@ void main() {
     expect(NavigationSession.overlap(a, shifted), lessThan(.6));
     expect(NavigationSession.overlap(a, route(eastShift: 2000)), 0);
   });
+
+  testWidgets(
+    'StationMap shows A/B before start, motorcycle + green flag while navigating, and clears cleanly',
+    (tester) async {
+      final r1 = route();
+      final plan = RainPlan({
+        'recommended_route_id': 'r1',
+        'shortest_route_id': 'r1',
+        'lowest_risk_route_id': 'r1',
+        'routes': [
+          {
+            'id': 'r1',
+            'distance_km': r1.distanceKm,
+            'duration_seconds': r1.durationSeconds,
+            'geometry': [
+              for (final p in r1.geometry) [p.latitude, p.longitude],
+            ],
+            'segments': const [],
+          },
+        ],
+      });
+
+      Widget buildMap({required bool navigating, RainPlan? routePlan}) =>
+          MaterialApp(
+            home: Scaffold(
+              body: StationMap(
+                stations: const [],
+                onSelect: (_) {},
+                loadTiles: false,
+                routePlan: routePlan,
+                selectedRouteId: routePlan == null ? null : 'r1',
+                navigating: navigating,
+                navRoute: navigating ? r1 : null,
+              ),
+            ),
+          );
+
+      // 1. Before start: A and B endpoint pins, no motorcycle/flag.
+      await tester.pumpWidget(buildMap(navigating: false, routePlan: plan));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('route-start-a')), findsOneWidget);
+      expect(find.byKey(const ValueKey('route-end-b')), findsOneWidget);
+      expect(find.byKey(const ValueKey('route-moto-marker')), findsNothing);
+      expect(find.byKey(const ValueKey('route-flag-marker')), findsNothing);
+
+      // 2. Start trip: motorcycle at origin + green flag at destination.
+      await tester.pumpWidget(buildMap(navigating: true, routePlan: plan));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('route-moto-marker')), findsOneWidget);
+      expect(find.byKey(const ValueKey('route-flag-marker')), findsOneWidget);
+      expect(find.byKey(const ValueKey('route-start-a')), findsNothing);
+      expect(find.byKey(const ValueKey('route-end-b')), findsNothing);
+
+      // 3. Stop trip: reverts to A and B cleanly.
+      await tester.pumpWidget(buildMap(navigating: false, routePlan: plan));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('route-start-a')), findsOneWidget);
+      expect(find.byKey(const ValueKey('route-end-b')), findsOneWidget);
+      expect(find.byKey(const ValueKey('route-moto-marker')), findsNothing);
+
+      // 4. Clear route: zero ghost markers.
+      await tester.pumpWidget(buildMap(navigating: false, routePlan: null));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('route-start-a')), findsNothing);
+      expect(find.byKey(const ValueKey('route-moto-marker')), findsNothing);
+      expect(find.byKey(const ValueKey('route-flag-marker')), findsNothing);
+    },
+  );
 }

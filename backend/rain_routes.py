@@ -1,8 +1,4 @@
-"""Public, read-only route planning with Valhalla and hourly Open-Meteo rain.
-
-Weather is sampled along timed geometry, never inferred from HeatWatch sensors
-or the heat-index LSTM. Missing forecasts remain unknown, not dry.
-"""
+"""Public, read-only route planning with Valhalla, IoT station sensors, and LSTM heat forecast."""
 from bisect import bisect_left, bisect_right
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
@@ -20,17 +16,17 @@ import unicodedata
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 from flask import Blueprint, current_app, jsonify, request
 from pymysql import MySQLError
 
 try:
     from .navigation_text import steps_from_maneuvers
-    from .route_heat import heat_exposure, heat_risk, modeled_heat, observed_heat, station_candidates
+    from .route_heat import heat_exposure, heat_risk, observed_heat, station_candidates
 except ImportError:
     from navigation_text import steps_from_maneuvers
-    from route_heat import heat_exposure, heat_risk, modeled_heat, observed_heat, station_candidates
+    from route_heat import heat_exposure, heat_risk, observed_heat, station_candidates
 
 bp = Blueprint("rain_routes", __name__)
 VIETNAM_TZ = timezone(timedelta(hours=7))
@@ -383,24 +379,7 @@ def weather_at(hourly, passed_at, times=None):
 def assess_routes(routes, departure):
     for route in routes:
         route["segments"] = samples_for_route(route, departure)
-    points = list(dict.fromkeys(tuple(segment["point"]) for route in routes for segment in route["segments"]))
-    start = departure.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
-    end = (departure + timedelta(seconds=max(r["duration_seconds"] for r in routes), hours=1)).astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
     warnings = []
-    try:
-        data = http_json(current_app.config["OPEN_METEO_URL"], params={
-            "latitude": ",".join(str(p[0]) for p in points), "longitude": ",".join(str(p[1]) for p in points),
-            "hourly": "precipitation_probability,precipitation,temperature_2m,relative_humidity_2m",
-            "timezone": "GMT", "timeformat": "unixtime",
-            "start_hour": start.strftime("%Y-%m-%dT%H:%M"), "end_hour": end.strftime("%Y-%m-%dT%H:%M"),
-        }, provider="weather", ttl=600)
-        records = data if isinstance(data, list) else [data]
-        if len(records) != len(points) or any(not isinstance(row, dict) for row in records):
-            raise ValueError("unexpected weather locations")
-        forecasts = dict(zip(points, records))
-    except (RouteError, ValueError, TypeError):
-        forecasts = {}
-        warnings.append("Không tải được dự báo từ Open-Meteo.")
     load_stations, load_forecast = current_app.extensions["route_heat"]
     station_forecasts = {}
     now = utc_now().timestamp()
@@ -419,26 +398,16 @@ def assess_routes(routes, departure):
                 station_forecasts[key] = []
         return station_forecasts[key]
 
-    risk_order = {"low": 0, "moderate": 1, "high": 2}
     for route in routes:
-        rain_score = expected = rain_seconds = risk_time = heat_score = 0
-        sources = dict.fromkeys(("esp32", "lstm", "open_meteo", "unknown"), 0.0)
+        heat_score = 0
+        sources = dict.fromkeys(("esp32", "lstm", "unknown"), 0.0)
         nearby = {}
-        peaks, probabilities = [], []
+        peaks = []
         for segment in route["segments"]:
-            hourly = forecasts.get(tuple(segment["point"]), {}).get("hourly", {})
-            hourly = hourly if isinstance(hourly, dict) else {}
-            times = weather_times(hourly)
-            weather = weather_at(hourly, segment["passed_at"], times)
-            arrival = datetime.fromisoformat(segment["passed_at"]).timestamp()
             heat = observed_heat(segment, route["geometry"], stations, forecast, distance)
-            heat = heat or modeled_heat(hourly, times, arrival)
             seconds = segment["duration_seconds"]
             minutes = seconds / 60
-            segment.update(probability_percent=None, precipitation_mm=None, forecast_hour=None)
-            if weather:
-                segment.update(weather)
-            rain_risk = weather["risk"] if weather else "unknown"
+            segment.update(probability_percent=None, precipitation_mm=None, forecast_hour=None, rain_risk="unknown")
             segment.update(heat_index=None, temperature=None, humidity=None, heat_source="unknown")
             if heat:
                 segment.update(heat)
@@ -449,34 +418,25 @@ def assess_routes(routes, departure):
                     nearby[heat["station_id"]] = heat["station_name"]
             sources[segment["heat_source"]] += seconds
             heat_level = heat_risk(segment["heat_index"])
-            segment.update(heat_risk=heat_level, rain_risk=rain_risk,
-                           risk=max((rain_risk, heat_level), key=risk_order.get) if heat and weather else "unknown")
-            if weather:
-                rain_seconds += seconds
-                probabilities.append(weather["probability_percent"])
-                expected += weather["probability_percent"] / 100 * minutes
-                rain_score += min(1, weather["probability_percent"] / 100 + .35 * min(weather["precipitation_mm"] / 5, 1)) * minutes
-                if rain_risk in ("moderate", "high"):
-                    risk_time += minutes
-        rain_complete = all(s["rain_risk"] != "unknown" for s in route["segments"])
+            segment.update(heat_risk=heat_level, risk=heat_level)
         heat_complete = sources["unknown"] == 0
         total = route["duration_seconds"]
         peak = round(max(peaks), 1) if peaks else None
-        route.update(weather_complete=rain_complete, heat_complete=heat_complete,
-                     weather_coverage_percent=round(100 * rain_seconds / total, 1),
+        route.update(weather_complete=False, heat_complete=heat_complete,
+                     weather_coverage_percent=0.0,
                      heat_coverage_percent=round(100 * (1 - sources["unknown"] / total), 1),
                      heat_source_percent={key: round(100 * seconds / total, 1) for key, seconds in sources.items()},
                      nearby_stations=[{"id": key, "name": name} for key, name in nearby.items()],
                      max_heat_index=peak, heat_risk=heat_risk(peak),
-                     max_rain_probability=max(probabilities, default=None),
-                     rain_score=round(rain_score, 4) if rain_complete else None,
-                     combined_exposure_minutes=round(.6 * heat_score + .4 * rain_score, 4) if heat_complete and rain_complete else None,
-                     expected_rain_minutes=round(expected, 1) if rain_complete else None,
-                     risky_minutes=round(risk_time, 1) if rain_complete else None,
+                     max_rain_probability=None,
+                     rain_score=None,
+                     combined_exposure_minutes=round(heat_score, 4) if heat_complete else None,
+                     expected_rain_minutes=None,
+                     risky_minutes=None,
                      arrival_at=(departure + timedelta(seconds=route["duration_seconds"])).isoformat())
         del route["elapsed"]
     if any(r["combined_exposure_minutes"] is None for r in routes):
-        warnings.append("Chưa đủ dữ liệu nóng bức và mưa trên tất cả các tuyến để xếp hạng rủi ro.")
+        warnings.append("Một số đoạn tuyến nằm ngoài phạm vi trạm đo IoT nên chưa đủ dữ liệu để xếp hạng rủi ro toàn tuyến.")
     if any(not hours for hours in station_forecasts.values()):
         warnings.append("Một số trạm gần tuyến chưa có dự báo LSTM phù hợp tại vị trí đo.")
     return " ".join(warnings)
@@ -518,18 +478,8 @@ def find_routes(start, end, vehicle, departure):
 
 
 def _find_routes(start, end, vehicle, departure):
-    # Resolve the ORIGIN timezone, not the browser/server timezone. This also
-    # correctly handles trips outside Vietnam and departure-date DST changes.
     warnings = []
-    try:
-        with _budget(8):  # chỉ để Valhalla tính giờ đi; chậm thì bỏ qua
-            metadata = http_json(current_app.config["OPEN_METEO_URL"], params={
-                "latitude": start[0], "longitude": start[1], "timezone": "auto", "forecast_days": 1,
-            }, provider="weather", ttl=3600)
-        origin_zone = ZoneInfo(metadata["timezone"])
-    except (RouteError, KeyError, TypeError, ValueError, ZoneInfoNotFoundError):
-        origin_zone = None
-        warnings.append("Chưa xác định được múi giờ điểm đi. Valhalla ước tính hành trình bằng cấu hình mặc định.")
+    origin_zone = ZoneInfo("Asia/Ho_Chi_Minh")
     costing = "motor_scooter"
     base_options = {"top_speed": 60, "use_highways": 0}
     profiles = [{}, {"shortest": True}, {"use_highways": 0, "use_tolls": 0, "use_ferry": 0}]
@@ -582,7 +532,7 @@ def _find_routes(start, end, vehicle, departure):
             "vehicle": vehicle, "start": start, "end": end,
             "generated_at": utc_now().isoformat(), "warnings": list(dict.fromkeys(warnings)),
             "method": "time_weighted_heat_rain_and_travel", "sample_limit_per_route": 24,
-            "attribution": {"routing": "Valhalla / OpenStreetMap", "weather": "Open-Meteo"}}
+            "attribution": {"routing": "Valhalla / OpenStreetMap", "weather": "Trạm đo IoT & LSTM"}}
 
 
 @bp.get("/api/rain-route/geocode")
@@ -702,7 +652,7 @@ def rain_route():
 
 
 def init_rain_routes(app, load_stations, load_forecast):
-    for name, default in {"VALHALLA_URL": "https://valhalla1.openstreetmap.de", "OPEN_METEO_URL": "https://api.open-meteo.com/v1/forecast",
+    for name, default in {"VALHALLA_URL": "https://valhalla1.openstreetmap.de",
                           "GEOCODER_URL": "https://nominatim.openstreetmap.org/search", "GEOCODER_COUNTRIES": "vn", "PHOTON_URL": "https://photon.komoot.io/api/", "ROUTING_USER_AGENT": "HeatWatch/1.0 (IoT weather route planner)"}.items():
         app.config.setdefault(name, os.getenv(name, default))
     app.extensions["route_heat"] = (load_stations, load_forecast)

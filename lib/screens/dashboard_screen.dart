@@ -54,7 +54,7 @@ class DashboardScreen extends StatefulWidget {
   /// Hỏi nhận cảnh báo qua Telegram/Zalo khi mở app (tắt trong một số test).
   final bool askNotifyOnStart;
 
-  /// Nghe câu gọi "Xin chào HeatWatch" khi app đang mở (app thật bật, test
+  /// Nghe câu gọi "Xin chào trợ lý AI" khi app đang mở (app thật bật, test
   /// mặc định tắt).
   final bool wakeWord;
   @override
@@ -112,7 +112,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   Completer<void>? _liveRestDone;
 
   /// Đếm [assistantIdleClose] người dùng im lặng ở khung nhỏ; hết giờ thì tắt
-  /// trợ lý (câu gọi "Xin chào HeatWatch" nghe lại).
+  /// trợ lý (câu gọi "Xin chào trợ lý AI" nghe lại).
   Timer? _liveIdle;
 
   /// Câu app đang đọc (câu mới nhất), để chờ đọc xong rồi mới nghe.
@@ -125,7 +125,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       ? AppStrings.of(context)
       : AppStrings(_spokenEnglish! ? AppLanguage.en : AppLanguage.vi);
 
-  /// Câu gọi "Xin chào HeatWatch": người dùng bật/tắt trong Cài đặt.
+  /// Câu gọi "Xin chào trợ lý AI": người dùng bật/tắt trong Cài đặt.
   WakeWordListener? _wake;
   bool _wakeEnabled = false;
   bool get _wakeAllowed => widget.wakeWord;
@@ -535,14 +535,14 @@ class _DashboardScreenState extends State<DashboardScreen>
     }());
   }
 
-  /// Nghe được "Xin chào HeatWatch": trợ lý tự bật lên. Nói kèm câu hỏi thì
+  /// Nghe được "Xin chào trợ lý AI": trợ lý tự bật lên. Nói kèm câu hỏi thì
   /// trả lời luôn, chỉ gọi thì chào ngắn rồi nghe.
   void _onWakeWord(String rest) {
     if (!mounted || _assistantOpen) return;
     unawaited(_openVoiceAssistant(wakeQuestion: rest));
   }
 
-  /// Mở trợ lý. [wakeQuestion]: mở bằng câu gọi "Xin chào HeatWatch"; là
+  /// Mở trợ lý. [wakeQuestion]: mở bằng câu gọi "Xin chào trợ lý AI"; là
   /// phần nói sau câu gọi (rỗng nếu chỉ gọi).
   Future<void> _openVoiceAssistant({String? wakeQuestion}) async {
     if (_assistantOpen) return;
@@ -719,7 +719,7 @@ class _DashboardScreenState extends State<DashboardScreen>
         }
         continue;
       }
-      // Đang trò chuyện mà vẫn gọi "Xin chào HeatWatch": chỉ gọi thì đáp lời,
+      // Đang trò chuyện mà vẫn gọi "Xin chào trợ lý AI": chỉ gọi thì đáp lời,
       // có câu hỏi kèm theo thì hỏi phần sau câu gọi.
       final rest = matchWakePhrase(heard);
       if (rest != null && rest.isEmpty) {
@@ -1768,6 +1768,9 @@ class _DashboardScreenState extends State<DashboardScreen>
       focusLabel: _searchedLabel,
       routePlan: _rainPlan,
       selectedRouteId: _selectedRouteId,
+      navigating: _nav != null,
+      navRoute: _nav?.route,
+      navPosition: _navUpdate?.position.point,
       locating: _locating,
       onLocate: () {
         unawaited(_locate());
@@ -1806,10 +1809,13 @@ class _DashboardScreenState extends State<DashboardScreen>
       key: _routePanelKey,
       api: _api,
       defaultOrigin: _userPosition,
-      onPlan: (plan) => setState(() {
-        _rainPlan = plan;
-        _selectedRouteId = null;
-      }),
+      onPlan: (plan) {
+        if (plan == null && _nav != null) _stopNavigation(speak: false);
+        setState(() {
+          _rainPlan = plan;
+          _selectedRouteId = null;
+        });
+      },
       onRouteSelected: (route) {
         setState(() => _selectedRouteId = route.id);
         final mapContext = _routeMapKey.currentContext;

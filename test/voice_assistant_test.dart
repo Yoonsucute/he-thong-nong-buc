@@ -2390,7 +2390,7 @@ void main() {
     });
   });
 
-  group('wake word "Xin chào HeatWatch"', () {
+  group('wake word "Xin chào trợ lý AI"', () {
     Finder inChat(String text) => find.descendant(
       of: find.byKey(const ValueKey('voice-chat')),
       matching: find.text(text),
@@ -2418,7 +2418,7 @@ void main() {
     ) async {
       final run = await openApp(
         tester,
-        ['xin chào HeatWatch', 'trạm nào nóng nhất'],
+        ['xin chào trợ lý AI', 'trạm nào nóng nhất'],
         [command('answer', reply: 'Nóng nhất là trạm ESP32_01.')],
       );
       expect(find.byType(VoiceAssistantSheet), findsOneWidget);
@@ -2431,16 +2431,16 @@ void main() {
     });
 
     testWidgets(
-      '"hey HeatWatch" opens it; 12 s silent after a question closes it and '
+      '"hey trợ lý AI" opens it; 12 s silent after a question closes it and '
       'the call works again',
       (tester) async {
         final run = await openApp(
           tester,
           [
-            'hey HeatWatch',
+            'hey trợ lý AI',
             'trạm nào nóng nhất',
             FakeVoice.hold,
-            'Hey Heat Watch',
+            'Hey trợ lý A.I.',
           ],
           [command('answer', reply: 'Nóng nhất là trạm ESP32_01.')],
         );
@@ -2468,7 +2468,7 @@ void main() {
     testWidgets('only the call and then 12 s of silence closes it', (
       tester,
     ) async {
-      final run = await openApp(tester, ['xin chào HeatWatch']);
+      final run = await openApp(tester, ['xin chào trợ lý AI']);
       expect(find.byType(VoiceAssistantSheet), findsOneWidget);
       expect(run.voice.spoken, ['Mình đây! Bạn cần gì nào?']);
       // Câu gọi là câu đầu tiên: im lặng 12 giây sau lời chào thì tự tắt,
@@ -2487,7 +2487,7 @@ void main() {
     ) async {
       final run = await openApp(
         tester,
-        ['Xin chào HeatWatch mở bản đồ'],
+        ['Xin chào trợ lý AI mở bản đồ'],
         [command('open_tab', tab: 'map', reply: 'Mở bản đồ trạm đo.')],
       );
       expect(run.asked.single['text'], 'mở bản đồ');
@@ -2513,7 +2513,7 @@ void main() {
     testWidgets('after closing, saying it again opens it again', (
       tester,
     ) async {
-      final run = await openApp(tester, ['chào HeatWatch', '']);
+      final run = await openApp(tester, ['chào trợ lý AI', '']);
       expect(find.byType(VoiceAssistantSheet), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('assistant-close')));
       await tester.pumpAndSettle();
@@ -2559,7 +2559,7 @@ void main() {
       await tester.scrollUntilVisible(toggle, 200);
       expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
       expect(
-        find.text('Gọi trợ lý bằng câu "Xin chào HeatWatch"'),
+        find.text('Gọi trợ lý bằng câu "Xin chào trợ lý"'),
         findsOneWidget,
       );
       await tester.tap(toggle);
@@ -2912,7 +2912,7 @@ void main() {
       expect(run.asked, hasLength(1));
     });
 
-    testWidgets('calling "Xin chào HeatWatch" again while talking', (
+    testWidgets('calling "Xin chào trợ lý AI" again while talking', (
       tester,
     ) async {
       final run = await runOnDashboard(
@@ -2923,8 +2923,8 @@ void main() {
         ],
         say: [
           'mở bản đồ',
-          'xin chào HeatWatch',
-          'Xin chào HeatWatch mở cảnh báo',
+          'xin chào trợ lý AI',
+          'Xin chào trợ lý AI mở cảnh báo',
           FakeVoice.hold,
         ],
       );
@@ -2941,9 +2941,9 @@ void main() {
         tester,
         [command('open_tab', tab: 'map', reply: 'Mở bản đồ trạm đo.')],
         say: [
-          'Xin chào HeatWatch mở bản đồ',
+          'Xin chào trợ lý AI mở bản đồ',
           FakeVoice.hold,
-          'xin chào HeatWatch',
+          'xin chào trợ lý AI',
         ],
         tapMic: false,
         wakeWord: true,

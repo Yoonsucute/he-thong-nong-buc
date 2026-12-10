@@ -612,7 +612,7 @@ class RainRoutePanelState extends State<RainRoutePanel> {
                   child: FilledButton.icon(
                     key: const ValueKey('start-navigation'),
                     onPressed: () => widget.onStartNavigation!(selectedRoute!),
-                    icon: const Icon(Icons.navigation_rounded),
+                    icon: const Icon(Icons.two_wheeler_rounded),
                     label: Text(s.navStart),
                   ),
                 ),
@@ -702,12 +702,19 @@ class RainRoutePanelState extends State<RainRoutePanel> {
         ),
         borderRadius: BorderRadius.circular(16),
       ),
-      child: Container(
-        decoration: BoxDecoration(
-          border: Border(left: BorderSide(color: color, width: 4)),
-        ),
-        padding: const EdgeInsets.all(14),
-        child: Column(
+      child: InkWell(
+        onTap: route == null
+            ? null
+            : () {
+                setState(() => _selectedRouteId = route.id);
+                widget.onRouteSelected?.call(route);
+              },
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border(left: BorderSide(color: color, width: 4)),
+          ),
+          padding: const EdgeInsets.all(14),
+          child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
@@ -833,8 +840,8 @@ class RainRoutePanelState extends State<RainRoutePanel> {
                           const SizedBox(height: 4),
                           Text(
                             s.isVi
-                                ? 'Xác suất mưa cao nhất ${_percentage(route.peakRain)} · Open-Meteo'
-                                : 'Peak rain ${_percentage(route.peakRain)} · Open-Meteo',
+                                ? 'Xác suất mưa cao nhất ${_percentage(route.peakRain)}'
+                                : 'Peak rain ${_percentage(route.peakRain)}',
                             style: TextStyle(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w600,
@@ -853,11 +860,9 @@ class RainRoutePanelState extends State<RainRoutePanel> {
               Text(
                 s.isVi
                     ? 'Theo thời gian tuyến: trạm đo ${_percentage(route.heatSources[RouteHeatSource.esp32], digits: 1)} · '
-                          'LSTM ${_percentage(route.heatSources[RouteHeatSource.lstm], digits: 1)} · '
-                          'Open-Meteo ${_percentage(route.heatSources[RouteHeatSource.openMeteo], digits: 1)}'
+                          'LSTM ${_percentage(route.heatSources[RouteHeatSource.lstm], digits: 1)}'
                     : 'Route share: station ${_percentage(route.heatSources[RouteHeatSource.esp32], digits: 1)} · '
-                          'LSTM ${_percentage(route.heatSources[RouteHeatSource.lstm], digits: 1)} · '
-                          'Open-Meteo ${_percentage(route.heatSources[RouteHeatSource.openMeteo], digits: 1)}',
+                          'LSTM ${_percentage(route.heatSources[RouteHeatSource.lstm], digits: 1)}',
                 style: TextStyle(fontSize: 11, color: hw.muted),
               ),
               if (!route.heatComplete || !route.weatherComplete)
@@ -905,6 +910,7 @@ class RainRoutePanelState extends State<RainRoutePanel> {
             ],
           ],
         ),
+        ),
       ),
     );
   }
@@ -918,11 +924,7 @@ class RainRoutePanelState extends State<RainRoutePanel> {
       0.0,
       100.0,
     );
-    final om = (route.heatSources[RouteHeatSource.openMeteo] ?? 0).clamp(
-      0.0,
-      100.0,
-    );
-    final total = esp + lstm + om;
+    final total = esp + lstm;
     if (total <= 0) return const SizedBox.shrink();
     return ClipRRect(
       borderRadius: BorderRadius.circular(999),
@@ -939,11 +941,6 @@ class RainRoutePanelState extends State<RainRoutePanel> {
               Expanded(
                 flex: (lstm * 10).round().clamp(1, 1000),
                 child: Container(color: const Color(0xFF6366F1)),
-              ),
-            if (om > 0)
-              Expanded(
-                flex: (om * 10).round().clamp(1, 1000),
-                child: Container(color: const Color(0xFF38BDF8)),
               ),
           ],
         ),
@@ -1028,7 +1025,7 @@ class RainRoutePanelState extends State<RainRoutePanel> {
           subtitle: Text(
             [
               '${s.isVi ? 'Nóng bức' : 'Heat'} ${measurement(segment.heatIndex)} · ${s.routeHeatSourceLabel(segment.source)}',
-              '${s.isVi ? 'Mưa' : 'Rain'} ${_percentage(segment.probability)} · Open-Meteo',
+              '${s.isVi ? 'Mưa' : 'Rain'} ${_percentage(segment.probability)}',
               if (segment.stationName != null)
                 '${segment.stationName} · ${s.isVi ? 'Cách điểm đánh giá' : 'Distance'} ${measurement(segment.stationDistanceKm, 'km')}',
               if (segment.measuredAt != null)

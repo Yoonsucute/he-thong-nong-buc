@@ -11,15 +11,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-  <link rel="stylesheet" href="{{ url_for('static', filename='public.css', v='ui-v25') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='public.css', v='ui-v28') }}">
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"></script>
   <link rel="stylesheet" href="{{ url_for('static', filename='user_location.css', v='ui-v16') }}">
   <script defer src="{{ url_for('static', filename='user_location.js', v='ui-v16') }}"></script>
-  <link rel="stylesheet" href="{{ url_for('static', filename='rain_routes.css', v='ui-v1') }}">
-  <script defer src="{{ url_for('static', filename='rain_routes.js', v='ui-v1') }}"></script>
-  <script defer src="{{ url_for('static', filename='weather.js', v='ui-v16') }}"></script>
-  <script defer src="{{ url_for('static', filename='dashboard.js', v='ui-v24') }}"></script>
+  <script defer src="{{ url_for('static', filename='weather.js', v='ui-v30') }}"></script>
+  <script defer src="{{ url_for('static', filename='dashboard.js', v='ui-v30') }}"></script>
 </head>
 <body class="public-view theme-dark" data-active-tab="weather">
   <a class="skip-link" href="#main">Đến nội dung chính</a>
@@ -137,7 +135,7 @@
       <div class="local-weather-heading">
         <div>
           <h2 id="weather-title">Thời tiết hôm nay</h2>
-          <p class="weather-source">Ưu tiên số đo từ trạm đo; tự động dùng Open-Meteo ở khu vực chưa có trạm.</p>
+          <p class="weather-source">Số đo thời gian thực từ trạm đo IoT và dự báo nóng bức 5 giờ bằng LSTM.</p>
         </div>
         <div class="weather-location-actions">
           <form id="weather-search-form" class="weather-search-form" autocomplete="off">
@@ -188,7 +186,8 @@
           </div>
           <p id="weather-forecast-station" class="weather-forecast-station" hidden></p>
           <p id="weather-forecast-message" class="section-message" role="status">Đang tải dự báo 5 giờ tới…</p>
-          <div id="weather-hours" class="forecast-hours forecast-summary-hours" aria-label="Dự báo nóng bức theo giờ" hidden></div>
+          <div id="weather-hours" class="forecast-hours forecast-summary-hours" role="group" aria-label="Chọn mốc giờ dự báo 5 giờ tới" hidden></div>
+          <div id="weather-hour-detail" class="forecast-hour-detail" aria-live="polite" hidden></div>
         </article>
       </div>
 
@@ -250,76 +249,6 @@
         </div>
         <p id="map-location-message" class="section-message" role="status">Đang kiểm tra vị trí trạm…</p>
       </article>
-
-      <details id="rain-planner" class="route-planner">
-        <summary>
-          <span class="planner-summary-title">
-            <span class="planner-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h7a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h7"/></svg></span>
-            <span><span class="eyebrow">XE MÁY · THEO GIỜ ĐI QUA</span><strong>Tìm đường tránh nóng bức và hạn chế mưa</strong></span>
-          </span>
-          <span class="planner-chevron" aria-hidden="true">⌄</span>
-        </summary>
-        <form id="rain-route-form" class="route-planner-body" novalidate>
-          <div class="route-places">
-            <div class="route-place">
-              <label for="route-start"><span class="point-tag point-a" aria-hidden="true">A</span> Điểm đi</label>
-              <div class="route-address">
-                <input id="route-start" class="form-control" type="text" maxlength="200" autocomplete="off" placeholder="Địa chỉ hoặc vĩ độ, kinh độ">
-                <button id="search-route-start" class="btn btn-light" type="button">Tìm</button>
-              </div>
-              <div class="place-tools">
-                <button id="use-my-location-start" type="button">◎ Dùng vị trí của tôi</button>
-                <button id="pick-route-start" type="button">✚ Chọn trên bản đồ</button>
-                <span id="route-start-selection" class="place-selection">Chưa chọn vị trí</span>
-              </div>
-              <div id="route-start-results" class="place-results" aria-live="polite"></div>
-            </div>
-            <div class="route-place">
-              <label for="route-end"><span class="point-tag point-b" aria-hidden="true">B</span> Điểm đến</label>
-              <div class="route-address">
-                <input id="route-end" class="form-control" type="text" maxlength="200" autocomplete="off" placeholder="Địa chỉ hoặc vĩ độ, kinh độ">
-                <button id="search-route-end" class="btn btn-light" type="button">Tìm</button>
-              </div>
-              <div class="place-tools">
-                <button id="pick-route-end" type="button">✚ Chọn trên bản đồ</button>
-                <span id="route-end-selection" class="place-selection">Chưa chọn vị trí</span>
-              </div>
-              <div id="route-end-results" class="place-results" aria-live="polite"></div>
-            </div>
-          </div>
-          <div class="route-options">
-            <label for="route-vehicle">Phương tiện
-              <select id="route-vehicle" class="form-select"><option value="motorcycle" selected>Xe máy</option></select>
-            </label>
-            <label for="route-departure-mode">Khởi hành
-              <select id="route-departure-mode" class="form-select"><option value="now" selected>Ngay bây giờ</option><option value="scheduled">Chọn giờ</option></select>
-            </label>
-            <label id="route-time-label" for="route-departure" hidden>Giờ khởi hành (giờ Việt Nam)
-              <input id="route-departure" class="form-control" type="datetime-local" disabled>
-            </label>
-            <div class="route-submit">
-              <button id="find-rain-route" class="btn btn-primary" type="submit">Tìm đường</button>
-              <button id="clear-rain-route" class="btn btn-light" type="button">Xóa tuyến</button>
-            </div>
-          </div>
-          <p id="rain-route-status" class="route-status" role="status" aria-live="polite">Chọn điểm đi và điểm đến rồi bấm Tìm đường.</p>
-          <div id="rain-route-results" hidden>
-            <div id="rain-route-cards" class="route-cards"></div>
-            <div class="route-legend" aria-label="Chú thích màu tuyến">
-              <span><i class="route-swatch low"></i> Nguy cơ thấp</span>
-              <span><i class="route-swatch moderate"></i> Cảnh báo</span>
-              <span><i class="route-swatch high"></i> Cao</span>
-              <span><i class="route-swatch unknown"></i> Chưa đủ dữ liệu</span>
-              <span class="legend-sep">|</span>
-              <span><i class="route-swatch source-esp32"></i> Số đo của trạm</span>
-              <span><i class="route-swatch source-lstm"></i> Dự báo LSTM</span>
-              <span><i class="route-swatch source-om"></i> Open-Meteo</span>
-            </div>
-            <p class="route-disclaimer">Nguy cơ được đánh giá theo thời điểm dự kiến đi qua từng đoạn. Đây là ước tính để tham khảo, hãy chú ý tình hình thực tế trên đường.</p>
-          </div>
-          <p class="route-attribution">Tuyến đường: Valhalla / © OpenStreetMap · Thời tiết: Open-Meteo · Địa chỉ: Nominatim</p>
-        </form>
-      </details>
     </section>
 
     <section id="points" data-tab-panel="points" class="points-section" aria-labelledby="stations-title">

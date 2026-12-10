@@ -31,7 +31,7 @@ class SettingsPanel extends StatefulWidget {
   /// Có thì hiện thẻ nhận cảnh báo qua Telegram/Zalo.
   final ApiService? api;
 
-  /// Câu gọi "Xin chào HeatWatch" đang bật hay tắt; null thì không hiện công
+  /// Câu gọi "Xin chào trợ lý AI" đang bật hay tắt; null thì không hiện công
   /// tắc.
   final bool? wakeWord;
   final ValueChanged<bool>? onWakeWordChanged;

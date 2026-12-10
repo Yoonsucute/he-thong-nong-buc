@@ -6,7 +6,8 @@ người dùng và từ đó gửi cảnh báo nóng bức vào chat này.
 
 - Telegram: ``TELEGRAM_BOT_TOKEN`` (tạo bot bằng @BotFather).
 - Zalo: ``ZALO_BOT_TOKEN`` (tạo bot ở https://bot.zaloplatforms.com), tùy chọn
-  ``ZALO_BOT_LINK`` là đường dẫn mở chat với bot để app hiện nút mở Zalo.
+  ``ZALO_BOT_LINK`` là đường dẫn mở chat với bot để app hiện nút mở Zalo,
+  ``ZALO_BOT_NAME`` là tên hiển thị của bot (vd. "Bot HeatWatch") để app ghi đúng tên cần tìm.
 
 Danh sách người nhận lưu trong ``backend/instance/notify_subscribers.json``
 (chỉ có kênh, mã chat, tên hiển thị và mã máy; không có vị trí).
@@ -66,6 +67,17 @@ def _now():
 def channel_token(channel):
     spec = CHANNELS.get(channel)
     return os.getenv(spec["token_env"], "").strip() if spec else ""
+
+
+def bot_display_name(channel, info):
+    """Tên bot để app ghi "tìm bot …". Zalo getMe chỉ có account_name (vd. bot.xxxx),
+    nên cho đặt tên hiển thị thật qua ZALO_BOT_NAME."""
+    info = info or {}
+    if info.get("username"):
+        return "@" + info["username"]
+    if channel == "zalo" and os.getenv("ZALO_BOT_NAME", "").strip():
+        return os.getenv("ZALO_BOT_NAME", "").strip()
+    return info.get("name", "")
 
 
 def _plain(text):
@@ -488,7 +500,7 @@ def create_link():
     info = hub().bot_info(channel) or {}
     return jsonify({
         "channel": channel, "code": code, "url": hub().link_url(channel, code),
-        "bot": ("@" + info["username"]) if info.get("username") else info.get("name", ""),
+        "bot": bot_display_name(channel, info),
         "expires_in": int(CODE_TTL.total_seconds()),
     })
 

@@ -301,11 +301,11 @@ class AppStrings {
   String get assistantWakeReply =>
       isVi ? 'Mình đây! Bạn cần gì nào?' : 'I am here! What do you need?';
   String get wakeWordTitle => isVi
-      ? 'Gọi trợ lý bằng câu "Xin chào HeatWatch"'
-      : 'Wake the assistant with "Hey HeatWatch"';
+      ? 'Gọi trợ lý bằng câu "Xin chào trợ lý"'
+      : 'Wake the assistant with "Hey assistant"';
   String get wakeWordSubtitle => isVi
-      ? 'Đang mở app thì nói "Xin chào HeatWatch" hoặc "hey HeatWatch" là trợ lý tự bật lên và nói chuyện, không cần bấm. Câu nói khác không làm trợ lý bật lên. Im lặng 12 giây thì trợ lý tự tắt. Chỉ nghe khi app đang mở trên màn hình.'
-      : 'While the app is open, say "Hey HeatWatch" and the assistant pops up and talks. Anything else is ignored. It turns off after 12 seconds of silence. Listens only while the app is on screen.';
+      ? 'Đang mở app thì nói "Xin chào trợ lý" hoặc "hey trợ lý" là trợ lý tự bật lên và nói chuyện, không cần bấm. Câu nói khác không làm trợ lý bật lên. Im lặng 12 giây thì trợ lý tự tắt. Chỉ nghe khi app đang mở trên màn hình.'
+      : 'While the app is open, say "Hey assistant" and the assistant pops up and talks. Anything else is ignored. It turns off after 12 seconds of silence. Listens only while the app is on screen.';
   String get wakeBlocked => isVi
       ? 'Đang không nghe được câu gọi: máy chưa cho dùng micro hoặc không có bộ nhận giọng nói. Cho phép micro rồi bấm "Thử lại".'
       : 'Not listening for the call: microphone not allowed or no speech recogniser. Allow the microphone, then tap Retry.';
@@ -695,11 +695,11 @@ class AppStrings {
   String get statsMax => isVi ? 'Cao nhất' : 'Max';
 
   // Weather tab
-  String get weatherHeader => weatherHeaderFrom('Open-Meteo');
+  String get weatherHeader =>
+      isVi ? 'Thời tiết hiện tại theo khu vực' : 'Current local weather';
 
-  /// [source]: nguồn máy chủ dùng ("MET Norway" khi Open-Meteo không phản hồi).
-  String weatherHeaderFrom(String source) =>
-      isVi ? 'Thời tiết hiện tại từ $source' : 'Current Weather from $source';
+  /// [source]: nguồn máy chủ dùng (ẩn tên nhà cung cấp ngoài trên giao diện).
+  String weatherHeaderFrom(String source) => weatherHeader;
   String get referenceStation =>
       isVi ? 'Điểm đo tham chiếu' : 'Reference Station';
   String get weatherLocationFailed => isVi
@@ -807,8 +807,8 @@ class AppStrings {
       ? 'Màu đoạn đường: xanh nguy cơ thấp, cam cảnh báo, đỏ nguy cơ cao, xám thiếu dữ liệu. Màu lấy mức cao hơn giữa nóng bức và mưa.'
       : 'Segment colors: green low risk, amber caution, red high risk, gray missing data. Color reflects the higher risk of heat or rain.';
   String get routeLegendSourceNote => isVi
-      ? 'Nguồn chỉ số nóng bức: nét liền trạm đo, nét chấm LSTM thử nghiệm, nét đứt Open-Meteo. Tuyến đường từ Valhalla/OpenStreetMap; mưa từ Open-Meteo.'
-      : 'Heat sources: solid station, dotted experimental LSTM, dashed Open-Meteo. Routing by Valhalla/OSM; rain by Open-Meteo.';
+      ? 'Nguồn chỉ số nóng bức: nét liền trạm đo (SHT31), nét chấm dự báo LSTM. Tuyến đường từ Valhalla/OpenStreetMap.'
+      : 'Heat sources: solid station (SHT31), dotted LSTM forecast. Routing by Valhalla/OSM.';
 
   String routeRiskLabel(RouteRisk risk) => isVi
       ? risk.label
@@ -824,7 +824,7 @@ class AppStrings {
       : switch (source) {
           RouteHeatSource.esp32 => 'Station (SHT31)',
           RouteHeatSource.lstm => 'LSTM Forecast',
-          RouteHeatSource.openMeteo => 'Open-Meteo Estimate',
+          RouteHeatSource.openMeteo => 'Regional Forecast',
           RouteHeatSource.unknown => 'No source',
         };
 }

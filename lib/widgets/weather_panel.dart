@@ -22,6 +22,7 @@ class WeatherPanel extends StatefulWidget {
     required this.autoRefresh,
     this.onLocationSelected,
     this.onLocationCleared,
+    this.nowProvider,
   });
 
   final ApiService api;
@@ -30,6 +31,7 @@ class WeatherPanel extends StatefulWidget {
   final bool autoRefresh;
   final void Function(LatLng point, String label)? onLocationSelected;
   final VoidCallback? onLocationCleared;
+  final DateTime Function()? nowProvider;
 
   @override
   State<WeatherPanel> createState() => WeatherPanelState();
@@ -70,6 +72,9 @@ class WeatherPanelState extends State<WeatherPanel> {
   static const _city = LatLng(10.78, 106.70);
   static const _recentPlacesKey = 'heatwatch_recent_weather_places_v1';
   Timer? _timer;
+  Timer? _clockTimer;
+  String _clockHourKey = '';
+  int _selectedForecastIndex = 0;
   LocalWeather? _data;
   String? _stationId, _loadedKey, _error;
   String? _forecastStationId, _forecastError;
@@ -149,9 +154,12 @@ class WeatherPanelState extends State<WeatherPanel> {
     return s.isVi ? 'Vị trí gần nhất' : 'Last known location';
   }
 
+  DateTime _now() => (widget.nowProvider ?? DateTime.now)();
+
   @override
   void initState() {
     super.initState();
+    _clockHourKey = hourKeyOf(_now());
     unawaited(_restoreRecentPlaces());
     unawaited(_load());
     unawaited(_loadForecast());
@@ -161,6 +169,15 @@ class WeatherPanelState extends State<WeatherPanel> {
         unawaited(_load(force: true));
         unawaited(_loadForecast(force: true));
         unawaited(_loadEnvironment());
+      });
+      _clockTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+        final nextKey = hourKeyOf(_now());
+        if (nextKey != _clockHourKey) {
+          _clockHourKey = nextKey;
+          if (mounted) setState(() {});
+          unawaited(_load(force: true));
+          unawaited(_loadForecast(force: true));
+        }
       });
     }
   }
@@ -400,6 +417,7 @@ class WeatherPanelState extends State<WeatherPanel> {
   @override
   void dispose() {
     _timer?.cancel();
+    _clockTimer?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -507,9 +525,9 @@ class WeatherPanelState extends State<WeatherPanel> {
                 Text(
                   espReading != null
                       ? (s.isVi
-                            ? 'Số đo trực tiếp từ trạm · Mưa & môi trường từ ${_data?.source ?? 'Open-Meteo'}'
-                            : 'Live station sensor · Rain & environment from ${_data?.source ?? 'Open-Meteo'}')
-                      : s.weatherHeaderFrom(_data?.source ?? 'Open-Meteo'),
+                            ? 'Số đo trực tiếp từ trạm · Mưa & môi trường theo khu vực'
+                            : 'Live station sensor · Local rain & environment')
+                      : s.weatherHeader,
                   style: TextStyle(fontSize: 13, color: hw.muted),
                 ),
               ],
@@ -949,18 +967,60 @@ class WeatherPanelState extends State<WeatherPanel> {
   );
 
   Widget _forecastCard(BuildContext context, HeatWatchColors hw, AppStrings s) {
-    final useLstm = _station != null && _forecast != null;
-    final openMeteoHours = (_data?.hourly ?? const <CurrentWeather>[])
-        .map((item) {
-          final hi =
-              computeHeatIndex(item.temperature, item.humidity) ??
-              item.temperature;
-          return hi == null ? null : (time: item.time, value: hi);
-        })
-        .whereType<({String time, double value})>()
-        .take(5)
-        .toList();
-    final useOpenMeteoFallback = !useLstm && openMeteoHours.isNotEmpty;
+    final now = _now();
+    final slots = buildForecastSlots(now);
+    final useLstm =
+        _station != null && _forecast != null && _forecast!.values.isNotEmpty;
+
+    final todayDateKey = hourKeyOf(now).substring(0, 10);
+    final items =
+        <
+          ({
+            int offset,
+            String timeLabel,
+            String dateLabel,
+            bool crossesMidnight,
+            String timestampKey,
+            double heatIndex,
+          })
+        >[];
+
+    if (useLstm) {
+      final forecast = _forecast!;
+      final count = forecast.values.length < 5 ? forecast.values.length : 5;
+      for (var i = 0; i < count; i++) {
+        final dt = i < forecast.times.length ? forecast.times[i] : null;
+        final key = dt != null ? hourKeyOf(dt) : slots[i].hourKey;
+        final crossesMidnight = dt != null
+            ? hourKeyOf(dt).substring(0, 10) != todayDateKey
+            : slots[i].crossesMidnight;
+        final tLabel = dt != null
+            ? '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}'
+            : slots[i].timeLabel;
+        final dLabel = dt != null
+            ? '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}'
+            : slots[i].dateLabel;
+        items.add((
+          offset: i + 1,
+          timeLabel: tLabel,
+          dateLabel: dLabel,
+          crossesMidnight: crossesMidnight,
+          timestampKey: key,
+          heatIndex: forecast.values[i],
+        ));
+      }
+    }
+
+    final selectedIdx = items.isEmpty
+        ? 0
+        : _selectedForecastIndex.clamp(0, items.length - 1);
+    final selectedItem = items.isNotEmpty ? items[selectedIdx] : null;
+
+    String levelText(int lvl) {
+      if (lvl == 2) return s.isVi ? 'Nguy hiểm' : 'Danger';
+      if (lvl == 1) return s.isVi ? 'Cảnh báo' : 'Caution';
+      return s.isVi ? 'An toàn' : 'Safe';
+    }
 
     return Container(
       decoration: elevatedCardDecoration(hw),
@@ -988,157 +1048,226 @@ class WeatherPanelState extends State<WeatherPanel> {
                   vertical: 5,
                 ),
                 decoration: BoxDecoration(
-                  color: (useOpenMeteoFallback ? hw.blue : hw.turquoise)
-                      .withValues(alpha: 0.14),
+                  color: hw.turquoise.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
-                  useOpenMeteoFallback ? 'Open-Meteo' : 'LSTM',
+                  'LSTM',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
-                    color: useOpenMeteoFallback ? hw.blue : hw.turquoise,
+                    color: hw.turquoise,
                   ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 12),
-          if (_forecastLoading && !useOpenMeteoFallback)
+          if (_forecastLoading)
             Text(s.loadingForecast, style: TextStyle(color: hw.muted))
-          else if (useOpenMeteoFallback)
+          else if (items.isNotEmpty) ...[
             Row(
               children: [
-                for (final (index, item) in openMeteoHours.indexed)
+                for (final (index, item) in items.indexed)
                   () {
                     final color = adaptiveLevelColor(
                       context,
-                      warningLevel(item.value),
+                      warningLevel(item.heatIndex),
                     );
+                    final isSelected = index == selectedIdx;
                     return Expanded(
-                      child: Container(
-                        margin: EdgeInsets.only(
-                          right: index == openMeteoHours.length - 1 ? 0 : 6,
+                      child: Padding(
+                        padding: EdgeInsets.only(
+                          right: index == items.length - 1 ? 0 : 6,
                         ),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 11,
-                        ),
-                        decoration: BoxDecoration(
-                          color: color.withValues(alpha: 0.10),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: color.withValues(alpha: 0.30),
-                          ),
-                        ),
-                        child: Column(
-                          children: [
-                            Text(
-                              item.time,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: hw.muted,
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            key: ValueKey('forecast-hour-${item.offset}'),
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: () =>
+                                setState(() => _selectedForecastIndex = index),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 160),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 10,
                               ),
-                            ),
-                            const SizedBox(height: 6),
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                '${item.value.toStringAsFixed(1)}°',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w800,
-                                  color: color,
+                              decoration: BoxDecoration(
+                                color: isSelected
+                                    ? hw.blue.withValues(alpha: 0.16)
+                                    : hw.subtleSurface,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: isSelected
+                                      ? hw.blue
+                                      : color.withValues(alpha: 0.32),
+                                  width: isSelected ? 2 : 1,
                                 ),
                               ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              '+${index + 1}h',
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w600,
-                                color: hw.muted,
+                              child: Column(
+                                children: [
+                                  Text(
+                                    item.timeLabel,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: isSelected
+                                          ? FontWeight.w800
+                                          : FontWeight.w700,
+                                      color: isSelected ? hw.blue : hw.muted,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 5),
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      '${item.heatIndex.toStringAsFixed(1)}°',
+                                      style: TextStyle(
+                                        fontSize: 15.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: color,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    item.crossesMidnight
+                                        ? '+${item.offset}h · ${item.dateLabel}'
+                                        : '+${item.offset}h',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: isSelected
+                                          ? FontWeight.w700
+                                          : FontWeight.w600,
+                                      color: isSelected ? hw.blue : hw.muted,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                          ],
+                          ),
                         ),
                       ),
                     );
                   }(),
               ],
-            )
-          else if (_forecastError != null)
+            ),
+            if (selectedItem != null) ...[
+              const SizedBox(height: 12),
+              () {
+                final lvl = warningLevel(selectedItem.heatIndex);
+                final color = adaptiveLevelColor(context, lvl);
+                final timeHeading = selectedItem.crossesMidnight
+                    ? '${selectedItem.timeLabel} · ${selectedItem.dateLabel} (+${selectedItem.offset}h)'
+                    : '${selectedItem.timeLabel} (+${selectedItem.offset}h)';
+                return Container(
+                  key: const ValueKey('forecast-selected-detail'),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: hw.subtleSurface,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: hw.cardBorder),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              s.isVi
+                                  ? 'Dự báo lúc $timeHeading'
+                                  : 'Forecast at $timeHeading',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: color.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              levelText(lvl),
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: color,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        child: _forecastMetricTile(
+                          hw,
+                          label: s.isVi
+                              ? 'Chỉ số nóng bức (LSTM)'
+                              : 'Heat Index (LSTM)',
+                          value:
+                              '${selectedItem.heatIndex.toStringAsFixed(1)} °C',
+                          valueColor: color,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }(),
+            ],
+          ] else if (_forecastError != null)
             Text(
               '${s.forecastUnavailableTitle}. $_forecastError',
               style: TextStyle(color: hw.muted),
             )
-          else if (_forecast case final forecast?)
-            Row(
-              children: [
-                for (final (index, value) in forecast.values.indexed)
-                  () {
-                    final color = adaptiveLevelColor(
-                      context,
-                      warningLevel(value),
-                    );
-                    return Expanded(
-                      child: Container(
-                        margin: EdgeInsets.only(
-                          right: index == forecast.values.length - 1 ? 0 : 6,
-                        ),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 11,
-                        ),
-                        decoration: BoxDecoration(
-                          color: hw.subtleSurface,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: color.withValues(alpha: 0.35),
-                          ),
-                        ),
-                        child: Column(
-                          children: [
-                            Text(
-                              index < forecast.times.length &&
-                                      forecast.times[index] != null
-                                  ? displayTime(
-                                      forecast.times[index],
-                                      date: false,
-                                    )
-                                  : '+${index + 1}h',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: hw.muted,
-                              ),
-                            ),
-                            const SizedBox(height: 5),
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                '${value.toStringAsFixed(1)}°',
-                                style: TextStyle(
-                                  color: color,
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 15,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  }(),
-              ],
-            )
           else
             Text(s.noStationForForecast, style: TextStyle(color: hw.muted)),
+        ],
+      ),
+    );
+  }
+
+  Widget _forecastMetricTile(
+    HeatWatchColors hw, {
+    required String label,
+    required String value,
+    Color? valueColor,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      decoration: BoxDecoration(
+        color: hw.cardSurface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: hw.cardBorder),
+      ),
+      child: Column(
+        children: [
+          Text(label, style: TextStyle(fontSize: 10.5, color: hw.muted)),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              value,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w800,
+                color: valueColor,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -1220,9 +1349,9 @@ class WeatherPanelState extends State<WeatherPanel> {
         ? null
         : s.isVi
         ? 'Mưa đo tại ${stationLabel('${sensor['station_name'] ?? sensor['station_id']}')} '
-              '(cách ${sensor['distance_km']} km); còn lại theo Open-Meteo.'
+              '(cách ${sensor['distance_km']} km); chỉ số khác theo khu vực.'
         : 'Rain measured at ${stationLabel('${sensor['station_name'] ?? sensor['station_id']}')} '
-              '(${sensor['distance_km']} km away); the rest from Open-Meteo.';
+              '(${sensor['distance_km']} km away); other metrics from local forecast.';
 
     final pmTile = _envStatusTile(
       hw,

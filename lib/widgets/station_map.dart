@@ -21,6 +21,9 @@ class StationMap extends StatefulWidget {
     this.userPosition,
     this.routePlan,
     this.selectedRouteId,
+    this.navigating = false,
+    this.navRoute,
+    this.navPosition,
     this.onLocate,
     this.locating = false,
     this.focusPoint,
@@ -34,6 +37,9 @@ class StationMap extends StatefulWidget {
   final UserPosition? userPosition;
   final RainPlan? routePlan;
   final String? selectedRouteId;
+  final bool navigating;
+  final RainRoute? navRoute;
+  final LatLng? navPosition;
   final VoidCallback? onLocate;
   final bool locating;
   final LatLng? focusPoint;
@@ -148,21 +154,160 @@ class _StationMapState extends State<StationMap> {
     );
   }
 
+  RainRoute? _activeRoute() {
+    if (widget.navRoute != null) return widget.navRoute;
+    final plan = widget.routePlan;
+    if (plan == null) return null;
+    return plan.routeById(widget.selectedRouteId) ?? plan.primary;
+  }
+
   void _focusRoute() {
     final plan = widget.routePlan;
-    if (!_ready || plan == null) return;
+    final selected = _activeRoute();
+    if (!_ready || (plan == null && selected == null)) return;
     _hasFittedLocations = true;
-    final selected = plan.routeById(widget.selectedRouteId);
+    final points =
+        selected?.geometry ??
+        plan!.routes.expand((route) => route.geometry).toList();
+    if (points.isEmpty) return;
     _controller.fitCamera(
       CameraFit.bounds(
-        bounds: LatLngBounds.fromPoints(
-          selected?.geometry ??
-              plan.routes.expand((route) => route.geometry).toList(),
-        ),
+        bounds: LatLngBounds.fromPoints(points),
         padding: const EdgeInsets.all(35),
-        maxZoom: 15,
+        maxZoom: 16,
       ),
     );
+  }
+
+  List<Marker> _routeEndpointMarkers(AppStrings s) {
+    final route = _activeRoute();
+    if (route == null || route.geometry.isEmpty) return const [];
+    final startPoint = widget.navigating
+        ? (widget.navPosition ?? route.geometry.first)
+        : route.geometry.first;
+    final endPoint = route.geometry.last;
+    if (widget.navigating) {
+      return [
+        Marker(
+          point: endPoint,
+          width: 44,
+          height: 44,
+          alignment: Alignment.center,
+          child: Semantics(
+            label: s.isVi ? 'Đích đến (cờ xanh)' : 'Destination flag',
+            child: Container(
+              key: const ValueKey('route-flag-marker'),
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF16A34A), Color(0xFF15803D)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                border: Border.all(color: Colors.white, width: 3),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x6616A34A),
+                    blurRadius: 10,
+                    offset: Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: const Icon(
+                Icons.flag_rounded,
+                color: Colors.white,
+                size: 21,
+              ),
+            ),
+          ),
+        ),
+        Marker(
+          point: startPoint,
+          width: 46,
+          height: 46,
+          alignment: Alignment.center,
+          child: Semantics(
+            label: s.isVi ? 'Xe máy đang đi' : 'Motorcycle on route',
+            child: Container(
+              key: const ValueKey('route-moto-marker'),
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF155EEF), Color(0xFF0EA5A4)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                border: Border.all(color: Colors.white, width: 3),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x66155EEF),
+                    blurRadius: 12,
+                    spreadRadius: 2,
+                  ),
+                ],
+              ),
+              child: const Icon(
+                Icons.two_wheeler_rounded,
+                color: Colors.white,
+                size: 22,
+              ),
+            ),
+          ),
+        ),
+      ];
+    }
+    return [
+      Marker(
+        point: startPoint,
+        width: 30,
+        height: 30,
+        alignment: Alignment.center,
+        child: Container(
+          key: const ValueKey('route-start-a'),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: const Color(0xFF155EEF),
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white, width: 2.5),
+          ),
+          child: const Text(
+            'A',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+      ),
+      Marker(
+        point: endPoint,
+        width: 30,
+        height: 30,
+        alignment: Alignment.center,
+        child: Container(
+          key: const ValueKey('route-end-b'),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: const Color(0xFF0EA5A4),
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white, width: 2.5),
+          ),
+          child: const Text(
+            'B',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+      ),
+    ];
   }
 
   List<Polyline> _routeLines() {
@@ -246,9 +391,10 @@ class _StationMapState extends State<StationMap> {
       });
       return;
     }
-    if (widget.routePlan != null &&
+    if ((widget.routePlan != null || widget.navRoute != null) &&
         (widget.routePlan != oldWidget.routePlan ||
-            widget.selectedRouteId != oldWidget.selectedRouteId)) {
+            widget.selectedRouteId != oldWidget.selectedRouteId ||
+            (widget.navigating && !oldWidget.navigating))) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _focusRoute();
       });
@@ -459,7 +605,7 @@ class _StationMapState extends State<StationMap> {
                             ),
                           ],
                         ),
-                      if (widget.userPosition != null)
+                      if (widget.userPosition != null && !widget.navigating)
                         MarkerLayer(
                           markers: [
                             Marker(
@@ -531,6 +677,9 @@ class _StationMapState extends State<StationMap> {
                             ),
                           ],
                         ),
+                      if (_routeEndpointMarkers(s) case final routeMarkers
+                          when routeMarkers.isNotEmpty)
+                        MarkerLayer(markers: routeMarkers),
                     ],
                   ),
                   Positioned(

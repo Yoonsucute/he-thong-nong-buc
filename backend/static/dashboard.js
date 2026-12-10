@@ -8,7 +8,7 @@
   const adminView = Boolean(document.body?.classList?.contains("admin-view"));
   const state = {
     devices: [], selectedId: "", history: [], alerts: [], busy: false, queued: false,
-    generation: 0, editingId: null, detailDeviceId: null, forecastStationId: null, historyChart: null, forecastChart: null,
+    generation: 0, editingId: null, detailDeviceId: null, forecastStationId: null, selectedForecastIndex: 0, historyChart: null, forecastChart: null,
     filters: { limit: "500", start: "", end: "", hours: publicView ? 3 : 12, date: "" }, map: null, markers: null, thermalLayer: null, showThermal: true,
     activeThermalPoint: null,
     deviceMarkers: new Map(), hasFittedLocations: false, search: "",
@@ -522,9 +522,10 @@
     const forecastStation = publicView && $("weather-forecast-station");
     if (forecastStation) {
       const id = device?.device_id || "";
-      if (state.forecastStationId !== id && !hasOpenMeteoHours()) {
+      if (state.forecastStationId !== id) {
         $("weather-hours").hidden = true;
-        publicForecastNote(id ? "Đang tải dự báo 5 giờ tới…" : "Chưa có điểm đo để xem dự báo.");
+        if ($("weather-hour-detail")) $("weather-hour-detail").hidden = true;
+        publicForecastNote(id ? "Đang tải dự báo LSTM 5 giờ tới…" : "Chưa có điểm đo để xem dự báo.");
       }
       state.forecastStationId = id;
       forecastStation.hidden = !id;
@@ -904,18 +905,25 @@
       return row;
     }));
   }
-  function forecastHour(hour, isPeak = false) {
+  function forecastHour(hour, isPeak = false, index = 0, isSelected = false, onSelect = null) {
     const level = warning(hour);
-    const item = node("div", `forecast-hour ${level.level}${isPeak ? " is-peak" : ""}`);
+    const item = node("button", `forecast-hour ${level.level}${isPeak ? " is-peak" : ""}${isSelected ? " is-selected" : ""}`);
+    item.type = "button";
+    item.dataset.step = `+${index + 1}h`;
+    item.dataset.timestamp = hour.time || "";
+    item.setAttribute("aria-pressed", String(Boolean(isSelected)));
     const time = node("time", "", timeText(hour.time, true));
     time.dateTime = hour.time;
-    item.append(time, node("strong", "", measure(hour.heat_index, " °C")), node("small", "", level.label));
+    const todayKey = new Intl.DateTimeFormat("sv-SE", { timeZone }).format(new Date());
+    const crossesMidnight = typeof hour.time === "string" && hour.time.length >= 10 && hour.time.slice(0, 10) !== todayKey;
+    const dateShort = crossesMidnight ? `${hour.time.slice(8, 10)}/${hour.time.slice(5, 7)}` : "";
+    const stepText = crossesMidnight ? `+${index + 1}h · ${dateShort}` : `+${index + 1}h · ${level.label}`;
+    item.append(time, node("strong", "", measure(hour.heat_index, " °C")), node("small", "", stepText));
     if (isPeak) item.append(node("span", "forecast-peak-tag", "Đỉnh điểm"));
+    if (typeof onSelect === "function") {
+      item.addEventListener("click", () => onSelect(index));
+    }
     return item;
-  }
-  function hasOpenMeteoHours() {
-    const hours = $("weather-hours");
-    return Boolean(hours && hours.dataset.source === "open-meteo" && hours.children.length);
   }
   function publicForecastNote(text, error = false) {
     const target = $("weather-forecast-message");
@@ -927,14 +935,9 @@
     if ($("forecast-content")) $("forecast-content").hidden = true;
     message("forecast-message", text, error);
     if (publicView && $("weather-hours")) {
-      if (hasOpenMeteoHours()) {
-        // Keep the Open-Meteo hours visible and explain why the station LSTM forecast is missing.
-        $("weather-hours").hidden = false;
-        publicForecastNote("Dự báo AI tại trạm chưa sẵn sàng · đang hiển thị dự báo Open-Meteo.");
-      } else {
-        $("weather-hours").hidden = true;
-        publicForecastNote(text, error);
-      }
+      $("weather-hours").hidden = true;
+      if ($("weather-hour-detail")) $("weather-hour-detail").hidden = true;
+      publicForecastNote(text, error);
     }
   }
   function renderForecast(data) {
@@ -944,12 +947,35 @@
     }
     const peak = Math.max(...hours.map((hour) => Number(hour.heat_index)));
     const peakIndex = hours.findIndex((hour) => Number(hour.heat_index) === peak);
-    if (publicView && $("weather-hours")) {
-      $("weather-hours").replaceChildren(...hours.map((hour, index) => forecastHour(hour, index === peakIndex)));
+    if (state.selectedForecastIndex < 0 || state.selectedForecastIndex >= hours.length) {
+      state.selectedForecastIndex = 0;
+    }
+    const renderPublicHours = () => {
+      if (!(publicView && $("weather-hours"))) return;
+      $("weather-hours").replaceChildren(
+        ...hours.map((hour, index) =>
+          forecastHour(hour, index === peakIndex, index, index === state.selectedForecastIndex, (pickedIdx) => {
+            state.selectedForecastIndex = pickedIdx;
+            renderPublicHours();
+          })
+        )
+      );
       $("weather-hours").dataset.source = "lstm";
       $("weather-hours").hidden = false;
       publicForecastNote("");
-    }
+      const selected = hours[state.selectedForecastIndex];
+      const todayKey = new Intl.DateTimeFormat("sv-SE", { timeZone }).format(new Date());
+      const crossesMidnight = typeof selected.time === "string" && selected.time.length >= 10 && selected.time.slice(0, 10) !== todayKey;
+      window.HeatWatchWeather?.renderForecastDetail?.({
+        source: "lstm",
+        stepLabel: `+${state.selectedForecastIndex + 1}h`,
+        timestamp: selected.time,
+        timeText: timeText(selected.time, true),
+        dateText: crossesMidnight ? `${selected.time.slice(8, 10)}/${selected.time.slice(5, 7)}` : "",
+        heatIndex: selected.heat_index,
+      });
+    };
+    renderPublicHours();
     if (!$("forecast-content")) return;
     $("forecast-content").hidden = false;
     message("forecast-message", window.Chart ? "" : "Không tải được thư viện biểu đồ; kết quả từng giờ vẫn hiển thị bên dưới.");
@@ -958,7 +984,17 @@
     $("forecast-status").className = `badge-status ${level.level}`;
     $("forecast-generated").textContent = `Tạo lúc ${timeText(data.generated_at)}`;
     $("model-note").textContent = data.model_note || "Mô hình thử nghiệm phục vụ đồ án. Kết quả dự báo có thể khác điều kiện thực tế.";
-    $("forecast-hours").replaceChildren(...hours.map((hour, index) => forecastHour(hour, index === peakIndex)));
+    const renderAdminHours = () => {
+      $("forecast-hours").replaceChildren(
+        ...hours.map((hour, index) =>
+          forecastHour(hour, index === peakIndex, index, index === state.selectedForecastIndex, (pickedIdx) => {
+            state.selectedForecastIndex = pickedIdx;
+            renderAdminHours();
+          })
+        )
+      );
+    };
+    renderAdminHours();
     if (state.forecastChart) { state.forecastChart.destroy(); state.forecastChart = null; }
     if ($("forecast-chart")?.parentElement) $("forecast-chart").parentElement.hidden = !window.Chart;
     if (window.Chart) {

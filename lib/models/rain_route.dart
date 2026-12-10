@@ -17,7 +17,7 @@ enum RouteRisk {
 enum RouteHeatSource {
   esp32('esp32', 'Trạm đo (SHT31)'),
   lstm('lstm', 'Dự báo LSTM'),
-  openMeteo('open_meteo', 'Ước tính từ Open-Meteo'),
+  openMeteo('open_meteo', 'Dự báo khu vực'),
   unknown('unknown', 'Chưa có nguồn');
 
   const RouteHeatSource(this.key, this.label);

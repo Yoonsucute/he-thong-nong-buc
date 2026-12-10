@@ -23,23 +23,23 @@ String _plain(String text) {
       .trim();
 }
 
-/// "HeatWatch" theo cách máy nhận dạng giọng nói tiếng Việt hay viết ra:
-/// heatwatch, heat watch, hít oát, hít quát, hit wat, hích goát…
+/// "trợ lý" (kèm tùy chọn "AI" / "ảo") theo cách máy nhận dạng giọng nói hay
+/// viết ra (đã bỏ dấu): trợ lý, trợ lí, chợ lý, trợ lý AI… Tiếng Anh:
+/// "assistant" / "AI assistant".
 const _name =
-    r'(heats? ?watch(es)?|heats? ?(wat|watt|what|wash|woot)|heath ?watch|heap watch|'
-    r'hit ?(watch|watt|wat|oat|oac|oach|quat|goat|woat|uat|uot|wach|wash|what|vat)|'
-    r'hits? watch|hitch ?(watch|wat)|hip ?(watch|oat)|'
-    r'hich ?(watch|oat|quat|goat)|hit wot|it watch|eat watch|heatwash)';
+    r'((tro|cho|trao|chro) (ly|li)( (ay ai|ei ai|a i|ai|ay ay|ei|ao))?|'
+    r'((a i|ai|ay ai) )?(assistant|assistance))';
 
-/// Câu gọi: "xin chào HeatWatch", "chào HeatWatch", "hey/hây/hê/hi/hello/ok
-/// HeatWatch", "HeatWatch ơi", "alo HeatWatch".
+/// Câu gọi: "xin chào trợ lý", "chào trợ lý", "hey/hây/hê/hi/hello/ok
+/// trợ lý", "trợ lý ơi", "alo trợ lý", "hey assistant" (vẫn nhận khi nói
+/// thêm "AI").
 final _wake = RegExp(
   '^(.*?\\b)?(xin chao|xin trao|sin chao|chao|hey|hay|hei|he|hi|hello|ok|okay|alo|a lo|e)\\s+$_name\\b(\\s+oi\\b)?'
   '|^(.*?\\b)?$_name\\s+oi\\b',
 );
 
 /// Câu nghe được có phải câu gọi trợ lý không. Phải thì trả về phần nói sau
-/// câu gọi (rỗng nếu chỉ gọi, ví dụ "xin chào HeatWatch thời tiết ở Huế" →
+/// câu gọi (rỗng nếu chỉ gọi, ví dụ "xin chào trợ lý AI thời tiết ở Huế" →
 /// "thời tiết ở Huế"); không phải thì trả về null.
 String? matchWakePhrase(String heard) {
   final plain = _plain(heard);
@@ -64,7 +64,7 @@ String? matchWakePhrase(String heard) {
       .trim();
 }
 
-/// Bật/tắt câu gọi "Xin chào HeatWatch" (mặc định bật), lưu trên máy.
+/// Bật/tắt câu gọi "Xin chào trợ lý AI" (mặc định bật), lưu trên máy.
 class WakeWordPrefs {
   static const key = 'heatwatch_wake_word_v1';
 
@@ -103,7 +103,7 @@ enum WakeListenState {
   blocked,
 }
 
-/// Nghe câu gọi "Xin chào HeatWatch" khi app đang mở trên màn hình.
+/// Nghe câu gọi "Xin chào trợ lý AI" khi app đang mở trên màn hình.
 ///
 /// Nghe từng lượt bằng micro của trợ lý; nghe được câu gọi thì gọi [onWake]
 /// với phần nói sau câu gọi và tự dừng (màn hình chính bật lại sau khi tắt
