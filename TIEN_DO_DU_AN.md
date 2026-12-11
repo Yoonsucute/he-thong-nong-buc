@@ -35,13 +35,20 @@ Cập nhật: 11/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF
 - [x] **Thang NOAA / National Weather Service** thống nhất ở máy chủ, web, app, trợ lý, Telegram/Zalo, firmware: dưới 27 °C An toàn; 27–32 Thận trọng; 32–41 Rất thận trọng; 41–54 Nguy hiểm; từ 54 Cực kỳ nguy hiểm. Một chỗ duy nhất: `backend/heat_levels.py` (web nhận qua `window.HEATWATCH_SCALE`, app `kHeatLevelThresholds` có test đối chiếu). Tab Cảnh báo, chuông, thông báo nền tính từ 32 °C; **Telegram/Zalo gửi từ 41 °C**, đổi được bằng `ALERT_HEAT_INDEX` trong `backend/.env` (vd. hạ xuống khi demo).
 - [x] Tin Telegram/Zalo vẫn gửi mọi người đã kết nối, nay ghi rõ tên trạm, khu vực (tọa độ + Google Maps), giờ đo và nguồn thang.
 - [x] Web: cảnh báo trực tiếp (SSE) bỏ qua trạm mô phỏng, trừ khi đang xem đúng trạm đó.
-- [x] Firmware: `getWarning` trong `firmware/heatwatch_a7680/heatwatch_a7680.ino` đổi sang thang NOAA (chữ không dấu). **Chỉ sửa code, chưa biên dịch thử, chưa nạp.**
-- [x] Test viết trước rồi mới sửa. Kết quả: backend 342 đạt (giai đoạn 1: 299), Flutter 259 đạt / 2 bỏ qua (giai đoạn 1: 246), `flutter analyze` sạch. Có thêm `backend/test_heat_levels.py`, `test/heat_scale_test.dart`.
+- [x] Firmware: `getWarning` trong `firmware/heatwatch_a7680/heatwatch_a7680.ino` đổi sang thang NOAA (chữ không dấu). Đã biên dịch thử 11/12 bằng `arduino-cli` đi kèm Arduino IDE (bo `esp32:esp32:esp32`, lõi ESP32 3.3.11): 27 % bộ nhớ chương trình, 7 % RAM. **Chưa nạp.**
+- [x] Test viết trước rồi mới sửa. Kết quả: backend 342 đạt (giai đoạn 1: 299), Flutter 259 đạt / 2 bỏ qua (giai đoạn 1: 246), `flutter analyze` sạch. Có thêm `backend/test_heat_levels.py`, `test/heat_scale_test.dart`. Commit `3f5fceb`, đã push.
 - [ ] Nạp firmware mới lên ESP32_01 (thang NOAA trên OLED).
-- [ ] Khởi động lại Flask, mở web bằng Ctrl+F5 (tệp tĩnh `dashboard.js` lên `ui-v35`); build lại APK.
+- [ ] Khởi động lại Flask, mở web bằng Ctrl+F5 (tệp tĩnh `dashboard.js` lên `ui-v36`, thêm `heat_levels.css`); build lại APK.
 - [ ] Kiểm tra bằng mắt trên trình duyệt: cảnh báo trực tiếp của trạm mô phỏng không hiện khi không chọn trạm đó (bộ lọc SSE ở JS chưa có test tự động).
-- [ ] Web chỉ có 3 màu (xanh, vàng, đỏ) cho 5 mức NOAA; app có đủ 5 màu.
-- [ ] `tool/check_rain_routes_ui.py` kiểm tra khung tìm đường trên web đã bỏ: đề xuất xóa hoặc lưu trữ (người dùng quyết định).
+
+### Sau Nhóm 1+2 (11/12/2026)
+- [x] T26a Tìm đường **ưu tiên trạm thật**: đoạn đường có cả trạm thật và trạm mô phỏng trong 2 km thì dùng trạm thật (số đo rồi LSTM), kể cả khi trạm mô phỏng gần hơn; chỉ dùng trạm mô phỏng khi không có trạm thật. Sửa kèm: dự báo LSTM chạy trên trạm mô phỏng trước đây ghi nguồn `lstm`, nay ghi `simulated` (`backend/route_heat.py`; 4 test mới trong `backend/test_rain_routes.py`).
+- [x] T26b Web **đủ 5 màu** cho 5 mức NOAA, cùng mã màu với app: màu nằm trong thang ở `backend/heat_levels.py` (`COLORS`, có test đối chiếu với `levelColor` của app), template sinh `.lvl-<mã>{--heat:…}`, `backend/static/heat_levels.css` tô ghim, huy hiệu, thẻ chỉ số, ô dự báo, cảnh báo, danh sách trạm; vùng nhiệt bản đồ và đường ngưỡng biểu đồ cũng theo màu thang.
+- [x] L7 Nhãn "Đỉnh điểm" tô theo mức của giờ đỉnh (an toàn thì xanh), không còn luôn vàng.
+- [x] T25 Xóa `tool/check_rain_routes_ui.py` (kiểm tra khung tìm đường trên web đã bỏ).
+- [x] Firmware biên dịch thử được (xem trên).
+- [x] Test: backend 349 đạt, Flutter 259 đạt / 2 bỏ qua, `flutter analyze` sạch.
+- [ ] Xem bằng mắt trên Chrome (sáng và tối): màu 5 mức, nhãn "Đỉnh điểm", cảnh báo trực tiếp của trạm mô phỏng bị ẩn. Phần JS/CSS chỉ có kiểm tra tĩnh (không có test chạy trình duyệt).
 - [ ] `backend/.env` trên máy vẫn đặt `FORECAST_IMPUTATION=1` (code mặc định 0): người dùng tự đổi nếu muốn tắt nội suy.
 
 ### Thiết bị ESP32 (`firmware/`)

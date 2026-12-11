@@ -115,7 +115,8 @@
   const HEAT_SCALE = window.HEATWATCH_SCALE || { levels: [], alert_min: Infinity, source: "" };
   const HEAT_CSS = { safe: "normal", caution: "caution", extreme_caution: "caution", danger: "danger", extreme_danger: "danger" };
   const HEAT_ICON = { safe: "✓", caution: "△", extreme_caution: "△", danger: "⚠", extreme_danger: "⚠" };
-  const HEAT_COLOR = { normal: "#14b8a6", caution: "#f59e0b", danger: "#ef4444", neutral: "#64748b" };
+  // Màu từng mức lấy từ thang của máy chủ (cùng màu với app); chỉ màu "chưa có số" đặt ở đây.
+  const HEAT_NEUTRAL = "#64748b";
   function heatBand(heat) {
     if (heat === null || !HEAT_SCALE.levels.length) return null;
     let band = HEAT_SCALE.levels[0];
@@ -125,15 +126,17 @@
   function warning(value) {
     const heat = numeric(value?.heat_index);
     const band = HEAT_SCALE.levels.find((item) => item.code === value?.warning_level) || heatBand(heat);
-    if (!band) return { level: "neutral", code: "unknown", label: "Chưa có dữ liệu" };
-    return { level: HEAT_CSS[band.code], code: band.code, label: `${HEAT_ICON[band.code]} ${band.label}` };
+    if (!band) return { level: "neutral", cls: "neutral", code: "unknown", color: HEAT_NEUTRAL, label: "Chưa có dữ liệu" };
+    // level: 3 nhóm cũ (bố cục, âm báo); cls thêm lvl-<mã> để tô đủ 5 màu (heat_levels.css).
+    return { level: HEAT_CSS[band.code], cls: `${HEAT_CSS[band.code]} lvl-${band.code}`, code: band.code,
+      color: band.color || HEAT_NEUTRAL, label: `${HEAT_ICON[band.code]} ${band.label}` };
   }
   // Từ mức "Rất thận trọng": tính là cảnh báo (tab Cảnh báo, chuông, đếm trạm nóng).
   function isHeatAlert(value) {
     const heat = numeric(value?.heat_index);
     return heat !== null && heat >= HEAT_SCALE.alert_min;
   }
-  function heatColor(heat) { return HEAT_COLOR[warning({ heat_index: heat }).level]; }
+  function heatColor(heat) { return warning({ heat_index: heat }).color; }
   function badge(label, level) { return node("span", `badge-status ${level}`, label); }
   function message(id, text, error = false) {
     const target = $(id);
@@ -503,7 +506,7 @@
     $("station-result-count").textContent = String(devices.length);
     const cards = devices.map(device => {
       const level = warning(device.latest);
-      const card = node("button", `station-item ${level.level} ${device.is_online ? "" : "offline"} ${device.device_id === state.selectedId ? "selected" : ""}`);
+      const card = node("button", `station-item ${level.cls} ${device.is_online ? "" : "offline"} ${device.device_id === state.selectedId ? "selected" : ""}`);
       card.type = "button";
       card.setAttribute("role", "listitem");
       card.setAttribute("aria-label", `${stationName(device)}, ${device.is_online ? "đang kết nối" : "mất kết nối"}, ${level.label}`);
@@ -575,7 +578,7 @@
     $("heat-index").textContent = measure(reading?.heat_index);
     $("reading-warning").textContent = warning(reading).label;
     $("reading-update").textContent = reading ? `${relativeTime(reading.created_at)} · ${timeText(reading.created_at)}${publicView ? "" : ` · ${locationText(device)}`}` : "Chưa có số đo. Đang chờ thiết bị gửi dữ liệu.";
-    $("heat-index").closest(".reading-card")?.setAttribute("class", `reading-card heat-index ${warning(reading).level}`);
+    $("heat-index").closest(".reading-card")?.setAttribute("class", `reading-card heat-index ${warning(reading).cls}`);
     const scaleMarker = publicView && $("heat-scale-marker");
     if (scaleMarker && scaleMarker.style) {
       const pct = heatSpectrumPercent(numeric(reading?.heat_index));
@@ -656,10 +659,9 @@
     }
     const zoneRadius = thermalZoneRadii(located.map(({ position }) => position));
     located.forEach(({ device, position }, index) => {
-      const heatLevel = warning(device.latest).level;
       if (state.showThermal && state.thermalLayer) {
         // Mỗi vùng thuộc đúng 1 trạm (trạm gần nhất), không chồng lên vùng khác nên màu không bị pha.
-        const thermalColor = HEAT_COLOR[heatLevel] || HEAT_COLOR.neutral;
+        const thermalColor = warning(device.latest).color;
         const radius = zoneRadius[index];
         // Vùng của trạm mô phỏng: viền nét đứt, tô nhạt, để không lẫn với số đo thật.
         const simulated = Boolean(device.is_virtual);
@@ -675,12 +677,12 @@
           }).addTo(state.thermalLayer);
         }
       }
-      const pin = node("div", `station-pin ${device.is_online && position.status !== "last_known" ? warning(device.latest).level : "offline"}${device.is_virtual ? " simulated" : ""}`);
+      const pin = node("div", `station-pin ${device.is_online && position.status !== "last_known" ? warning(device.latest).cls : "offline"}${device.is_virtual ? " simulated" : ""}`);
       const popup = node("div");
       popup.append(node("div", "popup-title", stationName(device)));
       if (device.is_virtual) popup.append(node("div", "popup-line sim-note", SIMULATED_NOTE));
       popup.append(node("div", "popup-line", device.is_online ? "● Đang kết nối" : "○ Mất kết nối · Số đo gần nhất"));
-      popup.append(node("div", `popup-heat ${warning(device.latest).level}`, measure(device.latest?.heat_index, "°C")));
+      popup.append(node("div", `popup-heat ${warning(device.latest).cls}`, measure(device.latest?.heat_index, "°C")));
       popup.append(node("div", "popup-line", `Chỉ số nóng bức · ${warning(device.latest).label}`));
       const stats = node("div", "popup-stats");
       for (const [label, value] of [["Nhiệt độ", measure(device.latest?.temperature, " °C")], ["Độ ẩm", measure(device.latest?.humidity, "%")]]) {
@@ -771,7 +773,7 @@
       if (!yScale || !area) return;
       const ctx = chart.ctx;
       const lines = HEAT_SCALE.levels.filter((band) => band.from !== null && band.from >= HEAT_SCALE.alert_min)
-        .map((band) => [band.from, HEAT_CSS[band.code] === "danger" ? "rgba(220,38,38,0.55)" : "rgba(217,119,6,0.55)",
+        .map((band) => [band.from, `${band.color || HEAT_NEUTRAL}8c`,
           `${band.from}°C ${band.label}`]);
       for (const [val, color, label] of lines) {
         if (val < yScale.min || val > yScale.max) continue;
@@ -929,13 +931,13 @@
     if (publicView) {
       $("history-rows").replaceChildren(...[...rows].reverse().slice(0, 6).map((reading) => {
         const level = warning(reading);
-        const card = node("article", `history-reading ${level.level}`);
+        const card = node("article", `history-reading ${level.cls}`);
         card.setAttribute("role", "listitem");
         const time = node("time", "", timeText(reading.created_at));
         time.dateTime = reading.created_at;
         card.append(time, node("strong", "", measure(reading.heat_index, " °C")),
           node("p", "", `${measure(reading.temperature, " °C")} · Độ ẩm ${measure(reading.humidity, "%")}`
-            + (reading.rain_detected != null ? ` · ${rainText(reading.rain_detected)}` : "")), badge(level.label, level.level));
+            + (reading.rain_detected != null ? ` · ${rainText(reading.rain_detected)}` : "")), badge(level.label, level.cls));
         return card;
       }));
       return;
@@ -947,14 +949,14 @@
         node("td", "", rainText(reading.rain_detected)), node("td", "", measure(reading.dust_ug_m3, "")));
       const status = node("td");
       const level = warning(reading);
-      status.append(badge(level.label, level.level));
+      status.append(badge(level.label, level.cls));
       row.append(status);
       return row;
     }));
   }
   function forecastHour(hour, isPeak = false, index = 0, isSelected = false, onSelect = null) {
     const level = warning(hour);
-    const item = node("button", `forecast-hour ${level.level}${isPeak ? " is-peak" : ""}${isSelected ? " is-selected" : ""}`);
+    const item = node("button", `forecast-hour ${level.cls}${isPeak ? " is-peak" : ""}${isSelected ? " is-selected" : ""}`);
     item.type = "button";
     item.dataset.step = `+${index + 1}h`;
     item.dataset.timestamp = hour.time || "";
@@ -966,7 +968,8 @@
     const dateShort = crossesMidnight ? `${hour.time.slice(8, 10)}/${hour.time.slice(5, 7)}` : "";
     const stepText = crossesMidnight ? `+${index + 1}h · ${dateShort}` : `+${index + 1}h · ${level.label}`;
     item.append(time, node("strong", "", measure(hour.heat_index, " °C")), node("small", "", stepText));
-    if (isPeak) item.append(node("span", "forecast-peak-tag", "Đỉnh điểm"));
+    // L7: nhãn "Đỉnh điểm" tô theo mức của chính giờ đỉnh (an toàn thì xanh, không còn luôn vàng).
+    if (isPeak) item.append(node("span", `forecast-peak-tag ${level.cls}`, "Đỉnh điểm"));
     if (typeof onSelect === "function") {
       item.addEventListener("click", () => onSelect(index));
     }
@@ -1028,7 +1031,7 @@
     message("forecast-message", window.Chart ? "" : "Không tải được thư viện biểu đồ; kết quả từng giờ vẫn hiển thị bên dưới.");
     const level = warning({ heat_index: peak, warning_level: data.warning_level, warning_status: data.warning_status });
     $("forecast-status").textContent = level.label;
-    $("forecast-status").className = `badge-status ${level.level}`;
+    $("forecast-status").className = `badge-status ${level.cls}`;
     $("forecast-generated").textContent = `Tạo lúc ${timeText(data.generated_at)}`;
     $("model-note").textContent = (data.simulated ? "⚠ Trạm mô phỏng: chuỗi đầu vào là số liệu giả lập, không phải cảm biến thật. " : "")
       + (data.model_note || "Mô hình thử nghiệm phục vụ đồ án. Kết quả dự báo có thể khác điều kiện thực tế.");
@@ -1081,7 +1084,7 @@
   }
   function buildAlertItem(reading, isNew = false) {
     const level = warning(reading);
-    const item = node("article", `alert-item ${level.level}${isNew ? " is-new" : ""}`);
+    const item = node("article", `alert-item ${level.cls}${isNew ? " is-new" : ""}`);
     const detail = node("div", "alert-detail");
     const heading = node("strong", "", level.label);
     if (isNew) heading.append(node("span", "alert-new-tag", "MỚI"));

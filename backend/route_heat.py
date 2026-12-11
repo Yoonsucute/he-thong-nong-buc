@@ -90,11 +90,22 @@ def observed_heat(segment, geometry, candidates, forecast, distance):
         if proximity <= STATION_RADIUS_KM and all(distance(vertex, point) <= STATION_RADIUS_KM for vertex in points):
             matches.append((proximity, station, measurement_point))
     matches.sort(key=lambda entry: (entry[0], entry[1]["device_id"]))
+    # Trạm thật trước (số đo rồi dự báo LSTM), trạm mô phỏng chỉ khi không có trạm thật nào
+    # cho được số. Mọi số lấy từ trạm mô phỏng đều ghi nguồn "simulated".
+    real = [match for match in matches if not is_virtual(match[1]["device_id"])]
+    simulated = [match for match in matches if is_virtual(match[1]["device_id"])]
+    for group in (real, simulated):
+        found = _heat_from(group, points, arrival, forecast, distance, segment)
+        if found:
+            return found
+    return None
+
+
+def _heat_from(matches, points, arrival, forecast, distance, segment):
     for proximity, station, measurement_point in matches:
         reading = station["latest"]
         if (age_within(arrival, reading["created_at"], MEASUREMENT_WINDOW_SECONDS)
                 and all(distance(vertex, measurement_point) <= STATION_RADIUS_KM for vertex in points)):
-            # Trạm mô phỏng vẫn dùng để thử tuyến nhưng ghi rõ nguồn "simulated", không phải "esp32".
             return {"heat_index": reading["heat_index"], "temperature": reading["temperature"],
                     "humidity": reading["humidity"],
                     "heat_source": "simulated" if is_virtual(station["device_id"]) else "esp32",
@@ -109,7 +120,9 @@ def observed_heat(segment, geometry, candidates, forecast, distance):
         index = interpolate_hour([timestamp(hour["time"]) for hour in hours],
                                  [hour["heat_index"] for hour in hours], arrival)
         if index is not None:
-            return {"heat_index": index, "heat_source": "lstm", "station_id": station["device_id"],
+            return {"heat_index": index,
+                    "heat_source": "simulated" if is_virtual(station["device_id"]) else "lstm",
+                    "station_id": station["device_id"],
                     "station_name": station["name"], "station_distance_km": round(proximity, 2)}
     return None
 

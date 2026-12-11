@@ -1,0 +1,47 @@
+/* Màu 5 mức nóng bức theo thang NOAA / National Weather Service.
+   Màu không viết ở đây: template sinh .lvl-<mã>{--heat:<màu>} từ backend/heat_levels.py
+   (cùng màu với levelColor() của app). Tệp này nạp sau public.css/refresh.css nên
+   thắng các quy tắc 3 màu cũ (.caution/.danger) có cùng độ ưu tiên. */
+
+.station-pin[class*="lvl-"] { background: var(--heat); }
+.popup-heat[class*="lvl-"] { color: var(--heat); }
+
+.station-item[class*="lvl-"] { border-left-color: var(--heat); }
+.station-item[class*="lvl-"] .station-number { color: var(--heat); }
+
+.badge-status[class*="lvl-"],
+.forecast-detail-badge[class*="lvl-"] {
+  background: color-mix(in srgb, var(--heat) 14%, transparent);
+  color: var(--heat);
+}
+
+.reading-card.heat-index[class*="lvl-"]::after { background: var(--heat); }
+.reading-card.heat-index[class*="lvl-"] strong,
+.reading-card.heat-index[class*="lvl-"] small { color: var(--heat); }
+
+.forecast-hour[class*="lvl-"] {
+  border-top-color: var(--heat);
+  background: color-mix(in srgb, var(--heat) 6%, transparent);
+}
+.forecast-hour[class*="lvl-"] strong { color: var(--heat); }
+
+/* L7: nhãn "Đỉnh điểm" theo mức của giờ đỉnh, không còn một màu cố định. */
+.forecast-peak-tag[class*="lvl-"] {
+  background: var(--heat);
+  color: #fff;
+}
+
+.alert-item[class*="lvl-"] { border-left-color: var(--heat); }
+.alert-item[class*="lvl-"] .alert-symbol {
+  background: color-mix(in srgb, var(--heat) 14%, transparent);
+  color: var(--heat);
+}
+
+body.theme-dark .badge-status[class*="lvl-"],
+body.theme-dark .forecast-detail-badge[class*="lvl-"] {
+  background: color-mix(in srgb, var(--heat) 22%, transparent);
+  color: color-mix(in srgb, var(--heat) 55%, #fff);
+}
+body.theme-dark .forecast-hour[class*="lvl-"] { background: color-mix(in srgb, var(--heat) 10%, transparent); }
+body.theme-dark .alert-item[class*="lvl-"] { background: color-mix(in srgb, var(--heat) 8%, transparent); }
+body.theme-dark .forecast-peak-tag[class*="lvl-"] { background: var(--heat); color: #fff; }

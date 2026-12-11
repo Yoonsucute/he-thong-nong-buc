@@ -20,6 +20,14 @@ LEVELS = (
     (41.0, "danger", "Nguy hiểm", "Danger"),
     (54.0, "extreme_danger", "Cực kỳ nguy hiểm", "Extreme danger"),
 )
+# Màu từng mức, cùng mã với levelColor() của app (lib/widgets/dashboard_widgets.dart); có test đối chiếu.
+COLORS = {
+    "safe": "#0D9488",
+    "caution": "#CA8A04",
+    "extreme_caution": "#EA580C",
+    "danger": "#DC2626",
+    "extreme_danger": "#9F1239",
+}
 THRESHOLDS = tuple(start for start, *_ in LEVELS if start is not None)
 
 # Tab Cảnh báo, thông báo nền của app và chuông: từ mức "Rất thận trọng".
@@ -63,6 +71,6 @@ def scale_json():
     return {
         "source": SOURCE,
         "alert_min": ALERT_LIST_MIN,
-        "levels": [{"from": start, "code": code, "label": label, "label_en": label_en}
+        "levels": [{"from": start, "code": code, "label": label, "label_en": label_en, "color": COLORS[code]}
                    for start, code, label, label_en in LEVELS],
     }

@@ -17,8 +17,10 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='user_location.css', v='ui-v16') }}">
   <script defer src="{{ url_for('static', filename='user_location.js', v='ui-v16') }}"></script>
   <script>window.HEATWATCH_SCALE = {{ heat_scale|tojson }};</script>
-  <script defer src="{{ url_for('static', filename='weather.js', v='ui-v32') }}"></script>
-  <script defer src="{{ url_for('static', filename='dashboard.js', v='ui-v35') }}"></script>
+  <style>{% for level in heat_scale.levels %}.lvl-{{ level.code }}{--heat:{{ level.color }}}{% endfor %}</style>
+  <link rel="stylesheet" href="{{ url_for('static', filename='heat_levels.css', v='ui-v1') }}">
+  <script defer src="{{ url_for('static', filename='weather.js', v='ui-v33') }}"></script>
+  <script defer src="{{ url_for('static', filename='dashboard.js', v='ui-v36') }}"></script>
 </head>
 <body class="public-view theme-dark" data-active-tab="weather">
   <a class="skip-link" href="#main">Đến nội dung chính</a>

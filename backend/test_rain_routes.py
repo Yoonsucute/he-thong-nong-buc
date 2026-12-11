@@ -444,6 +444,44 @@ class RainRoutesTests(TestCase):
         self.assertEqual(round(route["heat_source_percent"]["simulated"], 1), 33.3)
         self.assertEqual(route["heat_source_percent"]["esp32"], 0)
 
+    def test_real_station_wins_over_a_nearer_simulated_station(self):
+        # T26a: cùng trong 2 km thì dùng trạm thật, dù trạm mô phỏng gần đoạn đường hơn.
+        real = self.station("ESP32_01", 10.012, heat=37)
+        simulated = self.station("ESP32_11", 10.009, heat=39)
+        route, _ = self.assess([simulated, real])
+        first = route["segments"][0]
+        self.assertEqual(first["heat_source"], "esp32")
+        self.assertEqual(first["station_id"], "ESP32_01")
+        self.assertEqual(first["heat_index"], 37)
+        self.assertEqual(route["heat_source_percent"]["simulated"], 0)
+
+    def lstm_route(self, stations, forecast_ids):
+        """Đi sau 30 phút: quá cửa sổ số đo 15 phút, chỉ còn dự báo LSTM."""
+        hour = self.departure.replace(minute=0)
+        forecast = [{"time": (hour + timedelta(hours=i)).isoformat(), "heat_index": 36 + i} for i in range(1, 6)]
+        route = self.long_route()
+        with api.app.app_context(), patch.dict(api.app.extensions, route_heat=(
+                lambda: stations, lambda st: forecast if st["device_id"] in forecast_ids else [])), \
+                patch.object(rr, "utc_now", return_value=self.departure):
+            rr.assess_routes([route], self.departure + timedelta(minutes=30))
+        return route["segments"][0]
+
+    def test_real_station_forecast_wins_over_a_nearer_simulated_forecast(self):
+        first = self.lstm_route([self.station("ESP32_11", 10.009), self.station("ESP32_01", 10.012)],
+                                {"ESP32_01", "ESP32_11"})
+        self.assertEqual((first["heat_source"], first["station_id"]), ("lstm", "ESP32_01"))
+
+    def test_forecast_of_a_simulated_station_is_labelled_simulated(self):
+        # Dự báo chạy trên chuỗi số liệu mô phỏng: không được ghi là LSTM của trạm thật.
+        first = self.lstm_route([self.station("ESP32_11", 10.009)], {"ESP32_11"})
+        self.assertEqual((first["heat_source"], first["station_id"]), ("simulated", "ESP32_11"))
+
+    def test_simulated_station_is_used_only_without_a_real_one(self):
+        route, _ = self.assess([self.station("ESP32_11", 10.009), self.station("ESP32_01", 10.045)])
+        first, _, last = route["segments"]
+        self.assertEqual((first["heat_source"], first["station_id"]), ("simulated", "ESP32_11"))
+        self.assertEqual((last["heat_source"], last["station_id"]), ("esp32", "ESP32_01"))
+
     def test_real_station_near_route_reports_rain_but_does_not_change_ranking(self):
         dry, _ = self.assess([self.station("ESP32_01", 10.009, rain=False)])
         wet, _ = self.assess([self.station("ESP32_01", 10.009, rain=True)])

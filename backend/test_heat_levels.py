@@ -90,5 +90,39 @@ class ScaleIsNotHardCodedElsewhereTests(unittest.TestCase):
                 self.assertNotIn(old, text, f"{path}: {old}")
 
 
+
+class FiveColorsTests(unittest.TestCase):
+    """T26b, L7: web tô đủ 5 màu theo thang, cùng màu với app."""
+
+    def test_scale_colors_match_the_app_palette(self):
+        dart = (ROOT / "lib" / "widgets" / "dashboard_widgets.dart").read_text(encoding="utf-8")
+        body = re.search(r"Color levelColor\(int level\) => switch \(level\) \{(.*?)\};", dart, re.S).group(1)
+        app = {int(i): "#" + hexa[2:].upper() for i, hexa in re.findall(r"(\d) => const Color\(0x([0-9A-Fa-f]{8})\)", body)}
+        colors = [level["color"] for level in hl.scale_json()["levels"]]
+        self.assertEqual(len(set(colors)), 5)
+        self.assertEqual(colors, [app[i] for i in range(5)])
+
+    def test_pages_define_one_css_colour_per_level(self):
+        from .app import app
+        page = app.test_client().get("/").get_data(as_text=True)
+        for level in hl.scale_json()["levels"]:
+            self.assertIn(f".lvl-{level['code']}{{--heat:{level['color']}}}", page)
+        self.assertIn("heat_levels.css", page)
+        css = (ROOT / "backend" / "static" / "heat_levels.css").read_text(encoding="utf-8")
+        for selector in (".station-pin", ".badge-status", ".forecast-hour", ".alert-item", ".popup-heat",
+                         ".reading-card.heat-index", ".station-item", ".forecast-peak-tag",
+                         ".forecast-detail-badge"):
+            self.assertIn(selector, css)
+        self.assertIn("var(--heat)", css)
+
+    def test_dashboard_takes_colours_from_the_scale(self):
+        script = (ROOT / "backend" / "static" / "dashboard.js").read_text(encoding="utf-8")
+        # Không còn bảng 3 màu viết cứng cho mức nóng.
+        self.assertNotIn('caution: "#f59e0b", danger: "#ef4444"', script)
+        self.assertRegex(script, r"lvl-\$\{")
+        # L7: nhãn "Đỉnh điểm" mang lớp mức của giờ đó.
+        self.assertRegex(script, r'"forecast-peak-tag \$\{level\.cls\}"|`forecast-peak-tag \$\{level\.cls\}`')
+
+
 if __name__ == "__main__":
     unittest.main()

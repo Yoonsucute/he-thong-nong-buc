@@ -30,7 +30,7 @@ ESP32 + SHT31 (+ GPS ATGM336H, cảm biến mưa, bụi GP2Y1010) ── 4G A768
 ### 1.2. Tính năng chạy được, đã kiểm chứng bằng test tự động
 
 Kết quả test ngày 11/12/2026 (sau Nhóm 1 + Nhóm 2, chưa commit):
-- Backend: 342 test đều đạt (10/12: 316).
+- Backend: 349 test đều đạt (10/12: 316; 342 lúc commit `3f5fceb`).
 - Flutter: 259 test đạt, 2 test bỏ qua (10/12: 246). `flutter analyze` không báo lỗi.
 
 Các tính năng:
@@ -126,10 +126,18 @@ Theo trả lời Q1–Q4 của người dùng.
 - **C / Q2 — trạm mô phỏng:** `backend/virtual_devices.py` dừng khi trạm thật tắt, bỏ Open-Meteo và hằng số 31/70; `tool/virtual_devices.py` báo trạng thái tương ứng; `backend/weather.py` ưu tiên trạm thật, gắn `simulated`; trợ lý "nóng/mát nhất" ưu tiên trạm thật; `backend/static/dashboard.js` SSE bỏ qua trạm mô phỏng trừ khi đang xem.
 - **D — nơi không có trạm:** bán kính 3 km ở `lib/widgets/weather_panel.dart` và `backend/weather.py` (có test đối chiếu); trợ lý nói "Chưa có trạm đo gần <nơi>", bỏ câu "5 giờ tới"; câu mẫu Đà Lạt.
 - **E / Q3, Q4 — thang NOAA và Telegram/Zalo:** `backend/heat_levels.py` (mới), `GET /api/heat-levels`, `backend/app.py`, `backend/alerts_notifier.py` (ngưỡng 41 / `ALERT_HEAT_INDEX`, tin có tên trạm, khu vực, giờ đo), `backend/templates/*.html` (thang sinh từ máy chủ), `backend/static/dashboard.js` (màu, đường ngưỡng, thanh phổ theo thang), `lib/models/sensor.dart` (`kHeatLevelThresholds`), `lib/widgets/dashboard_widgets.dart` (5 màu), `lib/services/background_alerts.dart`, `lib/screens/station_detail_screen.dart`.
-- **Firmware:** `getWarning` trong `firmware/heatwatch_a7680/heatwatch_a7680.ino` theo thang NOAA (người dùng cho phép sửa riêng hàm này ở Q3; chưa biên dịch thử, chưa nạp).
+- **Firmware:** `getWarning` trong `firmware/heatwatch_a7680/heatwatch_a7680.ino` theo thang NOAA (người dùng cho phép sửa riêng hàm này ở Q3). Biên dịch thử 11/12 bằng `arduino-cli` của Arduino IDE (`esp32:esp32:esp32`): 27 % flash, 7 % RAM. **Chưa nạp.**
 - **Test mới:** `backend/test_heat_levels.py`, `test/heat_scale_test.dart`; cập nhật các test cũ còn mong đợi thang 32/38, "khả năng mưa", tiêu đề "tránh mưa" và fixture dạng Open-Meteo.
 - **Tài liệu:** `README.md`, `TIEN_DO_DU_AN.md`, `NGHIEP_VU_TRO_LY.md`, `HUONG_DAN_CHAY.md`, `CLAUDE.md` (thêm `backend.test_heat_levels` vào lệnh test).
-- **Lưu ý trung thực:** nguồn nhiệt trên tuyến lấy trạm **gần nhất** trong 2 km; trạm đó có thể là trạm mô phỏng (đã ghi nguồn `simulated` và nhãn riêng, nhưng chưa xếp sau trạm thật). Bộ lọc SSE ở JS chưa có test tự động. Web có 3 màu cho 5 mức.
+- **Lưu ý trung thực:** bộ lọc SSE, màu 5 mức và nhãn "Đỉnh điểm" ở web chỉ có kiểm tra tĩnh trên mã nguồn (không có test chạy trình duyệt), chưa xem bằng mắt.
+- Commit `3f5fceb`, đã push lên `origin/tro-ly-giong-noi`.
+
+### 2.7. Sau Nhóm 1+2 — T26a, T26b, L7, T25, biên dịch firmware (11/12/2026)
+- **T26a** `backend/route_heat.py`: mỗi đoạn đường xét trạm thật trước (số đo rồi LSTM), trạm mô phỏng chỉ khi không có trạm thật nào cho được số. Sửa kèm lỗi: dự báo LSTM của trạm mô phỏng trước đây ghi nguồn `lstm`, nay ghi `simulated`. Test: 4 test mới trong `backend/test_rain_routes.py`.
+- **T26b** `backend/heat_levels.py` thêm `COLORS` (cùng mã với `levelColor` của app, có test), `scale_json()` trả `color`; `backend/templates/index.html`, `public.html` sinh `.lvl-<mã>{--heat:…}` và nạp `backend/static/heat_levels.css` (mới); `backend/static/dashboard.js` dùng `warning().cls` / `.color` thay bảng 3 màu; `backend/static/weather.js` tương tự cho ô chi tiết giờ.
+- **L7** nhãn "Đỉnh điểm" mang lớp mức của giờ đỉnh.
+- **T25** xóa `tool/check_rain_routes_ui.py`.
+- Firmware biên dịch thử được (xem 2.6). Test: backend 349, Flutter 259 (+2 bỏ qua), analyze sạch.
 
 ---
 
@@ -257,7 +265,7 @@ Về `README.md`: **đính chính theo C4.** Neon có thêm mục "Dữ liệu k
 | T4 | Sửa các báo cáo v2 theo N1–N8 và N10 | Cao | |
 | T5 | Bỏ các bản sao trùng (N9), gộp `DINH_CHINH_TAI_LIEU_BAN_GIAO.md` vào tài liệu bàn giao | Thấp | Sau khi người dùng duyệt danh sách ở cuối file |
 | T6 | Giai đoạn 3a: câu giải thích tuyến đường ghi "mưa 40%" trong khi dữ liệu mưa là `unknown`; app cần nói rõ lý do tuyến không được xếp hạng và tỉ lệ tuyến có dữ liệu (L5) | Trung bình | **Xong** (Claude, 11/12, gộp vào B — xem 2.6) |
-| T7 | Giai đoạn 3b: dọn chú thích Open-Meteo còn sót trong app (L6); nhãn "Đỉnh điểm" luôn tô vàng kể cả khi An toàn (L7); dòng `OPEN_METEO_*` thừa trong `.env.example` (L8); tệp `backend/static/rain_routes.js` không còn được tải | Trung bình | **Xong** phần L6, L8, `rain_routes.js` (A6, 11/12). **Còn L7**: nhãn "Đỉnh điểm" (`forecast-peak-tag` trong `dashboard.js`) vẫn một màu cố định |
+| T7 | Giai đoạn 3b: dọn chú thích Open-Meteo còn sót trong app (L6); nhãn "Đỉnh điểm" luôn tô vàng kể cả khi An toàn (L7); dòng `OPEN_METEO_*` thừa trong `.env.example` (L8); tệp `backend/static/rain_routes.js` không còn được tải | Trung bình | **Xong** phần L6, L8, `rain_routes.js` (A6, 11/12). L7 **xong** 11/12 (nhãn "Đỉnh điểm" theo mức của giờ đỉnh) |
 | T8 | Giai đoạn 4: giới hạn tần suất cho `/api/tts` và `/api/notify/*`; hướng dẫn chạy bằng `waitress` | Trung bình | |
 | T9 | Broker MQTT riêng có xác thực, HTTPS, triển khai lên máy chủ, giới hạn CORS | Thấp | **Người dùng quyết định** |
 | T10 | APK: build lại; đổi `applicationId` khỏi `com.example`; ký bằng khóa release; tắt HTTP không mã hóa khi có HTTPS; địa chỉ API mặc định đang là `10.0.2.2` | Trung bình | Build thì Claude làm, khóa ký thì người dùng giữ |
@@ -274,8 +282,9 @@ Về `README.md`: **đính chính theo C4.** Neon có thêm mục "Dữ liệu k
 | T22 | Commit Nhóm 1 + 2 | Cao | **Người dùng duyệt** trước |
 | T23 | Nạp firmware mới lên ESP32_01 (thang NOAA trên OLED; bỏ UV) | Cao | **Người dùng làm** |
 | T24 | Sửa slide bảo vệ theo danh sách 5.3 | Cao | **Neon** (`bao_ve_do_an/`) |
-| T25 | `tool/check_rain_routes_ui.py` kiểm tra khung tìm đường trên web đã bỏ: xóa hoặc lưu trữ | Thấp | **Người dùng quyết định**, Claude làm |
-| T26 | Tùy chọn: tuyến đường ưu tiên trạm thật trước trạm mô phỏng khi cả hai cùng trong 2 km; web 5 màu cho 5 mức | Thấp | Chờ người dùng quyết |
+| T25 | `tool/check_rain_routes_ui.py` kiểm tra khung tìm đường trên web đã bỏ: xóa hoặc lưu trữ | Thấp | **Xong** (xóa, 11/12) |
+| T26 | Tuyến đường ưu tiên trạm thật (a); web 5 màu cho 5 mức (b) | Thấp | **Xong** (11/12) — xem 2.7 |
+| T27 | Xem bằng mắt trên Chrome (sáng/tối): màu 5 mức, nhãn "Đỉnh điểm", SSE bỏ trạm mô phỏng | Trung bình | Người dùng hoặc Claude (khi có trình duyệt) |
 | T19 | Đóng gói lại `../ban_giao_heatwatch/HeatWatch_Source_Handover.zip` sau khi hoàn tất T1, T4, T6, T7, T8 để bản ZIP phản ánh đúng code mới nhất (bản hiện tại đang ở `9a809d4`) | Thấp | Neon thực hiện sau khi các giai đoạn code ổn định |
 
 ### 5.2. Chia việc, tránh hai bên sửa trùng tệp
@@ -304,7 +313,7 @@ Claude không mở hay sửa slide. Đây là các nội dung code đã đổi, 
 5. **Open-Meteo đã gỡ khỏi thời gian chạy** (thời tiết, tìm đường, trạm mô phỏng). Open-Meteo chỉ còn là nguồn **tạo tệp huấn luyện** `phu_hoa_tdm_45d.csv` (dữ liệu mô phỏng, xem 1.3).
 6. **Thời tiết một nơi:** chỉ có khi có trạm trong 3 km; không có thì "Chưa có trạm đo gần <nơi>". Không nói "xem thời tiết bất kỳ đâu".
 7. **Tìm đường chỉ có trên app Flutter**, không có trên website.
-8. **Số test:** backend 342, Flutter 259 (+2 bỏ qua) tại 11/12; cập nhật lại nếu slide có số test cũ.
+8. **Số test:** backend 349, Flutter 259 (+2 bỏ qua) tại 11/12; cập nhật lại nếu slide có số test cũ.
 
 ---
 

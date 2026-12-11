@@ -45,11 +45,12 @@ window.HeatWatchWeather = (() => {
   function heatWarning(hi) {
     const n = numeric(hi);
     const levels = (window.HEATWATCH_SCALE || {}).levels || [];
-    if (n === null || !levels.length) return { level: "normal", label: "Chưa rõ" };
+    if (n === null || !levels.length) return { level: "normal", cls: "normal", label: "Chưa rõ" };
     let band = levels[0];
     for (const item of levels) if (item.from !== null && n >= item.from) band = item;
     const css = { safe: "normal", caution: "caution", extreme_caution: "caution", danger: "danger", extreme_danger: "danger" };
-    return { level: css[band.code] || "normal", label: band.label };
+    const level = css[band.code] || "normal";
+    return { level, cls: `${level} lvl-${band.code}`, label: band.label };
   }
 
   function renderForecastDetail(item) {
@@ -71,7 +72,7 @@ window.HeatWatchWeather = (() => {
     title.textContent = `Dự báo lúc ${item.timeText}${datePart} (${item.stepLabel})`;
 
     const badge = document.createElement("span");
-    badge.className = `forecast-detail-badge ${warn.level}`;
+    badge.className = `forecast-detail-badge ${warn.cls}`;
     badge.textContent = warn.label;
     head.append(title, badge);
 
