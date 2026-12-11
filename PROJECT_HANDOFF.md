@@ -29,9 +29,9 @@ ESP32 + SHT31 (+ GPS ATGM336H, cảm biến mưa, bụi GP2Y1010) ── 4G A768
 
 ### 1.2. Tính năng chạy được, đã kiểm chứng bằng test tự động
 
-Kết quả test ngày 11/12/2026 (sau Nhóm 1 + Nhóm 2, chưa commit):
-- Backend: 349 test đều đạt (10/12: 316; 342 lúc commit `3f5fceb`).
-- Flutter: 259 test đạt, 2 test bỏ qua (10/12: 246). `flutter analyze` không báo lỗi.
+Kết quả test ngày 12/12/2026 (sau tính năng tài khoản, chưa commit):
+- Backend: 399 test đều đạt (11/12: 355; 10/12: 316).
+- Flutter: 271 test đạt, 2 test bỏ qua (11/12: 260). `flutter analyze` không báo lỗi.
 
 Các tính năng:
 - **Nhận dữ liệu qua MQTT và lưu vào MySQL.** Tọa độ lấy từ GPS, LBS hoặc vị trí cuối cùng đã biết. Trạm mới tự đăng ký vào bảng thiết bị.
@@ -43,7 +43,8 @@ Các tính năng:
   - Biến `FORECAST_IMPUTATION=1` cho phép nội suy khoảng trống không quá 2 giờ; mặc định tắt.
   - Dữ liệu đã cũ hơn 2 giờ thì không dự báo.
 - **Thang mức nóng bức NOAA / National Weather Service**, một chỗ duy nhất `backend/heat_levels.py`, dùng chung cho máy chủ, web (`window.HEATWATCH_SCALE`), app (`kHeatLevelThresholds`, có test đối chiếu), trợ lý, Telegram/Zalo và firmware: dưới 27 °C An toàn; 27–32 Thận trọng; 32–41 Rất thận trọng; 41–54 Nguy hiểm; từ 54 Cực kỳ nguy hiểm. Tab Cảnh báo, chuông, thông báo nền tính từ 32 °C.
-- **Cảnh báo Telegram/Zalo** gửi tới mọi người đã kết nối khi chỉ số nóng bức từ **41 °C** (đổi bằng `ALERT_HEAT_INDEX` trong `.env`); tin ghi tên trạm, khu vực (tọa độ + Google Maps), giờ đo và nguồn thang. Cảnh báo theo bụi chỉ hoạt động khi bật `DUST_CALIBRATED=1`, mặc định là tắt.
+- **Tài khoản người dùng (12/12)**: chỉ cần cho việc nhận cảnh báo Telegram/Zalo; mọi chức năng khác dùng không cần đăng nhập. Số điện thoại + mật khẩu, token Bearer 30 ngày, kết nối gắn với tài khoản, quên mật khẩu qua mã từ bot hoặc admin đặt mật khẩu tạm, mục **Người dùng** trên `/admin`. Chi tiết ở 2.10.
+- **Cảnh báo Telegram/Zalo** gửi tới mọi tài khoản đã kết nối khi chỉ số nóng bức từ **41 °C** (đổi bằng `ALERT_HEAT_INDEX` trong `.env`); tin ghi tên trạm, khu vực (tọa độ + Google Maps), giờ đo và nguồn thang. Cảnh báo theo bụi chỉ hoạt động khi bật `DUST_CALIBRATED=1`, mặc định là tắt.
 - **Tìm đường tránh nóng**: xếp hạng tuyến chỉ theo chỉ số nóng bức (đã bỏ trọng số mưa 40 %). HeatWatch **không dự báo mưa**; cảm biến mưa chỉ dùng để thông báo khi một trạm **thật** trong 2 km quanh tuyến đang ghi nhận mưa (kèm giờ đo). Tuyến chưa xếp hạng thì app nói rõ lý do và tỉ lệ thời gian đi có số liệu.
 - **Thời tiết** chỉ lấy từ trạm trong 3 km (app và máy chủ cùng bán kính), ưu tiên trạm thật; không có trạm thì trợ lý nói "Chưa có trạm đo gần <nơi>". Ô mưa là "Mưa tại trạm" (Có mưa / Không mưa), không có "khả năng mưa".
 - **Trợ lý giọng nói tiếng Việt/Anh** theo quy tắc trong `NGHIEP_VU_TRO_LY.md`, giới hạn 20 câu/phút. Phần Claude cloud chưa có khóa API nên chưa chạy thử thật.
@@ -153,6 +154,15 @@ Theo trả lời Q1–Q4 của người dùng.
 - Admin kiểm tra qua Flask tạm cổng 5001 (tài khoản tạm, tắt MQTT/trạm mô phỏng/bot), chỉ xem. Test: backend 355, Flutter 260 / 2 bỏ qua, analyze sạch.
 
 ---
+
+### 2.10. Tài khoản người dùng cho Telegram/Zalo (12/12/2026, chưa commit)
+- Máy chủ: `backend/accounts.py` (mới: chuẩn hóa số điện thoại VN, hash werkzeug, phiên token lưu hash SHA-256 hết hạn 30 ngày, chống dò 10 lần/15 phút theo số và IP, giới hạn đăng ký và xin mã, mã đặt lại 6 số 10 phút / 5 lần sai, API `/api/account/*` và `/api/admin/users*`); `backend/notify_links.py` (kết nối theo tài khoản trong bảng `user_notify_links`, mọi `/api/notify/*` cần token; bỏ mã máy `client`); `backend/app.py` (tạo bảng, gắn kho MySQL); `backend/admin_auth.py` (các POST tài khoản là API công khai dùng token, không dùng cookie nên không cần CSRF); `backend/voice_assistant.py`, `backend/assistant_examples.py` ("bật cảnh báo Zalo" khi chưa đăng nhập).
+- MySQL: bảng mới `user_accounts`, `user_sessions`, `user_notify_links` (tự tạo). Bảng cũ `app_users`, `app_sessions` không đụng tới. **Kết nối cũ theo mã máy bị tắt: 2 (1 Telegram + 1 Zalo, cùng một máy)**; `backend/instance/notify_subscribers.json` giữ nguyên, không còn đọc.
+- Web admin: mục **Người dùng** (`backend/templates/index.html`, `backend/static/dashboard.js` bản `ui-v38`, `backend/static/admin.css`).
+- App: `lib/models/account.dart`, `lib/services/account_session.dart`, `lib/widgets/account_sheet.dart` (mới); `lib/services/api_service.dart`, `lib/widgets/notify_consent.dart`, `lib/widgets/settings_panel.dart`, `lib/screens/dashboard_screen.dart`, `lib/main.dart`, `lib/services/notify_links.dart`, `lib/l10n/app_strings.dart`; thêm gói `flutter_secure_storage`.
+- Test: `backend/test_accounts.py` (mới), `backend/test_notify_links.py`, `backend/test_app.py`; `test/account_test.dart` (mới), `test/notify_test.dart`, `test/flutter_test_config.dart` (mới). Backend 399, Flutter 271 / 2 bỏ qua, analyze sạch.
+- Chrome: app bản web — đăng ký từ hộp hỏi lúc mở app rồi tự sang bước mã Telegram; đăng nhập máy khác, sai mật khẩu, đổi mật khẩu, tiếng Anh + sáng, xóa tài khoản. `/admin` → Người dùng qua Flask tạm cổng 5001: số che/Xem số, đặt lại mật khẩu, khóa/mở. Tài khoản thử đã xóa; ba bảng mới đang 0 dòng.
+- Chưa làm / giới hạn: mã đặt lại và bộ đếm chống dò nằm trong bộ nhớ (mất khi khởi động lại Flask); chưa thử bot thật gửi mã đặt lại; chưa thử trên điện thoại thật.
 
 ## Mục 3 — Phần việc Neon (Gemini) đã làm
 
@@ -301,6 +311,9 @@ Về `README.md`: **đính chính theo C4.** Neon có thêm mục "Dữ liệu k
 | T28 | Cài APK lên điện thoại; thử micro, câu gọi, dẫn đường GPS, thông báo nền | Cao | **Người dùng** (adb không thấy máy) |
 | T29 | Sửa `tool/check_flutter.ps1 release-apk` (lỗi Gradle "parent is null") | Thấp | Claude |
 | T30 | Câu "Chưa tải được thông tin thời tiết" khi không có trạm trong 3 km → nói rõ "chưa có trạm đo gần vị trí này" | Thấp | Claude |
+| T31 | Tài khoản người dùng (chỉ cho Telegram/Zalo): đăng ký, đăng nhập, quên mật khẩu, admin Người dùng | Cao | **Xong, chưa commit** (Claude, 12/12) — xem 2.10 |
+| T32 | Thử tài khoản trên điện thoại thật + bot thật gửi mã đặt lại mật khẩu | Trung bình | **Người dùng** |
+| T33 | Có xóa bảng cũ `app_users`, `app_sessions` và tệp `backend/instance/notify_subscribers.json` không | Thấp | **Người dùng** quyết định |
 | T19 | Đóng gói lại `../ban_giao_heatwatch/HeatWatch_Source_Handover.zip` sau khi hoàn tất T1, T4, T6, T7, T8 để bản ZIP phản ánh đúng code mới nhất (bản hiện tại đang ở `9a809d4`) | Thấp | Neon thực hiện sau khi các giai đoạn code ổn định |
 
 ### 5.2. Chia việc, tránh hai bên sửa trùng tệp
@@ -329,7 +342,9 @@ Claude không mở hay sửa slide. Đây là các nội dung code đã đổi, 
 5. **Open-Meteo đã gỡ khỏi thời gian chạy** (thời tiết, tìm đường, trạm mô phỏng). Open-Meteo chỉ còn là nguồn **tạo tệp huấn luyện** `phu_hoa_tdm_45d.csv` (dữ liệu mô phỏng, xem 1.3).
 6. **Thời tiết một nơi:** chỉ có khi có trạm trong 3 km; không có thì "Chưa có trạm đo gần <nơi>". Không nói "xem thời tiết bất kỳ đâu".
 7. **Tìm đường chỉ có trên app Flutter**, không có trên website.
-8. **Số test:** backend 349, Flutter 259 (+2 bỏ qua) tại 11/12; cập nhật lại nếu slide có số test cũ.
+8. **Số test:** backend 399, Flutter 271 (+2 bỏ qua) tại 12/12; cập nhật lại nếu slide có số test cũ.
+9. **Tài khoản người dùng (12/12):** app vẫn dùng không cần đăng nhập; **chỉ nhận cảnh báo Telegram/Zalo cần tài khoản** (số điện thoại + mật khẩu, không email/họ tên/tuổi). Nếu slide hay lời nói còn "đăng ký bằng email", "hồ sơ người dùng có năm sinh", "kết nối theo máy" thì sửa. Có thể thêm 1 ý bảo mật: mật khẩu băm (werkzeug), token phiên 30 ngày lưu hash, chặn 15 phút sau 10 lần sai, số điện thoại che trên trang quản trị.
+10. **Quên mật khẩu:** mã 6 số do bot Telegram/Zalo gửi (không có SMS OTP), hoặc quản trị viên đặt mật khẩu tạm.
 
 ---
 

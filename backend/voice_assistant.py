@@ -1578,6 +1578,10 @@ def parse_rules(text, context=None, now=None):
     english = _is_english(plain, original)
 
     ctx = _dialog_context(context)
+    notify = _notify_request(plain, original, context)
+    if notify:
+        notify.pop("source", None)
+        return notify
     if not re.search(r"[^\W\d_]", original):  # rỗng, chỉ số, chỉ ký hiệu
         return _action("answer", _say(
             "I didn't catch that. Please say it again.",
@@ -1983,9 +1987,39 @@ def _examples_text():
 SYSTEM_PROMPT += _examples_text()
 
 
+# Nhờ bật/nhận cảnh báo qua Zalo/Telegram: việc này cần tài khoản (NGHIEP_VU_TRO_LY.md), trợ lý
+# không tự kết nối mà mở Cài đặt; chưa đăng nhập thì nói rõ cần đăng nhập. App gửi context.signed_in.
+_NOTIFY_CHANNEL = re.compile(
+    r"\b(canh bao|thong bao|nhan tin|alerts?|notifications?|warnings?)\b.*\b(zalo|telegram)\b|"
+    r"\b(zalo|telegram)\b.*\b(canh bao|thong bao|alerts?|notifications?|warnings?)\b")
+
+
+def _notify_request(plain, text, context):
+    match = _NOTIFY_CHANNEL.search(plain)
+    if not match:
+        return None
+    channel = "Telegram" if "telegram" in match.group(0) else "Zalo"
+    english = _is_english(plain, text)
+    signed_in = isinstance(context, dict) and context.get("signed_in") is True
+    if signed_in:
+        reply = _say(f"Opening Settings. Tap Connect {channel} in the Zalo / Telegram alerts card.",
+                     f"Mình mở Cài đặt. Bạn bấm Kết nối {channel} ở thẻ Cảnh báo qua Zalo / Telegram nhé.", english)
+    else:
+        reply = _say(f"Getting alerts on {channel} requires a HeatWatch account. Opening Settings: sign in or "
+                     f"register with your phone number, then tap Connect {channel}.",
+                     f"Nhận cảnh báo qua {channel} cần đăng nhập tài khoản HeatWatch. Mình mở Cài đặt: bạn đăng "
+                     f"nhập hoặc đăng ký bằng số điện thoại, rồi bấm Kết nối {channel} nhé.", english)
+    result = _action("open_tab", reply, tab="settings")
+    result["source"] = "rules"
+    return result
+
+
 def interpret(text, context=None):
     # Câu ngoài phạm vi thì từ chối luôn bằng bộ luật, không gửi cho Claude.
     plain = _plain(unicodedata.normalize("NFKC", str(text or "")))
+    notify = _notify_request(plain, text, context)
+    if notify:
+        return notify
     awaiting = context.get("awaiting") if isinstance(context, dict) else None
     if awaiting not in ("destination", "origin") and not _heat_answers(plain, False):
         refusal = _off_topic(plain, _is_english(plain, text))

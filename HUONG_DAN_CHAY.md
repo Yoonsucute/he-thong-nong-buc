@@ -124,14 +124,23 @@ Sau khi tìm đường, trợ lý hỏi "Bạn muốn bắt đầu dẫn đườ
 2. Zalo: vào https://bot.zaloplatforms.com, tạo Zalo Bot, lấy mã bot. Lấy thêm đường dẫn mở chat với bot nếu có.
 3. Điền vào `backend/.env`: `TELEGRAM_BOT_TOKEN=...`, `ZALO_BOT_TOKEN=...`, `ZALO_BOT_LINK=...` (có kênh nào điền kênh đó), rồi khởi động lại Flask. Log sẽ có dòng "Đã bật bot Telegram nhận mã liên kết".
 
-**Người dùng:**
+**Người dùng** (chỉ việc nhận tin Zalo/Telegram cần tài khoản; thời tiết, bản đồ, tìm đường, dẫn đường, trợ lý, tab Cảnh báo và thông báo nền dùng không cần đăng nhập):
 
-1. Mở app. Sau hộp xin quyền vị trí, app hỏi "Nhận cảnh báo qua Zalo hoặc Telegram?". Chọn **Nhận qua Telegram**, **Nhận qua Zalo** hoặc **Để sau**.
-2. App hiện mã 6 số. Telegram: bấm **Mở Telegram** rồi bấm **Bắt đầu** (Start), mã tự gửi. Zalo: mở chat với bot rồi gửi mã (bấm **Chép mã** để dán).
-3. App báo "Đã kết nối". Từ đó, khi trạm thật thấy chỉ số nóng bức ≥ 41 °C (mức "Nguy hiểm" theo thang NOAA; đổi bằng `ALERT_HEAT_INDEX` trong `backend/.env`, ví dụ `ALERT_HEAT_INDEX=32` khi demo rồi khởi động lại Flask), bot nhắn tin cho bạn kèm tên trạm, khu vực và giờ đo (tối đa 1 tin mỗi 30 phút mỗi trạm). Bụi chưa hiệu chuẩn nên chưa gửi cảnh báo bụi.
-4. Đổi ý: tab **Cài đặt** → thẻ **Cảnh báo qua Zalo / Telegram** có nút **Kết nối**, **Tắt** và **Gửi tin thử**. Cũng có thể nhắn "dừng" cho bot.
+1. **Đăng ký:** tab **Cài đặt** → thẻ **Tài khoản** → **Đăng ký**. Nhập số điện thoại (0912 345 678, +84 912 345 678 hay 84912345678 đều được; máy chủ chuẩn hóa về 0912345678), mật khẩu ít nhất 8 ký tự và nhập lại. Mỗi số chỉ đăng ký một lần. Không cần email, họ tên hay tuổi.
+2. **Kết nối:** mở app lần đầu, sau hộp xin quyền vị trí app hỏi "Nhận cảnh báo qua Zalo hoặc Telegram?". Chọn **Nhận qua Telegram** / **Nhận qua Zalo** (chưa đăng nhập thì app mở màn đăng nhập/đăng ký trước, xong tự quay lại bước kết nối) hoặc **Để sau**. Cũng làm được ở tab **Cài đặt** → thẻ **Cảnh báo qua Zalo / Telegram** → **Kết nối**.
+3. App hiện mã 6 số (hạn 10 phút). Telegram: bấm **Mở Telegram** rồi **Bắt đầu** (Start), mã tự gửi. Zalo: mở chat với bot rồi gửi mã (bấm **Chép mã** để dán).
+4. App báo "Đã kết nối". Một tài khoản kết nối được cả Telegram và Zalo; kết nối gắn với tài khoản, đăng nhập máy khác vẫn thấy. Khi trạm thật thấy chỉ số nóng bức ≥ 41 °C (mức "Nguy hiểm" theo thang NOAA; đổi bằng `ALERT_HEAT_INDEX` trong `backend/.env`, ví dụ `ALERT_HEAT_INDEX=32` khi demo rồi khởi động lại Flask), bot nhắn cho mọi tài khoản đã kết nối, kèm tên trạm, khu vực và giờ đo (tối đa 1 tin mỗi 30 phút mỗi trạm). Bụi chưa hiệu chuẩn nên chưa gửi cảnh báo bụi.
+5. Thẻ **Cảnh báo qua Zalo / Telegram** có **Tắt** và **Gửi tin thử**; cũng có thể nhắn "dừng" cho bot. Thẻ **Tài khoản** có **Đổi mật khẩu**, **Đăng xuất**, **Xóa tài khoản** (xóa luôn các kết nối Telegram/Zalo của tài khoản). Đổi mật khẩu hoặc xóa tài khoản làm mọi phiên đăng nhập cũ hết hiệu lực; phiên đăng nhập hết hạn sau 30 ngày.
 
-Mã có hạn 10 phút. Máy chủ chưa có mã bot thì app không hỏi, và thẻ trong Cài đặt ghi "Máy chủ chưa cài bot".
+**Quên mật khẩu:**
+
+- Màn đăng nhập → **Quên mật khẩu?** → nhập số điện thoại → **Gửi mã**. Nếu tài khoản đã kết nối Telegram/Zalo, bot gửi mã 6 số (hạn 10 phút, sai 5 lần thì mã bị hủy; tối đa 3 lần xin mã mỗi 15 phút). Nhập mã và mật khẩu mới hai lần. App luôn báo cùng một câu dù số đó có tài khoản hay không.
+- Tài khoản chưa kết nối kênh nào: liên hệ quản trị viên. Quản trị viên vào `/admin` → **Người dùng** → **Đặt lại mật khẩu**; hộp thông báo hiện mật khẩu tạm **một lần** để đọc cho người dùng. Lần đăng nhập đầu bằng mật khẩu tạm, app bắt đặt mật khẩu mới rồi mới dùng tiếp.
+- Trang **Người dùng** chỉ hiện số đã che (039\*\*\*\*111), bấm **Xem số** mới hiện đủ; có **Khóa** / **Mở khóa** tài khoản (khóa thì đăng xuất mọi máy).
+
+Đăng nhập sai 10 lần (theo số điện thoại hoặc theo địa chỉ IP) thì bị chặn 15 phút. Máy chủ chưa có mã bot thì app không hỏi, và thẻ trong Cài đặt ghi "Máy chủ chưa cài bot".
+
+**Kết nối cũ (trước khi có tài khoản):** kết nối gắn theo máy trong `backend/instance/notify_subscribers.json` không còn dùng (lúc chuyển có 2 kết nối: 1 Telegram, 1 Zalo, cùng một máy). Người dùng cần đăng nhập rồi kết nối lại. Tệp cũ vẫn giữ, không bị xóa.
 
 ## 3. Cài app Android và kết nối
 

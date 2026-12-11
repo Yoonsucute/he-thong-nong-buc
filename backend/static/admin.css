@@ -266,7 +266,8 @@ body.admin-view[data-active-tab="overview"] [data-admin-panel="overview"],
 body.admin-view[data-active-tab="devices"] [data-admin-panel="devices"],
 body.admin-view[data-active-tab="history"] [data-admin-panel="history"],
 body.admin-view[data-active-tab="forecast"] [data-admin-panel="forecast"],
-body.admin-view[data-active-tab="alerts"] [data-admin-panel="alerts"] {
+body.admin-view[data-active-tab="alerts"] [data-admin-panel="alerts"],
+body.admin-view[data-active-tab="users"] [data-admin-panel="users"] {
   display: block !important;
   animation: adminFadeIn 0.2s ease;
 }

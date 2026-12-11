@@ -16,14 +16,23 @@ from werkzeug.security import check_password_hash, generate_password_hash
 _attempts = OrderedDict()
 _attempt_lock = threading.Lock()
 _dummy_hash = generate_password_hash(secrets.token_urlsafe(24))
-# Endpoint POST/DELETE dưới /api/ được gọi không cần đăng nhập. Chỉ thêm endpoint không ghi
-# dữ liệu chung: trợ lý giọng nói chỉ hiểu câu nói; liên kết Telegram/Zalo chỉ đụng tới
-# dòng của chính máy gửi (mã máy ngẫu nhiên do app tạo, người nhận phải tự gửi mã cho bot).
+# Endpoint POST/DELETE dưới /api/ được gọi không cần đăng nhập quản trị. Chỉ thêm endpoint không ghi
+# dữ liệu chung: trợ lý giọng nói chỉ hiểu câu nói; liên kết Telegram/Zalo chỉ đụng tới dòng của
+# chính tài khoản có token.
+# Tài khoản người dùng và Telegram/Zalo không dùng cookie mà tự kiểm tra token Bearer
+# (backend/accounts.py), nên không cần phiên admin hay CSRF.
 PUBLIC_API_POSTS = frozenset({
     "voice_assistant.assistant",
     "notify_links.create_link",
     "notify_links.remove_link",
     "notify_links.send_test",
+    "accounts.register",
+    "accounts.login",
+    "accounts.logout",
+    "accounts.change_password",
+    "accounts.delete_account",
+    "accounts.forgot",
+    "accounts.reset_password",
 })
 
 

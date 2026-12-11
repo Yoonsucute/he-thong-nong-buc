@@ -77,7 +77,7 @@ Có thể chạm biểu tượng **Kết nối máy chủ** trên thanh trên c�
 
 Mục **Bản đồ** tự căn tới các thiết bị ESP32 có vị trí. Mỗi ghim hiển thị mã thiết bị; chạm ghim để xem dữ liệu của đúng ESP32 đó. Thiết bị mất tín hiệu vẫn giữ ghim màu xám tại vị trí đã lưu trong MySQL.
 
-Ứng dụng có bốn mục **Thời tiết**, **Bản đồ**, **Cảnh báo** và **Cài đặt**, dùng trực tiếp không cần tài khoản. Danh sách điểm đo nằm dưới bản đồ, có ô tìm theo tên/mã thiết bị và lọc đang hoạt động/có cảnh báo. Kéo xuống để làm mới. Chọn điểm đo để xem chỉ số, thời gian cập nhật, lịch sử 24 giờ/7 ngày và dự báo của riêng điểm đó. Dữ liệu cũ được ghi chú khi thiết bị hoặc máy chủ mất kết nối. Số đo tự làm mới mỗi 15 giây; chi tiết trạm mỗi 30 giây.
+Ứng dụng có bốn mục **Thời tiết**, **Bản đồ**, **Cảnh báo** và **Cài đặt**, dùng trực tiếp không cần tài khoản. **Chỉ việc nhận cảnh báo qua Telegram/Zalo cần tài khoản** (đăng ký bằng số điện thoại + mật khẩu ở Cài đặt → Tài khoản; chi tiết, quên mật khẩu và việc của quản trị viên: [HUONG_DAN_CHAY.md](HUONG_DAN_CHAY.md#nhận-cảnh-báo-qua-zalo--telegram)). Danh sách điểm đo nằm dưới bản đồ, có ô tìm theo tên/mã thiết bị và lọc đang hoạt động/có cảnh báo. Kéo xuống để làm mới. Chọn điểm đo để xem chỉ số, thời gian cập nhật, lịch sử 24 giờ/7 ngày và dự báo của riêng điểm đó. Dữ liệu cũ được ghi chú khi thiết bị hoặc máy chủ mất kết nối. Số đo tự làm mới mỗi 15 giây; chi tiết trạm mỗi 30 giây.
 
 Android đã có quyền Internet và kết nối HTTP cho máy chủ nội bộ. iOS đã có mô tả quyền mạng nội bộ; lần đầu chạy cần cho phép kết nối mạng nội bộ trên điện thoại. Việc biên dịch iOS cần macOS/Xcode.
 
@@ -184,3 +184,11 @@ Thời gian API dùng ISO 8601 kèm múi giờ Việt Nam `+07:00`; bộ lọc c
   - Trên tập Test ERA5-Land 2026 (`6.462` mẫu): `LSTM v2` đạt `MAE = 1,4873 °C`, `RMSE = 2,0121 °C`, `R² = 0,7770` (vượt `Persistence`: `MAE = 2,5963 °C`, `R² = 0,2957`). Đây là đánh giá trên dữ liệu tái phân tích, không phải số đo cảm biến; chưa xác minh được dữ liệu huấn luyện nền của v1 có trùng năm 2026 hay không.
   - Trên `phu_hoa_tdm_45d.csv` (`213` mẫu test; **dữ liệu mô phỏng** Open-Meteo + dao động AR(1), cũng là dữ liệu v1 đã fine-tune nên v1 có lợi thế sẵn): `LSTM v1` hiện tại tốt hơn (`MAE = 1,9041 °C`, `R² = 0,6132`) so với `LSTM v2 Zero-shot` (`2,4409 °C`) và `LSTM v2 Fine-tuned` (`2,2168 °C`) → **giữ nguyên `LSTM v1` làm mô hình chạy thật**. So sánh v1/v2 trên số đo thật chỉ làm được khi ESP32_01 đủ dữ liệu liên tục (xem `evaluate_real_station.py` ở trên).
 - **Báo cáo chi tiết (`backend/ml/reports/`):** `DATA_SOURCE_DOCUMENTATION.md`, `DATA_QUALITY_REPORT.md`, `LSTM_TRAINING_REPORT.md`, `MODEL_EVALUATION_REPORT.md`.
+
+## Tài khoản người dùng (chỉ cho Telegram/Zalo)
+
+- Bảng MySQL mới, tự tạo khi khởi động: `user_accounts` (số điện thoại chuẩn hóa, hash mật khẩu werkzeug, cờ mật khẩu tạm, khóa), `user_sessions` (lưu **hash SHA-256** của token, hết hạn 30 ngày), `user_notify_links` (kết nối Telegram/Zalo theo tài khoản; xóa tài khoản thì tự xóa). Bảng cũ `app_users`, `app_sessions` để nguyên, không dùng.
+- API: `/api/account/*` (config, register, login, logout, me, password, forgot, reset, `DELETE /api/account`). App gửi `Authorization: Bearer <token>`; token lưu bằng `flutter_secure_storage` (Android Keystore). Mọi `/api/notify/*` bắt buộc token; các API công khai khác không đổi.
+- Chống dò: đăng nhập sai 10 lần theo số hoặc theo IP thì chặn 15 phút; đăng ký tối đa 5 lần/giờ mỗi IP; xin mã quên mật khẩu tối đa 3 lần/15 phút mỗi số. Lỗi đăng nhập và câu trả lời "quên mật khẩu" không cho biết số đó có tài khoản hay không.
+- Số điện thoại không ghi log, không có trong API công khai; trang `/admin` → **Người dùng** chỉ hiện dạng che (`091****678`).
+- Mã đặt lại mật khẩu và bộ đếm chống dò nằm trong bộ nhớ máy chủ: khởi động lại Flask thì mã đang chờ mất hiệu lực (người dùng xin mã mới).

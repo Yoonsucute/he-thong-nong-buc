@@ -1,0 +1,775 @@
+"""Tài khoản người dùng app HeatWatch: đăng ký bằng số điện thoại, đăng nhập bằng token phiên.
+
+Nghiệp vụ:
+- Không đăng nhập vẫn dùng mọi chức năng công khai. Chỉ việc nhận cảnh báo qua Telegram/Zalo
+  (``/api/notify/*``) bắt buộc đăng nhập; liên kết gắn với tài khoản, không gắn với máy.
+- Số điện thoại Việt Nam chuẩn hóa về dạng ``0xxxxxxxxx``; mỗi số đăng ký một lần.
+- Mật khẩu ≥ 8 ký tự, chỉ lưu băm (werkzeug). Token phiên chỉ lưu băm SHA-256, hết hạn sau 30 ngày;
+  đổi/đặt lại mật khẩu, khóa hoặc xóa tài khoản thì mọi phiên cũ hết hiệu lực.
+- Chống dò: 10 lần đăng nhập sai theo số hoặc theo IP thì khóa 15 phút; đăng ký tối đa 5 lần/giờ/IP;
+  xin mã quên mật khẩu tối đa 3 lần/15 phút/số. Lỗi đăng nhập không nói số đã có tài khoản hay chưa.
+- Quên mật khẩu: bot Telegram/Zalo đã liên kết gửi mã 6 số (10 phút, sai 5 lần thì hủy); chưa liên kết
+  kênh nào thì quản trị viên đặt mật khẩu tạm trên /admin, lần đăng nhập sau bắt buộc đổi.
+- Số điện thoại là dữ liệu cá nhân: không ghi log, API công khai không trả về, admin thấy dạng che.
+
+Bảng MySQL (tự tạo khi khởi động, xem SCHEMA_SQL): user_accounts, user_sessions, user_notify_links.
+Hai bảng cũ app_users / app_sessions không dùng và không bị đụng tới.
+"""
+from collections import OrderedDict
+from datetime import datetime, timedelta, timezone
+from functools import wraps
+import hashlib
+import re
+import secrets
+import threading
+
+from flask import Blueprint, g, jsonify, request
+from werkzeug.security import check_password_hash, generate_password_hash
+
+LOCAL_TZ = timezone(timedelta(hours=7))
+SESSION_TTL = timedelta(days=30)
+RESET_TTL = timedelta(minutes=10)
+RESET_MAX_TRIES = 5
+MIN_PASSWORD = 8
+MAX_PASSWORD = 1024
+CHANNEL_NAMES = {"telegram": "Telegram", "zalo": "Zalo"}
+
+LOGIN_ERROR = "Số điện thoại hoặc mật khẩu không đúng."
+LOCKED_ERROR = "Tài khoản đã bị khóa. Liên hệ quản trị viên."
+LOGIN_REQUIRED = "Cần đăng nhập tài khoản HeatWatch để nhận cảnh báo qua Telegram/Zalo."
+SESSION_INVALID = "Phiên đăng nhập đã hết hạn hoặc không hợp lệ. Hãy đăng nhập lại."
+CHANGE_REQUIRED = "Bạn đang dùng mật khẩu tạm. Hãy đổi mật khẩu mới trước."
+FORGOT_MESSAGE = (
+    "Nếu số này có tài khoản, mã đã được gửi qua Telegram/Zalo đã liên kết. "
+    "Chưa liên kết kênh nào thì liên hệ quản trị viên để đặt lại mật khẩu."
+)
+RESET_CODE_ERROR = "Mã không đúng hoặc đã hết hạn. Hãy xin mã mới."
+RESET_TEXT = ("HeatWatch: mã đặt lại mật khẩu của bạn là {code}. Mã hết hạn sau 10 phút. "
+              "Không phải bạn yêu cầu thì bỏ qua tin này, đừng đưa mã cho ai.")
+
+_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,128}$")
+_PHONE_RE = re.compile(r"^0[35789]\d{8}$")
+_dummy_hash = generate_password_hash(secrets.token_urlsafe(24))
+
+
+def now():
+    return datetime.now(LOCAL_TZ)
+
+
+class PhoneError(ValueError):
+    pass
+
+
+def normalize_phone(raw):
+    """0912 345 678, +84912345678, 84.912.345.678 … → "0912345678"; sai định dạng thì PhoneError."""
+    message = "Số điện thoại không hợp lệ. Nhập số di động Việt Nam 10 số, ví dụ 0912 345 678."
+    if not isinstance(raw, str) or len(raw) > 32:
+        raise PhoneError(message)
+    digits = re.sub(r"[\s.\-()]", "", raw.strip())
+    if digits.startswith("+"):
+        digits = digits[1:]
+        if not digits.startswith("84"):
+            raise PhoneError(message)
+    if not digits.isdigit():
+        raise PhoneError(message)
+    if digits.startswith("84") and len(digits) == 11:
+        digits = "0" + digits[2:]
+    if not _PHONE_RE.match(digits):
+        raise PhoneError(message)
+    return digits
+
+
+def mask_phone(phone):
+    phone = str(phone or "")
+    return f"{phone[:3]}****{phone[-3:]}" if len(phone) >= 7 else "****"
+
+
+def _token_hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _iso(value):
+    return value.isoformat(timespec="seconds") if value else None
+
+
+# ---------------------------------------------------------------------------
+# Lưu trữ: MemoryAccountStore cho test, MySQLAccountStore cho máy chủ thật
+# ---------------------------------------------------------------------------
+
+class MemoryAccountStore:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._users = {}
+        self._sessions = {}
+        self._links = []
+        self._next = 1
+
+    def create_user(self, phone, password_hash):
+        with self._lock:
+            if any(u["phone"] == phone for u in self._users.values()):
+                return None
+            uid = self._next
+            self._next += 1
+            self._users[uid] = {"id": uid, "phone": phone, "password_hash": password_hash,
+                                "must_change_password": False, "locked": False, "created_at": now()}
+            return uid
+
+    def get_by_phone(self, phone):
+        with self._lock:
+            return next((dict(u) for u in self._users.values() if u["phone"] == phone), None)
+
+    def get_by_id(self, uid):
+        with self._lock:
+            user = self._users.get(uid)
+            return dict(user) if user else None
+
+    def list_users(self):
+        with self._lock:
+            return [dict(u) for u in sorted(self._users.values(), key=lambda u: u["id"])]
+
+    def set_password(self, uid, password_hash, must_change):
+        with self._lock:
+            if uid in self._users:
+                self._users[uid].update(password_hash=password_hash, must_change_password=bool(must_change))
+
+    def set_locked(self, uid, locked):
+        with self._lock:
+            if uid in self._users:
+                self._users[uid]["locked"] = bool(locked)
+
+    def delete_user(self, uid):
+        with self._lock:
+            self._users.pop(uid, None)
+            self._sessions = {k: v for k, v in self._sessions.items() if v["user_id"] != uid}
+            self._links = [r for r in self._links if r["owner"] != uid]
+
+    def add_session(self, token_hash, uid, expires_at):
+        with self._lock:
+            self._sessions[token_hash] = {"user_id": uid, "created_at": now(), "expires_at": expires_at}
+
+    def get_session(self, token_hash):
+        with self._lock:
+            row = self._sessions.get(token_hash)
+            return dict(row) if row else None
+
+    def delete_session(self, token_hash):
+        with self._lock:
+            self._sessions.pop(token_hash, None)
+
+    def delete_sessions(self, uid):
+        with self._lock:
+            self._sessions = {k: v for k, v in self._sessions.items() if v["user_id"] != uid}
+
+    def links(self, owner=None):
+        with self._lock:
+            return [dict(r) for r in self._links if owner is None or r["owner"] == owner]
+
+    def add_link(self, owner, channel, chat_id, name):
+        with self._lock:
+            if owner not in self._users:
+                return False
+            self._links = [r for r in self._links if not (
+                r["channel"] == channel and (r["chat_id"] == chat_id or r["owner"] == owner))]
+            self._links.append({"owner": owner, "channel": channel, "chat_id": chat_id,
+                                "name": name, "linked_at": _iso(now())})
+            return True
+
+    def remove_links(self, channel, chat_id=None, owner=None):
+        with self._lock:
+            gone = [r for r in self._links if r["channel"] == channel and (
+                (chat_id is not None and r["chat_id"] == chat_id) or (owner is not None and r["owner"] == owner))]
+            self._links = [r for r in self._links if r not in gone]
+            return [dict(r) for r in gone]
+
+
+SCHEMA_SQL = (
+    """CREATE TABLE IF NOT EXISTS user_accounts (
+        id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        phone VARCHAR(15) NOT NULL UNIQUE,
+        password_hash VARCHAR(255) NOT NULL,
+        must_change_password BOOLEAN NOT NULL DEFAULT FALSE,
+        locked BOOLEAN NOT NULL DEFAULT FALSE,
+        created_at DATETIME NOT NULL,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) CHARACTER SET utf8mb4""",
+    """CREATE TABLE IF NOT EXISTS user_sessions (
+        token_hash CHAR(64) PRIMARY KEY,
+        user_id INT UNSIGNED NOT NULL,
+        created_at DATETIME NOT NULL,
+        expires_at DATETIME NOT NULL,
+        INDEX idx_user_sessions_user (user_id),
+        CONSTRAINT fk_user_sessions_user FOREIGN KEY (user_id) REFERENCES user_accounts (id) ON DELETE CASCADE
+        ) CHARACTER SET utf8mb4""",
+    """CREATE TABLE IF NOT EXISTS user_notify_links (
+        id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        user_id INT UNSIGNED NOT NULL,
+        channel VARCHAR(16) NOT NULL,
+        chat_id VARCHAR(64) NOT NULL,
+        name VARCHAR(80) NOT NULL DEFAULT '',
+        linked_at DATETIME NOT NULL,
+        UNIQUE KEY uq_notify_chat (channel, chat_id),
+        UNIQUE KEY uq_notify_user_channel (user_id, channel),
+        CONSTRAINT fk_user_notify_links_user FOREIGN KEY (user_id) REFERENCES user_accounts (id) ON DELETE CASCADE
+        ) CHARACTER SET utf8mb4""",
+)
+
+
+def _naive(value):
+    return value.astimezone(LOCAL_TZ).replace(tzinfo=None)
+
+
+def _aware(value):
+    if value is None:
+        return None
+    return value.replace(tzinfo=LOCAL_TZ) if value.tzinfo is None else value.astimezone(LOCAL_TZ)
+
+
+class MySQLAccountStore:
+    """Cùng giao diện MemoryAccountStore; ``database`` là context manager trả kết nối pymysql (DictCursor)."""
+
+    def __init__(self, database):
+        self._database = database
+
+    def _run(self, sql, args=(), fetch=None):
+        with self._database() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(sql, args)
+                result = cursor.fetchone() if fetch == "one" else cursor.fetchall() if fetch == "all" else cursor
+                value = result if fetch else (cursor.lastrowid, cursor.rowcount)
+            connection.commit()
+            return value
+
+    @staticmethod
+    def _user(row):
+        if not row:
+            return None
+        return {"id": row["id"], "phone": row["phone"], "password_hash": row["password_hash"],
+                "must_change_password": bool(row["must_change_password"]), "locked": bool(row["locked"]),
+                "created_at": _aware(row["created_at"])}
+
+    def create_user(self, phone, password_hash):
+        import pymysql
+        try:
+            uid, _ = self._run("INSERT INTO user_accounts (phone, password_hash, created_at) VALUES (%s, %s, %s)",
+                               (phone, password_hash, _naive(now())))
+            return uid
+        except pymysql.err.IntegrityError:
+            return None
+
+    def get_by_phone(self, phone):
+        return self._user(self._run("SELECT * FROM user_accounts WHERE phone=%s", (phone,), "one"))
+
+    def get_by_id(self, uid):
+        return self._user(self._run("SELECT * FROM user_accounts WHERE id=%s", (uid,), "one"))
+
+    def list_users(self):
+        return [self._user(r) for r in self._run("SELECT * FROM user_accounts ORDER BY id", (), "all")]
+
+    def set_password(self, uid, password_hash, must_change):
+        self._run("UPDATE user_accounts SET password_hash=%s, must_change_password=%s WHERE id=%s",
+                  (password_hash, bool(must_change), uid))
+
+    def set_locked(self, uid, locked):
+        self._run("UPDATE user_accounts SET locked=%s WHERE id=%s", (bool(locked), uid))
+
+    def delete_user(self, uid):
+        # Phiên và liên kết tự xóa theo khóa ngoại ON DELETE CASCADE.
+        self._run("DELETE FROM user_accounts WHERE id=%s", (uid,))
+
+    def add_session(self, token_hash, uid, expires_at):
+        self._run("INSERT INTO user_sessions (token_hash, user_id, created_at, expires_at) VALUES (%s, %s, %s, %s)",
+                  (token_hash, uid, _naive(now()), _naive(expires_at)))
+
+    def get_session(self, token_hash):
+        row = self._run("SELECT user_id, created_at, expires_at FROM user_sessions WHERE token_hash=%s",
+                        (token_hash,), "one")
+        return {"user_id": row["user_id"], "created_at": _aware(row["created_at"]),
+                "expires_at": _aware(row["expires_at"])} if row else None
+
+    def delete_session(self, token_hash):
+        self._run("DELETE FROM user_sessions WHERE token_hash=%s", (token_hash,))
+
+    def delete_sessions(self, uid):
+        self._run("DELETE FROM user_sessions WHERE user_id=%s", (uid,))
+
+    def links(self, owner=None):
+        sql = "SELECT user_id, channel, chat_id, name, linked_at FROM user_notify_links"
+        rows = self._run(sql + (" WHERE user_id=%s" if owner is not None else "") + " ORDER BY id",
+                         (owner,) if owner is not None else (), "all")
+        return [{"owner": r["user_id"], "channel": r["channel"], "chat_id": r["chat_id"], "name": r["name"],
+                 "linked_at": _iso(_aware(r["linked_at"]))} for r in rows]
+
+    def add_link(self, owner, channel, chat_id, name):
+        with self._database() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT id FROM user_accounts WHERE id=%s", (owner,))
+                if not cursor.fetchone():
+                    return False
+                cursor.execute("DELETE FROM user_notify_links WHERE channel=%s AND (chat_id=%s OR user_id=%s)",
+                               (channel, chat_id, owner))
+                cursor.execute("INSERT INTO user_notify_links (user_id, channel, chat_id, name, linked_at) "
+                               "VALUES (%s, %s, %s, %s, %s)", (owner, channel, chat_id, name, _naive(now())))
+            connection.commit()
+        return True
+
+    def remove_links(self, channel, chat_id=None, owner=None):
+        conditions, args = [], [channel]
+        if chat_id is not None:
+            conditions.append("chat_id=%s")
+            args.append(chat_id)
+        if owner is not None:
+            conditions.append("user_id=%s")
+            args.append(owner)
+        if not conditions:
+            return []
+        where = f"channel=%s AND ({' OR '.join(conditions)})"
+        with self._database() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(f"SELECT user_id, channel, chat_id, name FROM user_notify_links WHERE {where}", args)
+                gone = [{"owner": r["user_id"], "channel": r["channel"], "chat_id": r["chat_id"], "name": r["name"]}
+                        for r in cursor.fetchall()]
+                cursor.execute(f"DELETE FROM user_notify_links WHERE {where}", args)
+            connection.commit()
+        return gone
+
+
+_STORE = None
+_STORE_LOCK = threading.Lock()
+
+
+def set_store(value):
+    global _STORE
+    with _STORE_LOCK:
+        _STORE = value
+
+
+def store():
+    if _STORE is None:
+        raise RuntimeError("Chưa cấu hình nơi lưu tài khoản (accounts.set_store).")
+    return _STORE
+
+
+class AccountLinkStore:
+    """Nơi lưu liên kết Telegram/Zalo cho NotifyHub: chủ liên kết là mã tài khoản (user id)."""
+
+    def all(self):
+        return store().links()
+
+    def add(self, channel, chat_id, owner, name=""):
+        return store().add_link(owner, channel, str(chat_id), (name or "")[:80])
+
+    def remove(self, channel, *, chat_id=None, client_id=None):
+        return store().remove_links(channel, chat_id=None if chat_id is None else str(chat_id), owner=client_id)
+
+    def for_client(self, owner):
+        return store().links(owner)
+
+
+# ---------------------------------------------------------------------------
+# Giới hạn tần suất (trong bộ nhớ, giống đăng nhập admin)
+# ---------------------------------------------------------------------------
+
+class Limiter:
+    def __init__(self, limit, window):
+        self.limit, self.window = limit, window
+        self._hits = OrderedDict()
+        self._lock = threading.Lock()
+
+    def _prune(self, current):
+        for key, (_, started) in list(self._hits.items()):
+            if current - started >= self.window:
+                del self._hits[key]
+
+    def blocked(self, key):
+        with self._lock:
+            self._prune(now())
+            return self._hits.get(key, (0, None))[0] >= self.limit
+
+    def hit(self, key):
+        with self._lock:
+            current = now()
+            self._prune(current)
+            count, started = self._hits.get(key, (0, current))
+            self._hits[key] = (count + 1, started)
+            self._hits.move_to_end(key)
+            while len(self._hits) > 8192:
+                self._hits.popitem(last=False)
+
+    def clear(self, key):
+        with self._lock:
+            self._hits.pop(key, None)
+
+    def reset(self):
+        with self._lock:
+            self._hits.clear()
+
+
+LOGIN_BY_PHONE = Limiter(10, timedelta(minutes=15))
+LOGIN_BY_IP = Limiter(10, timedelta(minutes=15))
+REGISTER_BY_IP = Limiter(5, timedelta(hours=1))
+FORGOT_BY_PHONE = Limiter(3, timedelta(minutes=15))
+FORGOT_BY_IP = Limiter(20, timedelta(minutes=15))
+
+
+class ResetCodes:
+    """Mã 6 số đặt lại mật khẩu, mỗi tài khoản một mã, trong bộ nhớ."""
+
+    def __init__(self):
+        self._codes = {}
+        self._lock = threading.Lock()
+
+    def create(self, uid):
+        code = f"{secrets.randbelow(900000) + 100000}"
+        with self._lock:
+            self._codes[uid] = {"code": code, "expires": now() + RESET_TTL, "tries": 0}
+        return code
+
+    def check(self, uid, code):
+        with self._lock:
+            entry = self._codes.get(uid)
+            if entry is None or entry["expires"] <= now():
+                self._codes.pop(uid, None)
+                return False
+            if not secrets.compare_digest(entry["code"], code):
+                entry["tries"] += 1
+                if entry["tries"] >= RESET_MAX_TRIES:
+                    del self._codes[uid]
+                return False
+            del self._codes[uid]
+            return True
+
+    def reset(self):
+        with self._lock:
+            self._codes.clear()
+
+
+RESET_CODES = ResetCodes()
+
+
+def reset_limits():
+    """Cho test: xóa bộ đếm giới hạn và mã đặt lại."""
+    for limiter in (LOGIN_BY_PHONE, LOGIN_BY_IP, REGISTER_BY_IP, FORGOT_BY_PHONE, FORGOT_BY_IP):
+        limiter.reset()
+    RESET_CODES.reset()
+
+
+# ---------------------------------------------------------------------------
+# Phiên đăng nhập
+# ---------------------------------------------------------------------------
+
+def _error(message, status, code=None, **headers):
+    response = jsonify({"error": message, **({"code": code} if code else {})})
+    response.status_code = status
+    for key, value in headers.items():
+        response.headers[key.replace("_", "-")] = value
+    return response
+
+
+def public_user(user):
+    return {"phone_masked": mask_phone(user["phone"]), "created_at": _iso(user.get("created_at")),
+            "must_change_password": bool(user.get("must_change_password"))}
+
+
+def start_session(user):
+    token = secrets.token_urlsafe(32)
+    expires = now() + SESSION_TTL
+    store().add_session(_token_hash(token), user["id"], expires)
+    return {"token": token, "expires_at": _iso(expires), "user": public_user(user)}
+
+
+def _bearer():
+    header = request.headers.get("Authorization", "")
+    if not header.startswith("Bearer "):
+        return None
+    token = header[7:].strip()
+    return token if _TOKEN_RE.match(token) else None
+
+
+def session_user():
+    """(user, token_hash) của token Bearer hợp lệ, hoặc (None, None)."""
+    token = _bearer()
+    if not token:
+        return None, None
+    digest = _token_hash(token)
+    row = store().get_session(digest)
+    if not row or row["expires_at"] <= now():
+        if row:
+            store().delete_session(digest)
+        return None, None
+    user = store().get_by_id(row["user_id"])
+    if not user or user["locked"]:
+        return None, None
+    return user, digest
+
+
+def login_required(*, allow_temporary=False, message=SESSION_INVALID):
+    """Bắt buộc token Bearer hợp lệ; mật khẩu tạm chỉ được đổi mật khẩu, xem, đăng xuất, xóa tài khoản."""
+    def decorate(view):
+        @wraps(view)
+        def wrapped(*args, **kwargs):
+            user, digest = session_user()
+            if user is None:
+                return _error(message, 401, "login_required")
+            if user["must_change_password"] and not allow_temporary:
+                return _error(CHANGE_REQUIRED, 403, "password_change_required")
+            g.account, g.session_hash = user, digest
+            return view(*args, **kwargs)
+        return wrapped
+    return decorate
+
+
+def _body():
+    body = request.get_json(silent=True)
+    return body if isinstance(body, dict) else None
+
+
+def _password_problem(password, confirm):
+    if not isinstance(password, str) or len(password) < MIN_PASSWORD:
+        return f"Mật khẩu phải có ít nhất {MIN_PASSWORD} ký tự."
+    if len(password) > MAX_PASSWORD:
+        return "Mật khẩu quá dài."
+    if password != confirm:
+        return "Hai lần nhập mật khẩu không khớp."
+    return None
+
+
+def _client_ip():
+    return request.remote_addr or "unknown"
+
+
+def _hub():
+    try:
+        from . import notify_links
+    except ImportError:
+        import notify_links
+    return notify_links.hub()
+
+
+def _say_unlinked(rows):
+    try:
+        from .notify_links import UNLINKED_TEXT
+    except ImportError:
+        from notify_links import UNLINKED_TEXT
+    for row in rows:
+        _hub().send(row["channel"], row["chat_id"], UNLINKED_TEXT)
+
+
+# ---------------------------------------------------------------------------
+# API cho app
+# ---------------------------------------------------------------------------
+
+bp = Blueprint("accounts", __name__)
+
+
+@bp.get("/api/account/config")
+def config():
+    """Kênh nào máy chủ đã cài bot (công khai, không cần đăng nhập)."""
+    try:
+        from .notify_links import CHANNELS, channel_token
+    except ImportError:
+        from notify_links import CHANNELS, channel_token
+    return jsonify({"channels": [{"id": c, "name": spec["name"], "available": bool(channel_token(c))}
+                                 for c, spec in CHANNELS.items()],
+                    "min_password": MIN_PASSWORD})
+
+
+@bp.post("/api/account/register")
+def register():
+    ip = _client_ip()
+    if REGISTER_BY_IP.blocked(ip):
+        return _error("Đăng ký quá nhiều lần. Thử lại sau 1 giờ.", 429, Retry_After="3600")
+    REGISTER_BY_IP.hit(ip)
+    body = _body()
+    if body is None:
+        return _error("Dữ liệu gửi lên không hợp lệ.", 400)
+    try:
+        phone = normalize_phone(body.get("phone"))
+    except PhoneError as err:
+        return _error(str(err), 400, "invalid_phone")
+    problem = _password_problem(body.get("password"), body.get("password_confirm"))
+    if problem:
+        return _error(problem, 400, "invalid_password")
+    uid = store().create_user(phone, generate_password_hash(body["password"]))
+    if uid is None:
+        return _error("Số điện thoại này đã được đăng ký. Hãy đăng nhập.", 409, "phone_taken")
+    response = jsonify(start_session(store().get_by_id(uid)))
+    response.status_code = 201
+    return response
+
+
+@bp.post("/api/account/login")
+def login():
+    body = _body()
+    if body is None:
+        return _error("Dữ liệu gửi lên không hợp lệ.", 400)
+    try:
+        phone = normalize_phone(body.get("phone"))
+    except PhoneError as err:
+        return _error(str(err), 400, "invalid_phone")
+    ip = _client_ip()
+    if LOGIN_BY_PHONE.blocked(phone) or LOGIN_BY_IP.blocked(ip):
+        return _error("Đăng nhập sai quá nhiều lần. Thử lại sau 15 phút.", 429, "too_many_attempts",
+                      Retry_After="900")
+    password = body.get("password")
+    password = password if isinstance(password, str) and len(password) <= MAX_PASSWORD else ""
+    user = store().get_by_phone(phone)
+    correct = check_password_hash(user["password_hash"] if user else _dummy_hash, password) and user is not None
+    if not correct:
+        LOGIN_BY_PHONE.hit(phone)
+        LOGIN_BY_IP.hit(ip)
+        return _error(LOGIN_ERROR, 401, "wrong_credentials")
+    LOGIN_BY_PHONE.clear(phone)
+    LOGIN_BY_IP.clear(ip)
+    if user["locked"]:
+        return _error(LOCKED_ERROR, 403, "account_locked")
+    return jsonify(start_session(user))
+
+
+@bp.post("/api/account/logout")
+@login_required(allow_temporary=True)
+def logout():
+    store().delete_session(g.session_hash)
+    return jsonify({"ok": True})
+
+
+@bp.get("/api/account/me")
+@login_required(allow_temporary=True)
+def me():
+    links = [{"channel": r["channel"], "name": r["name"]} for r in store().links(g.account["id"])]
+    return jsonify({**public_user(g.account), "links": links})
+
+
+@bp.post("/api/account/password")
+@login_required(allow_temporary=True)
+def change_password():
+    body = _body() or {}
+    current = body.get("current_password")
+    if not isinstance(current, str) or len(current) > MAX_PASSWORD or not check_password_hash(
+            g.account["password_hash"], current):
+        return _error("Mật khẩu hiện tại không đúng.", 401, "wrong_password")
+    problem = _password_problem(body.get("new_password"), body.get("new_password_confirm"))
+    if problem:
+        return _error(problem, 400, "invalid_password")
+    uid = g.account["id"]
+    store().set_password(uid, generate_password_hash(body["new_password"]), False)
+    store().delete_sessions(uid)
+    return jsonify(start_session(store().get_by_id(uid)))
+
+
+@bp.delete("/api/account")
+@login_required(allow_temporary=True)
+def delete_account():
+    body = _body() or {}
+    password = body.get("password")
+    if not isinstance(password, str) or len(password) > MAX_PASSWORD or not check_password_hash(
+            g.account["password_hash"], password):
+        return _error("Mật khẩu không đúng.", 401, "wrong_password")
+    uid = g.account["id"]
+    links = store().links(uid)
+    store().delete_user(uid)
+    _say_unlinked(links)
+    return jsonify({"deleted": True})
+
+
+@bp.post("/api/account/forgot")
+def forgot():
+    body = _body()
+    if body is None:
+        return _error("Dữ liệu gửi lên không hợp lệ.", 400)
+    try:
+        phone = normalize_phone(body.get("phone"))
+    except PhoneError as err:
+        return _error(str(err), 400, "invalid_phone")
+    ip = _client_ip()
+    if FORGOT_BY_PHONE.blocked(phone) or FORGOT_BY_IP.blocked(ip):
+        return _error("Bạn đã xin mã quá nhiều lần. Thử lại sau 15 phút.", 429, "too_many_requests",
+                      Retry_After="900")
+    FORGOT_BY_PHONE.hit(phone)
+    FORGOT_BY_IP.hit(ip)
+    user = store().get_by_phone(phone)
+    links = store().links(user["id"]) if user and not user["locked"] else []
+    if links:
+        code = RESET_CODES.create(user["id"])
+        for row in links:
+            _hub().send(row["channel"], row["chat_id"], RESET_TEXT.format(code=code))
+    return jsonify({"message": FORGOT_MESSAGE})
+
+
+@bp.post("/api/account/reset")
+def reset_password():
+    body = _body()
+    if body is None:
+        return _error("Dữ liệu gửi lên không hợp lệ.", 400)
+    try:
+        phone = normalize_phone(body.get("phone"))
+    except PhoneError as err:
+        return _error(str(err), 400, "invalid_phone")
+    problem = _password_problem(body.get("new_password"), body.get("new_password_confirm"))
+    if problem:
+        return _error(problem, 400, "invalid_password")
+    code = body.get("code")
+    user = store().get_by_phone(phone)
+    if not (isinstance(code, str) and re.fullmatch(r"\d{6}", code) and user and RESET_CODES.check(user["id"], code)):
+        return _error(RESET_CODE_ERROR, 400, "invalid_code")
+    store().set_password(user["id"], generate_password_hash(body["new_password"]), False)
+    store().delete_sessions(user["id"])
+    return jsonify({"message": "Đã đặt lại mật khẩu. Hãy đăng nhập bằng mật khẩu mới."})
+
+
+# Endpoint POST/DELETE không cần phiên admin (tự kiểm tra token Bearer hoặc là đăng ký/đăng nhập).
+PUBLIC_ENDPOINTS = frozenset({
+    "accounts.register", "accounts.login", "accounts.logout", "accounts.change_password",
+    "accounts.delete_account", "accounts.forgot", "accounts.reset_password",
+})
+
+
+# ---------------------------------------------------------------------------
+# Quản trị viên: /api/admin/users
+# ---------------------------------------------------------------------------
+
+def _temporary_password():
+    alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+    return "".join(secrets.choice(alphabet) for _ in range(10))
+
+
+def init_admin_routes(app, admin_required):
+    @app.get("/api/admin/users")
+    @admin_required
+    def admin_users():
+        links = {}
+        for row in store().links():
+            links.setdefault(row["owner"], set()).add(row["channel"])
+        return jsonify({"users": [{
+            "id": u["id"], "phone_masked": mask_phone(u["phone"]), "created_at": _iso(u["created_at"]),
+            "locked": u["locked"], "must_change_password": u["must_change_password"],
+            "links": {c: c in links.get(u["id"], set()) for c in CHANNEL_NAMES},
+        } for u in store().list_users()]})
+
+    @app.get("/api/admin/users/<int:uid>/phone")
+    @admin_required
+    def admin_user_phone(uid):
+        user = store().get_by_id(uid)
+        if not user:
+            return _error("Không tìm thấy người dùng.", 404)
+        return jsonify({"phone": user["phone"]})
+
+    @app.post("/api/admin/users/<int:uid>/reset-password")
+    @admin_required
+    def admin_user_reset(uid):
+        if not store().get_by_id(uid):
+            return _error("Không tìm thấy người dùng.", 404)
+        temp = _temporary_password()
+        store().set_password(uid, generate_password_hash(temp), True)
+        store().delete_sessions(uid)
+        return jsonify({"temporary_password": temp})
+
+    @app.post("/api/admin/users/<int:uid>/lock")
+    @admin_required
+    def admin_user_lock(uid):
+        if not store().get_by_id(uid):
+            return _error("Không tìm thấy người dùng.", 404)
+        locked = bool((_body() or {}).get("locked", True))
+        store().set_locked(uid, locked)
+        if locked:
+            store().delete_sessions(uid)
+        return jsonify({"locked": locked})

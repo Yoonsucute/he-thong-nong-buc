@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../models/account.dart';
 import '../models/assistant.dart';
 import '../models/sensor.dart';
 import '../models/rain_route.dart';
@@ -59,14 +60,22 @@ class ApiService {
   final http.Client _client;
   void close() => _client.close();
 
+  /// Token đăng nhập gửi kèm (chỉ các API tài khoản và Telegram/Zalo cần).
+  static Map<String, String>? _auth(String? token) =>
+      token == null ? null : {'Authorization': 'Bearer $token'};
+
   Future<dynamic> _get(
     String path, [
     Map<String, String>? query,
     Duration timeout = const Duration(seconds: 12),
+    String? token,
   ]) async {
     try {
       final response = await _client
-          .get(Uri.parse('$baseUrl$path').replace(queryParameters: query))
+          .get(
+            Uri.parse('$baseUrl$path').replace(queryParameters: query),
+            headers: _auth(token),
+          )
           .timeout(timeout);
       dynamic body;
       try {
@@ -287,13 +296,15 @@ class ApiService {
   Future<Map<String, dynamic>> _send(
     String method,
     String path,
-    Map<String, dynamic> body,
-  ) async {
+    Map<String, dynamic> body, {
+    String? token,
+  }) async {
     dynamic data;
     int status;
     try {
       final request = http.Request(method, Uri.parse('$baseUrl$path'))
         ..headers['Content-Type'] = 'application/json'
+        ..headers.addAll(_auth(token) ?? const {})
         ..body = jsonEncode(body);
       final response = await http.Response.fromStream(
         await _client.send(request).timeout(const Duration(seconds: 15)),
@@ -313,14 +324,118 @@ class ApiService {
             ? '${data['error'] ?? 'Máy chủ trả về lỗi $status.'}'
             : 'Máy chủ trả về lỗi $status.',
         statusCode: status,
+        code: data is Map && data['code'] is String
+            ? data['code'] as String
+            : null,
       );
     }
     return Map<String, dynamic>.from(data);
   }
 
-  /// Kênh nhắn cảnh báo (Telegram, Zalo) và máy này đã kết nối kênh nào.
-  Future<List<NotifyChannel>> notifyChannels(String client) async {
-    final data = await _get('/api/notify/channels', {'client': client});
+  // ---------------------------------------------------------------------------
+  // Tài khoản (số điện thoại + mật khẩu). Chỉ cần cho cảnh báo qua Telegram/Zalo.
+  // ---------------------------------------------------------------------------
+
+  /// Kênh nào máy chủ đã cài bot (không cần đăng nhập).
+  Future<List<NotifyChannel>> accountConfig() async {
+    final data = await _get('/api/account/config');
+    final rows = data is Map ? data['channels'] : null;
+    if (rows is! List) {
+      throw const ApiException('Máy chủ trả về dữ liệu không hợp lệ.');
+    }
+    return [
+      for (final row in rows)
+        if (row is Map) NotifyChannel.fromJson(Map<String, dynamic>.from(row)),
+    ];
+  }
+
+  AccountAuth _parseAuth(Map<String, dynamic> data) {
+    final auth = AccountAuth.tryParse(data);
+    if (auth == null) {
+      throw const ApiException('Máy chủ trả về dữ liệu không hợp lệ.');
+    }
+    return auth;
+  }
+
+  Future<AccountAuth> register(
+    String phone,
+    String password,
+    String confirm,
+  ) async => _parseAuth(
+    await _send('POST', '/api/account/register', {
+      'phone': phone,
+      'password': password,
+      'password_confirm': confirm,
+    }),
+  );
+
+  Future<AccountAuth> login(String phone, String password) async => _parseAuth(
+    await _send('POST', '/api/account/login', {
+      'phone': phone,
+      'password': password,
+    }),
+  );
+
+  Future<void> logout(String token) =>
+      _send('POST', '/api/account/logout', const {}, token: token);
+
+  Future<AccountUser> me(String token) async {
+    final data = await _get('/api/account/me', null, const Duration(seconds: 12), token);
+    final user = data is Map
+        ? AccountUser.tryParse(Map<String, dynamic>.from(data))
+        : null;
+    if (user == null) {
+      throw const ApiException('Máy chủ trả về dữ liệu không hợp lệ.');
+    }
+    return user;
+  }
+
+  /// Đổi mật khẩu: mọi phiên cũ hết hiệu lực, máy chủ trả phiên mới.
+  Future<AccountAuth> changePassword(
+    String token,
+    String current,
+    String password,
+    String confirm,
+  ) async => _parseAuth(
+    await _send('POST', '/api/account/password', {
+      'current_password': current,
+      'new_password': password,
+      'new_password_confirm': confirm,
+    }, token: token),
+  );
+
+  Future<void> deleteAccount(String token, String password) =>
+      _send('DELETE', '/api/account', {'password': password}, token: token);
+
+  /// Xin mã đặt lại mật khẩu qua bot đã liên kết; trả câu báo chung của máy chủ.
+  Future<String> forgotPassword(String phone) async {
+    final data = await _send('POST', '/api/account/forgot', {'phone': phone});
+    return '${data['message'] ?? ''}';
+  }
+
+  Future<String> resetPassword(
+    String phone,
+    String code,
+    String password,
+    String confirm,
+  ) async {
+    final data = await _send('POST', '/api/account/reset', {
+      'phone': phone,
+      'code': code,
+      'new_password': password,
+      'new_password_confirm': confirm,
+    });
+    return '${data['message'] ?? ''}';
+  }
+
+  /// Kênh nhắn cảnh báo (Telegram, Zalo) và tài khoản đã kết nối kênh nào.
+  Future<List<NotifyChannel>> notifyChannels(String token) async {
+    final data = await _get(
+      '/api/notify/channels',
+      null,
+      const Duration(seconds: 12),
+      token,
+    );
     final rows = data is Map ? data['channels'] : null;
     if (rows is! List) {
       throw const ApiException('Máy chủ trả về dữ liệu không hợp lệ.');
@@ -332,11 +447,10 @@ class ApiService {
   }
 
   /// Xin mã 6 số để gửi cho bot [channel].
-  Future<NotifyLink> notifyLink(String channel, String client) async {
+  Future<NotifyLink> notifyLink(String channel, String token) async {
     final data = await _send('POST', '/api/notify/link', {
       'channel': channel,
-      'client': client,
-    });
+    }, token: token);
     final link = NotifyLink.tryParse(data);
     if (link == null) {
       throw const ApiException('Máy chủ trả về dữ liệu không hợp lệ.');
@@ -345,21 +459,23 @@ class ApiService {
   }
 
   /// Trạng thái mã: pending, linked, expired, replaced.
-  Future<NotifyLinkStatus> notifyLinkStatus(String code) async {
-    final data = await _get('/api/notify/link/$code');
+  Future<NotifyLinkStatus> notifyLinkStatus(String code, String token) async {
+    final data = await _get(
+      '/api/notify/link/$code',
+      null,
+      const Duration(seconds: 12),
+      token,
+    );
     return NotifyLinkStatus.fromJson(
       data is Map ? Map<String, dynamic>.from(data) : const {},
     );
   }
 
-  Future<void> notifyUnlink(String channel, String client) => _send(
-    'DELETE',
-    '/api/notify/link',
-    {'channel': channel, 'client': client},
-  );
+  Future<void> notifyUnlink(String channel, String token) =>
+      _send('DELETE', '/api/notify/link', {'channel': channel}, token: token);
 
-  Future<void> notifyTest(String client) =>
-      _send('POST', '/api/notify/test', {'client': client});
+  Future<void> notifyTest(String token) =>
+      _send('POST', '/api/notify/test', const {}, token: token);
 
   /// Luồng Server-Sent Events (SSE) nhận cảnh báo nóng bức trực tiếp từ Flask.
   Stream<Reading> alertStream() {

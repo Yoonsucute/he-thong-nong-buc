@@ -124,6 +124,14 @@ Việc ngoài app (mở Zalo/YouTube, gọi điện, nhắn tin, báo thức, wi
 đặt xe, mua vé, chuyển tiền):
 trợ lý nói rõ chỉ điều khiển được trong app HeatWatch. Không giả vờ đã làm.
 
+**Ngoại lệ: "bật cảnh báo Zalo / Telegram", "nhận cảnh báo qua Telegram"** là việc trong app. Trợ lý mở tab Cài đặt
+(không tự kết nối, vì cần người dùng gửi mã cho bot):
+- chưa đăng nhập (`signed_in` = false trong ngữ cảnh app gửi lên): "Nhận cảnh báo qua Zalo cần đăng nhập tài khoản
+  HeatWatch. Mình mở Cài đặt: bạn đăng nhập hoặc đăng ký bằng số điện thoại, rồi bấm Kết nối Zalo nhé."
+- đã đăng nhập: "Mình mở Cài đặt. Bạn bấm Kết nối Zalo ở thẻ Cảnh báo qua Zalo / Telegram nhé."
+
+Mọi việc khác của trợ lý (thời tiết, tìm đường, dẫn đường...) không cần đăng nhập.
+
 ### 3.4. Giờ đi chỉ trong 5 giờ tới
 
 Mô hình LSTM chỉ dự báo **chỉ số nóng bức** cho 5 giờ tới, không dự báo mưa. Người dùng muốn đi muộn hơn

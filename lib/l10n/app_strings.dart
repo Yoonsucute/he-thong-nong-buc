@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/rain_route.dart';
 import '../models/sensor.dart';
+import '../services/api_service.dart' show ApiException;
 import '../services/user_location_service.dart';
 
 enum AppLanguage { vi, en }
@@ -135,6 +136,105 @@ class AppStrings {
       : 'Checks the server every 15 minutes and notifies when a real station is too hot.';
 
   // Cảnh báo qua Telegram / Zalo
+  // Tài khoản (chỉ cần cho cảnh báo qua Zalo/Telegram)
+  String get accountCardTitle => isVi ? 'Tài khoản' : 'Account';
+  String get accountSignedOutBody => isVi
+      ? 'Không cần tài khoản để xem thời tiết, bản đồ, tìm đường, dẫn đường hay dùng trợ lý. Chỉ nhận cảnh báo qua Zalo/Telegram mới cần đăng nhập.'
+      : 'Weather, map, routes, navigation and the assistant work without an account. Only Zalo/Telegram alerts need you to sign in.';
+  String accountSignedInAs(String phone) =>
+      isVi ? 'Đã đăng nhập · $phone' : 'Signed in · $phone';
+  String get accountLogin => isVi ? 'Đăng nhập' : 'Sign in';
+  String get accountRegister => isVi ? 'Đăng ký' : 'Register';
+  String get accountLogout => isVi ? 'Đăng xuất' : 'Sign out';
+  String get accountChangePassword => isVi ? 'Đổi mật khẩu' : 'Change password';
+  String get accountDelete => isVi ? 'Xóa tài khoản' : 'Delete account';
+  String get accountLoginTitle =>
+      isVi ? 'Đăng nhập HeatWatch' : 'Sign in to HeatWatch';
+  String get accountRegisterTitle =>
+      isVi ? 'Đăng ký tài khoản' : 'Create an account';
+  String get accountForgotTitle => isVi ? 'Quên mật khẩu' : 'Forgot password';
+  String get accountPhone => isVi ? 'Số điện thoại' : 'Phone number';
+  String get accountPhoneHint => isVi ? 'Ví dụ 0912 345 678' : 'e.g. 0912 345 678';
+  String get accountPassword => isVi ? 'Mật khẩu' : 'Password';
+  String get accountPasswordHint => isVi ? 'Ít nhất 8 ký tự' : 'At least 8 characters';
+  String get accountConfirm => isVi ? 'Nhập lại mật khẩu' : 'Repeat password';
+  String get accountCurrent => isVi ? 'Mật khẩu hiện tại' : 'Current password';
+  String get accountNew => isVi ? 'Mật khẩu mới' : 'New password';
+  String get accountNewConfirm =>
+      isVi ? 'Nhập lại mật khẩu mới' : 'Repeat new password';
+  String get accountCode => isVi ? 'Mã 6 số' : '6-digit code';
+  String get accountForgot => isVi ? 'Quên mật khẩu?' : 'Forgot password?';
+  String get accountSendCode => isVi ? 'Gửi mã' : 'Send code';
+  String get accountReset => isVi ? 'Đặt lại mật khẩu' : 'Reset password';
+  String get accountForgotHint => isVi
+      ? 'Nhập số điện thoại đã đăng ký. Nếu tài khoản đã kết nối Telegram/Zalo, bot sẽ gửi mã 6 số (hết hạn sau 10 phút).'
+      : 'Enter your registered phone number. If the account is connected to Telegram/Zalo, the bot sends a 6-digit code (valid for 10 minutes).';
+  String get accountHaveAccount =>
+      isVi ? 'Đã có tài khoản? Đăng nhập' : 'Have an account? Sign in';
+  String get accountNoAccount =>
+      isVi ? 'Chưa có tài khoản? Đăng ký' : 'No account yet? Register';
+  String get accountBackToLogin =>
+      isVi ? 'Quay lại đăng nhập' : 'Back to sign in';
+  String get accountMismatch => isVi
+      ? 'Hai lần nhập mật khẩu không khớp.'
+      : 'The two passwords do not match.';
+  String get accountTooShort => isVi
+      ? 'Mật khẩu phải có ít nhất 8 ký tự.'
+      : 'The password needs at least 8 characters.';
+  String get accountChangeRequired => isVi
+      ? 'Bạn đang dùng mật khẩu tạm do quản trị viên đặt. Hãy đặt mật khẩu mới để tiếp tục.'
+      : 'You signed in with a temporary password from the administrator. Set a new password to continue.';
+  String get accountNeedLogin => isVi
+      ? 'Đăng nhập hoặc đăng ký để kết nối Zalo/Telegram.'
+      : 'Sign in or register to connect Zalo/Telegram.';
+  String get accountDeleteBody => isVi
+      ? 'Xóa tài khoản sẽ xóa luôn kết nối Telegram/Zalo của tài khoản này. Nhập mật khẩu để xác nhận.'
+      : 'Deleting the account also removes its Telegram/Zalo connections. Enter your password to confirm.';
+  String get accountDeleted => isVi ? 'Đã xóa tài khoản.' : 'Account deleted.';
+  String get accountPasswordChanged =>
+      isVi ? 'Đã đổi mật khẩu.' : 'Password changed.';
+  String get accountSignedOut => isVi ? 'Đã đăng xuất.' : 'Signed out.';
+  String get accountCancel => isVi ? 'Hủy' : 'Cancel';
+  String get accountForgotSent => isVi
+      ? 'Nếu số này có tài khoản, mã đã được gửi qua Telegram/Zalo đã liên kết. Chưa liên kết kênh nào thì liên hệ quản trị viên để đặt lại mật khẩu.'
+      : 'If this number has an account, a code was sent through its connected Telegram/Zalo. With no channel connected, ask the administrator to reset the password.';
+  String get accountResetDone => isVi
+      ? 'Đã đặt lại mật khẩu. Hãy đăng nhập bằng mật khẩu mới.'
+      : 'Password reset. Sign in with the new password.';
+
+  /// Lỗi tài khoản để hiện cho người dùng. Máy chủ viết tiếng Việt; khi app
+  /// dùng tiếng Anh thì dịch theo mã lỗi.
+  String accountProblem(Object error) {
+    if (isVi || error is! ApiException) return '$error';
+    switch (error.code) {
+      case 'invalid_phone':
+        return 'That is not a valid Vietnamese phone number (e.g. 0912 345 678).';
+      case 'invalid_password':
+        return 'The password needs at least 8 characters, typed the same twice.';
+      case 'phone_taken':
+        return 'This number is already registered. Please sign in.';
+      case 'too_many_attempts':
+        return 'Too many failed sign-ins. Try again in 15 minutes.';
+      case 'wrong_credentials':
+        return 'Wrong phone number or password.';
+      case 'account_locked':
+        return 'This account is locked. Contact the administrator.';
+      case 'wrong_password':
+        return 'The password is not correct.';
+      case 'too_many_requests':
+        return 'Too many code requests. Try again in 15 minutes.';
+      case 'invalid_code':
+        return 'The code is wrong or expired. Ask for a new code.';
+      case 'login_required':
+        return 'Your session has ended. Please sign in again.';
+      case 'password_change_required':
+        return 'You are using a temporary password. Set a new password first.';
+    }
+    if (error.statusCode == 429) return 'Too many tries. Try again later.';
+    if (error.statusCode == null) return 'Cannot reach the server.';
+    return 'Something went wrong. Please try again.';
+  }
+
   String get notifyAskTitle => isVi
       ? 'Nhận cảnh báo qua Zalo hoặc Telegram?'
       : 'Get alerts on Zalo or Telegram?';

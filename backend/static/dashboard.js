@@ -1392,6 +1392,7 @@
       history: "Lịch sử & Xuất CSV",
       forecast: "Dự báo & Đánh giá AI",
       alerts: "Cảnh báo trực tiếp",
+      users: "Người dùng",
     };
     const target = Object.prototype.hasOwnProperty.call(titles, tab) ? tab : "overview";
     document.body?.setAttribute?.("data-active-tab", target);
@@ -1414,7 +1415,78 @@
         state.forecastChart?.resize();
       }, 60);
     }
+    if (target === "users") void loadUsers();
     window.scrollTo?.({ top: 0, behavior: "instant" });
+  }
+
+  // Người dùng app (chỉ trang quản trị): số điện thoại che, xem số khi bấm, đặt mật khẩu tạm, khóa/mở.
+  async function loadUsers() {
+    const rows = $("user-rows");
+    if (!rows || !adminView) return;
+    const message = $("users-message");
+    try {
+      const data = await api("/api/admin/users");
+      const users = Array.isArray(data.users) ? data.users : [];
+      if (message) message.textContent = `${users.length} tài khoản · ${users.filter((u) => u.links?.telegram || u.links?.zalo).length} đã liên kết Telegram/Zalo`;
+      if (!users.length) {
+        const empty = node("td", "empty-cell", "Chưa có ai đăng ký.");
+        empty.colSpan = 6;
+        const line = node("tr");
+        line.append(empty);
+        rows.replaceChildren(line);
+        return;
+      }
+      rows.replaceChildren(...users.map(userRow));
+    } catch (error) {
+      if (message) message.textContent = error.message;
+    }
+  }
+
+  function userRow(user) {
+    const row = node("tr");
+    const phone = node("td");
+    const shown = node("strong", "", user.phone_masked || "—");
+    const reveal = node("button", "text-button", "Xem số");
+    reveal.type = "button";
+    reveal.addEventListener("click", async () => {
+      try {
+        const data = await api(`/api/admin/users/${encodeURIComponent(user.id)}/phone`);
+        shown.textContent = data.phone;
+        reveal.remove();
+      } catch (error) { window.alert(error.message); }
+    });
+    phone.append(shown, " ", reveal);
+    const linked = (on) => badge(on ? "Đã liên kết" : "Chưa", on ? "normal" : "neutral");
+    const telegram = node("td"); telegram.append(linked(Boolean(user.links?.telegram)));
+    const zalo = node("td"); zalo.append(linked(Boolean(user.links?.zalo)));
+    const status = node("td");
+    status.append(badge(user.locked ? "Đã khóa" : "Hoạt động", user.locked ? "danger" : "normal"));
+    if (user.must_change_password) status.append(node("span", "device-id", "Đang dùng mật khẩu tạm"));
+    const actions = node("td");
+    const controls = node("div", "device-actions");
+    const reset = node("button", "text-button", "Đặt lại mật khẩu");
+    reset.type = "button";
+    reset.addEventListener("click", async () => {
+      if (!window.confirm(`Đặt mật khẩu tạm cho ${user.phone_masked}? Mọi phiên đăng nhập của tài khoản này sẽ hết hiệu lực.`)) return;
+      try {
+        const data = await api(`/api/admin/users/${encodeURIComponent(user.id)}/reset-password`, { method: "POST" });
+        window.alert(`Mật khẩu tạm (chỉ hiện một lần, đọc cho người dùng): ${data.temporary_password}\nLần đăng nhập tới, người dùng phải đổi mật khẩu mới.`);
+        void loadUsers();
+      } catch (error) { window.alert(error.message); }
+    });
+    const lock = node("button", user.locked ? "text-button" : "text-button danger", user.locked ? "Mở khóa" : "Khóa");
+    lock.type = "button";
+    lock.addEventListener("click", async () => {
+      if (!user.locked && !window.confirm(`Khóa tài khoản ${user.phone_masked}? Người dùng sẽ bị đăng xuất.`)) return;
+      try {
+        await api(`/api/admin/users/${encodeURIComponent(user.id)}/lock`, { method: "POST", body: JSON.stringify({ locked: !user.locked }) });
+        void loadUsers();
+      } catch (error) { window.alert(error.message); }
+    });
+    controls.append(reset, lock);
+    actions.append(controls);
+    row.append(phone, node("td", "", timeText(user.created_at)), telegram, zalo, status, actions);
+    return row;
   }
 
   function showStationDetails() {
@@ -1609,7 +1681,7 @@
     }
     if (adminView) {
       const target = link.dataset?.adminTab || link.getAttribute?.("href")?.replace(/^#/, "");
-      if (["overview", "devices", "history", "forecast", "alerts"].includes(target)) {
+      if (["overview", "devices", "history", "forecast", "alerts", "users"].includes(target)) {
         event.preventDefault();
         setAdminTab(target, true);
         return;
@@ -1618,6 +1690,7 @@
     document.querySelectorAll(".nav-item").forEach((item) => item.classList.remove("active"));
     link.classList.add("active");
   }));
+  $("users-refresh")?.addEventListener("click", () => void loadUsers());
   if (adminView) {
     const today = todayIsoDate();
     if ($("history-start")) $("history-start").value = today;
@@ -1626,10 +1699,10 @@
     state.filters = { limit: "500", startDate: today, endDate: today, hours: 12, date: "" };
     syncAdminHistoryRangeVisibility();
     const initialAdminTab = (window.location?.hash || "").replace(/^#/, "");
-    setAdminTab(["overview", "devices", "history", "forecast", "alerts"].includes(initialAdminTab) ? initialAdminTab : "overview", false);
+    setAdminTab(["overview", "devices", "history", "forecast", "alerts", "users"].includes(initialAdminTab) ? initialAdminTab : "overview", false);
     window.addEventListener?.("hashchange", () => {
       const nextTab = (window.location?.hash || "").replace(/^#/, "");
-      if (["overview", "devices", "history", "forecast", "alerts"].includes(nextTab)) setAdminTab(nextTab, false);
+      if (["overview", "devices", "history", "forecast", "alerts", "users"].includes(nextTab)) setAdminTab(nextTab, false);
     });
   }
   if (publicView) {

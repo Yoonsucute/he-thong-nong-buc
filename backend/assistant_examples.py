@@ -199,6 +199,14 @@ EXAMPLES = [
      {"action": "open_tab", "tab": "map", "reply": "Mở bản đồ trạm đo."}),
     ("Điều khiển app", "tôi đang ở đâu", None,
      {"action": "locate_me", "reply": "Đang định vị bạn trên bản đồ."}),
+    # Nhận cảnh báo qua Zalo/Telegram cần tài khoản: chưa đăng nhập thì nói rõ, mở Cài đặt.
+    ("Điều khiển app", "bật cảnh báo Zalo", {"signed_in": False},
+     {"action": "open_tab", "tab": "settings",
+      "reply": "Nhận cảnh báo qua Zalo cần đăng nhập tài khoản HeatWatch. Mình mở Cài đặt: bạn đăng nhập "
+               "hoặc đăng ký bằng số điện thoại, rồi bấm Kết nối Zalo nhé."}),
+    ("Điều khiển app", "nhận cảnh báo qua telegram", {"signed_in": True},
+     {"action": "open_tab", "tab": "settings",
+      "reply": "Mình mở Cài đặt. Bạn bấm Kết nối Telegram ở thẻ Cảnh báo qua Zalo / Telegram nhé."}),
 
     # --- Dẫn đường ---
     ("Dẫn đường", "bắt đầu dẫn đường", {"route": _ROUTE},

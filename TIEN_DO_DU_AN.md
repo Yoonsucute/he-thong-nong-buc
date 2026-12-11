@@ -1,8 +1,21 @@
 # Tiến độ dự án HeatWatch
 
-Cập nhật: 11/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md) (báo cáo cũ 05/12 đã lưu trữ ở [docs_archive/BAO_CAO_TINH_TRANG.md](docs_archive/BAO_CAO_TINH_TRANG.md)). Dựa trên mã nguồn hiện tại và cấu hình `backend/.env` trên máy phát triển.
+Cập nhật: 12/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md) (báo cáo cũ 05/12 đã lưu trữ ở [docs_archive/BAO_CAO_TINH_TRANG.md](docs_archive/BAO_CAO_TINH_TRANG.md)). Dựa trên mã nguồn hiện tại và cấu hình `backend/.env` trên máy phát triển.
 
 ## ✅ Đã làm được
+
+### Tài khoản người dùng cho Telegram/Zalo (12/12/2026, chưa commit)
+
+- [x] Không đăng nhập vẫn dùng mọi thứ; **chỉ nhận cảnh báo qua Telegram/Zalo cần tài khoản**. Đăng ký bằng số điện thoại (chuẩn hóa 0xxxxxxxxx / +84 / 84, có dấu cách, chấm) + mật khẩu ≥ 8 ký tự (hash werkzeug). Đăng nhập, đăng xuất, đổi mật khẩu, xóa tài khoản (xóa luôn kết nối). Token Bearer 30 ngày, lưu `flutter_secure_storage`; đổi mật khẩu / xóa / admin đặt lại thì mọi phiên cũ hết hiệu lực. (`backend/accounts.py`, `lib/services/account_session.dart`, `lib/widgets/account_sheet.dart`)
+- [x] Bảng mới `user_accounts`, `user_sessions`, `user_notify_links` tự tạo khi khởi động. Bảng cũ `app_users`, `app_sessions` để nguyên (người dùng chọn "tạo bảng mới").
+- [x] Kết nối Telegram/Zalo gắn với tài khoản (MySQL), không gắn với máy; một tài khoản kết nối được cả hai kênh. Mọi `/api/notify/*` bắt buộc token. **Kết nối cũ theo mã máy bị tắt: 2 kết nối (1 Telegram, 1 Zalo, cùng 1 máy)** trong `backend/instance/notify_subscribers.json`; tệp vẫn giữ, không còn đọc.
+- [x] Chống dò: sai 10 lần theo số hoặc IP thì chặn 15 phút; đăng ký 5 lần/giờ mỗi IP; lỗi đăng nhập và câu "quên mật khẩu" không lộ số đã đăng ký; số điện thoại không ghi log, không có trong API công khai.
+- [x] Quên mật khẩu: bot gửi mã 6 số qua kênh đã kết nối (10 phút, sai 5 lần hủy, 3 lần xin/15 phút mỗi số); chưa kết nối thì liên hệ admin. `/admin` → **Người dùng**: số đã che + **Xem số**, ngày tạo, đã kết nối Telegram/Zalo chưa, **Đặt lại mật khẩu** (mật khẩu tạm hiện một lần, lần đăng nhập đầu bắt đổi), **Khóa/Mở khóa**.
+- [x] App: thẻ **Tài khoản** trong Cài đặt; thẻ Zalo/Telegram và hộp hỏi lúc mở app mời đăng nhập/đăng ký trước rồi quay lại bước kết nối. Tiếng Việt/Anh (lỗi máy chủ dịch theo mã), sáng/tối. Trợ lý: "bật cảnh báo Zalo" khi chưa đăng nhập nói cần đăng nhập và mở Cài đặt.
+- [x] Test: backend 399 đạt (thêm `backend/test_accounts.py`); Flutter 271 đạt, 2 bỏ qua (thêm `test/account_test.dart`, sửa `test/notify_test.dart`, thêm `test/flutter_test_config.dart` giả lập bộ nhớ an toàn); `flutter analyze` sạch. Đã thử trên Chrome (app bản web + `/admin` qua Flask tạm cổng 5001), tài khoản thử đã xóa.
+- [ ] Mã đặt lại mật khẩu và bộ đếm chống dò nằm trong bộ nhớ: khởi động lại Flask thì mất (chấp nhận được cho đồ án; triển khai thật nên chuyển vào MySQL/Redis).
+- [ ] Thử trên điện thoại Android thật: đăng ký, kết nối Telegram/Zalo, quên mật khẩu bằng mã từ bot thật (bot chưa gửi mã đặt lại lần nào ngoài test).
+- [ ] Bảng cũ `app_users`, `app_sessions` (cột `birth_year`) vẫn còn: người dùng quyết định có xóa không.
 
 ### Trung thực dữ liệu — giai đoạn 1 hoàn thiện (10/12/2026)
 - [x] Trạm ảo `ESP32_11..18` luôn hiện là **"Trạm mô phỏng NN"** (máy chủ `station_names.py`, web `dashboard.js`, app `stationLabel`); tên riêng thêm "(mô phỏng)". Mã thiết bị và dữ liệu MySQL giữ nguyên.

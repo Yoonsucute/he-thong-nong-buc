@@ -14,6 +14,7 @@ from flask_cors import CORS
 import pymysql
 try:
     from .cloud_voice import bp as voice_api, start_warm_up as start_voice_warm_up
+    from . import accounts
     from .admin_auth import admin_required, init_admin_auth
     from .alerts_notifier import dispatch_alert_async, dust_calibrated, health_advisory
     from .env_file import load_env_file
@@ -26,6 +27,7 @@ try:
     from .weather import weather_api
 except ImportError:
     from cloud_voice import bp as voice_api, start_warm_up as start_voice_warm_up
+    import accounts
     from admin_auth import admin_required, init_admin_auth
     from alerts_notifier import dispatch_alert_async, dust_calibrated, health_advisory
     from env_file import load_env_file
@@ -53,6 +55,9 @@ app.register_blueprint(weather_api)
 app.register_blueprint(assistant_api)
 app.register_blueprint(voice_api)
 app.register_blueprint(notify_api)
+# Tài khoản người dùng app (số điện thoại + mật khẩu); lưu MySQL, xem backend/accounts.py.
+app.register_blueprint(accounts.bp)
+accounts.init_admin_routes(app, admin_required)
 app.logger.setLevel(os.getenv("LOG_LEVEL", "INFO"))
 app.json.ensure_ascii = False
 CORS(app, resources={r"/api/*": {"origins": os.getenv("CORS_ORIGINS", "*").split(",")}})
@@ -155,6 +160,9 @@ def ensure_schema(connection):
                 payload TEXT NOT NULL,
                 updated_at DATETIME NOT NULL
                 ) CHARACTER SET utf8mb4""")
+            # Tài khoản người dùng app; bảng cũ app_users/app_sessions để nguyên, không dùng.
+            for statement in accounts.SCHEMA_SQL:
+                cursor.execute(statement)
             # Add only missing columns, including on installations with old tables.
             cursor.execute("SHOW COLUMNS FROM devices LIKE 'location_pending'")
             if not cursor.fetchone():
@@ -199,6 +207,8 @@ def database():
         raise
     finally:
         connection.close()
+
+accounts.set_store(accounts.MySQLAccountStore(database))
 
 def local_datetime(value):
     if value in (None, ""):

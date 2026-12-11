@@ -5,8 +5,10 @@ import 'package:flutter/services.dart';
 
 import '../l10n/app_strings.dart';
 import '../models/notify.dart';
+import '../services/account_session.dart';
 import '../services/api_service.dart';
 import '../services/open_link.dart' as links;
+import 'account_sheet.dart';
 
 IconData notifyIcon(String channel) => switch (channel) {
   'telegram' => Icons.send_rounded,
@@ -53,7 +55,7 @@ Future<String?> showNotifyConsent(
 Future<bool> connectNotifyChannel(
   BuildContext context, {
   required ApiService api,
-  required String client,
+  required String token,
   required NotifyChannel channel,
 }) async {
   final linked = await showModalBottomSheet<bool>(
@@ -63,8 +65,8 @@ Future<bool> connectNotifyChannel(
     showDragHandle: true,
     builder: (_) => NotifyLinkSheet(
       channel: channel,
-      requestLink: () => api.notifyLink(channel.id, client),
-      checkStatus: api.notifyLinkStatus,
+      requestLink: () => api.notifyLink(channel.id, token),
+      checkStatus: (code) => api.notifyLinkStatus(code, token),
       openUrl: links.openExternalUrl,
     ),
   );
@@ -337,15 +339,17 @@ class _NotifyLinkSheetState extends State<NotifyLinkSheet> {
 }
 
 /// Thẻ trong tab Cài đặt: trạng thái từng kênh, kết nối / tắt, gửi tin thử.
+/// Liên kết gắn với tài khoản: chưa đăng nhập thì bấm Kết nối sẽ mở màn
+/// đăng ký/đăng nhập trước, xong mới tới bước kết nối.
 class NotifyChannelsCard extends StatefulWidget {
   const NotifyChannelsCard({
     super.key,
     required this.api,
-    required this.clientId,
+    required this.session,
   });
 
   final ApiService api;
-  final Future<String> Function() clientId;
+  final AccountSession session;
 
   @override
   State<NotifyChannelsCard> createState() => _NotifyChannelsCardState();
@@ -354,42 +358,67 @@ class NotifyChannelsCard extends StatefulWidget {
 class _NotifyChannelsCardState extends State<NotifyChannelsCard> {
   List<NotifyChannel>? _channels;
   String? _error;
-  String _client = '';
   bool _busy = false;
+  bool? _signedIn;
 
   @override
   void initState() {
     super.initState();
+    widget.session.addListener(_sessionChanged);
     unawaited(_load());
   }
 
+  @override
+  void dispose() {
+    widget.session.removeListener(_sessionChanged);
+    super.dispose();
+  }
+
+  void _sessionChanged() {
+    if (_signedIn != widget.session.signedIn) unawaited(_load());
+  }
+
   Future<void> _load() async {
+    final token = widget.session.token;
+    _signedIn = token != null;
     try {
-      _client = await widget.clientId();
-      final channels = await widget.api.notifyChannels(_client);
+      // Chưa đăng nhập: chỉ biết máy chủ có bot nào (API công khai).
+      final channels = token == null
+          ? await widget.api.accountConfig()
+          : await widget.api.notifyChannels(token);
       if (!mounted) return;
       setState(() {
         _channels = channels;
         _error = null;
       });
     } catch (error) {
+      if (await widget.session.handleError(error)) return;
       if (!mounted) return;
       setState(() => _error = '$error');
     }
   }
 
-  Future<void> _run(Future<void> Function() action, {String? done}) async {
+  Future<void> _run(
+    Future<void> Function(String token) action, {
+    String? done,
+  }) async {
     if (_busy) return;
+    final token = await ensureSignedIn(
+      context,
+      api: widget.api,
+      session: widget.session,
+    );
+    if (token == null || !mounted) return;
     setState(() => _busy = true);
     try {
-      await action();
+      await action(token);
       if (done != null && mounted) {
         ScaffoldMessenger.maybeOf(
           context,
         )?.showSnackBar(SnackBar(content: Text(done)));
       }
     } catch (error) {
-      if (mounted) {
+      if (!await widget.session.handleError(error) && mounted) {
         ScaffoldMessenger.maybeOf(
           context,
         )?.showSnackBar(SnackBar(content: Text('$error')));
@@ -400,10 +429,24 @@ class _NotifyChannelsCardState extends State<NotifyChannelsCard> {
     await _load();
   }
 
+  Future<void> _connect(NotifyChannel channel) => _run((token) async {
+    // Vừa đăng nhập: tài khoản có thể đã kết nối kênh này từ máy khác.
+    final current = await widget.api.notifyChannels(token);
+    if (current.any((c) => c.id == channel.id && c.linked)) return;
+    if (!mounted) return;
+    await connectNotifyChannel(
+      context,
+      api: widget.api,
+      token: token,
+      channel: channel,
+    );
+  });
+
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
     final channels = _channels;
+    final signedIn = widget.session.signedIn;
     final anyAvailable = channels?.any((c) => c.available) ?? false;
     final anyLinked = channels?.any((c) => c.linked) ?? false;
     return Column(
@@ -412,6 +455,14 @@ class _NotifyChannelsCardState extends State<NotifyChannelsCard> {
       children: [
         Text(s.notifyCardTitle, style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 6),
+        if (!signedIn)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(
+              s.accountNeedLogin,
+              key: const ValueKey('notify-need-login'),
+            ),
+          ),
         if (channels == null && _error == null)
           // Chữ tĩnh thay vòng xoay: thẻ nằm cuối trang, không cần động.
           Text(s.notifyLoading)
@@ -443,23 +494,14 @@ class _NotifyChannelsCardState extends State<NotifyChannelsCard> {
                       onPressed: _busy
                           ? null
                           : () => _run(
-                              () =>
-                                  widget.api.notifyUnlink(channel.id, _client),
+                              (token) =>
+                                  widget.api.notifyUnlink(channel.id, token),
                             ),
                       child: Text(s.notifyDisconnect),
                     )
                   : FilledButton.tonal(
                       key: ValueKey('notify-on-${channel.id}'),
-                      onPressed: _busy
-                          ? null
-                          : () => _run(() async {
-                              await connectNotifyChannel(
-                                context,
-                                api: widget.api,
-                                client: _client,
-                                channel: channel,
-                              );
-                            }),
+                      onPressed: _busy ? null : () => _connect(channel),
                       child: Text(s.notifyConnect),
                     ),
             ),
@@ -471,7 +513,7 @@ class _NotifyChannelsCardState extends State<NotifyChannelsCard> {
                 onPressed: _busy
                     ? null
                     : () => _run(
-                        () => widget.api.notifyTest(_client),
+                        (token) => widget.api.notifyTest(token),
                         done: s.notifyTestSent,
                       ),
                 icon: const Icon(Icons.outgoing_mail, size: 18),

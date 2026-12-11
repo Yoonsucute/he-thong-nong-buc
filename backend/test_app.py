@@ -55,6 +55,11 @@ class ApiTests(TestCase):
         self.db_patch = patch.object(api, "get_db_connection", return_value=self.connection)
         self.db_patch.start()
         self.addCleanup(self.db_patch.stop)
+        # Liên kết Telegram/Zalo (tài khoản) ở kho trong bộ nhớ: các test MySQL ở đây chỉ đếm
+        # câu lệnh của bản đo, không lẫn câu đọc danh sách người nhận cảnh báo.
+        accounts_store = patch.object(api.accounts, "_STORE", api.accounts.MemoryAccountStore())
+        accounts_store.start()
+        self.addCleanup(accounts_store.stop)
         self.now = datetime.now(api.LOCAL_TZ).replace(tzinfo=None, microsecond=0)
 
     def reading(self, device="ESP32_01", **updates):

@@ -9,9 +9,10 @@ import unittest
 from unittest.mock import patch
 
 try:
-    from . import alerts_notifier, notify_links as nl
+    from . import accounts, alerts_notifier, notify_links as nl
     from .app import app
 except ImportError:
+    import accounts
     import alerts_notifier
     import notify_links as nl
     from app import app
@@ -299,88 +300,100 @@ class AlertDeliveryTests(HubCase):
 
 
 class EndpointTests(HubCase):
+    """API /api/notify/* với token tài khoản (backend/accounts.py); liên kết gắn với tài khoản."""
+
     def setUp(self):
         super().setUp()
+        self.accounts = accounts.MemoryAccountStore()
+        accounts.set_store(self.accounts)
+        accounts.reset_limits()
+        self.addCleanup(accounts.set_store, None)
+        self.hub.store = accounts.AccountLinkStore()
         self.web = app.test_client()
+        self.uid = self.accounts.create_user("0912345678", "hash")
+        user = self.accounts.get_by_id(self.uid)
+        with app.app_context():
+            token = accounts.start_session(user)["token"]
+        self.headers = {"Authorization": f"Bearer {token}"}
+
+    def get(self, path):
+        return self.web.get(path, headers=self.headers)
+
+    def post(self, path, body):
+        return self.web.post(path, json=body, headers=self.headers)
 
     def test_channels_and_link_flow(self):
-        data = self.web.get(f"/api/notify/channels?client={CLIENT}").get_json()
+        data = self.get("/api/notify/channels").get_json()
         self.assertEqual([(c["id"], c["available"], c["linked"]) for c in data["channels"]],
                          [("telegram", True, False), ("zalo", True, False)])
-        link = self.web.post("/api/notify/link", json={"channel": "telegram", "client": CLIENT}).get_json()
+        link = self.post("/api/notify/link", {"channel": "telegram"}).get_json()
         self.assertRegex(link["code"], r"^\d{6}$")
         self.assertEqual(link["url"], f"https://t.me/heatwatch_bot?start={link['code']}")
         self.assertEqual(link["bot"], "@heatwatch_bot")
         self.assertEqual(link["expires_in"], 600)
-        self.assertEqual(self.web.get(f"/api/notify/link/{link['code']}").get_json()["status"], "pending")
+        self.assertEqual(self.get(f"/api/notify/link/{link['code']}").get_json()["status"], "pending")
         self.hub.handle_message("telegram", 8, "Lan", link["code"])
-        self.assertEqual(self.web.get(f"/api/notify/link/{link['code']}").get_json(),
+        self.assertEqual(self.get(f"/api/notify/link/{link['code']}").get_json(),
                          {"status": "linked", "channel": "telegram", "name": "Lan"})
-        data = self.web.get(f"/api/notify/channels?client={CLIENT}").get_json()
+        data = self.get("/api/notify/channels").get_json()
         self.assertEqual(data["channels"][0]["linked"], True)
         self.assertEqual(data["channels"][0]["linked_name"], "Lan")
 
     def test_zalo_link_uses_env_link(self):
         with patch.dict(os.environ, {"ZALO_BOT_LINK": "https://zalo.me/123", "ZALO_BOT_NAME": ""}):
-            link = self.web.post("/api/notify/link", json={"channel": "zalo", "client": CLIENT}).get_json()
+            link = self.post("/api/notify/link", {"channel": "zalo"}).get_json()
         self.assertEqual(link["url"], "https://zalo.me/123")
         self.assertEqual(link["bot"], "HeatWatch Zalo")
-        link = self.web.post("/api/notify/link", json={"channel": "zalo", "client": CLIENT}).get_json()
+        link = self.post("/api/notify/link", {"channel": "zalo"}).get_json()
         self.assertIsNone(link["url"])
 
     def test_bot_unreachable_still_gives_code(self):
         self.bots.fail_me = True
-        link = self.web.post("/api/notify/link", json={"channel": "telegram", "client": CLIENT})
+        link = self.post("/api/notify/link", {"channel": "telegram"})
         self.assertEqual(link.status_code, 200)
         self.assertIsNone(link.get_json()["url"])
 
     def test_channel_not_configured(self):
         with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": ""}):
-            data = self.web.get("/api/notify/channels").get_json()
+            data = self.get("/api/notify/channels").get_json()
             self.assertEqual(data["channels"][0]["available"], False)
-            res = self.web.post("/api/notify/link", json={"channel": "telegram", "client": CLIENT})
+            res = self.post("/api/notify/link", {"channel": "telegram"})
             self.assertEqual(res.status_code, 503)
             self.assertIn("Telegram", res.get_json()["error"])
 
     def test_bad_requests(self):
-        cases = [
-            ({"channel": "sms", "client": CLIENT}, 400),
-            ({"channel": "telegram"}, 400),
-            ({"channel": "telegram", "client": "short"}, 400),
-            ({"channel": "telegram", "client": "a/b" * 10}, 400),
-            ({"channel": "telegram", "client": 12345678}, 400),
-        ]
-        for body, status in cases:
+        for body in ({"channel": "sms"}, {}, {"channel": 5}):
             with self.subTest(body=body):
-                self.assertEqual(self.web.post("/api/notify/link", json=body).status_code, status)
-        self.assertEqual(self.web.post("/api/notify/link", data="x", content_type="text/plain").status_code, 400)
-        self.assertEqual(self.web.post("/api/notify/link", json=[1, 2]).status_code, 400)
-        self.assertEqual(self.web.get("/api/notify/link/12ab56").status_code, 400)
-        self.assertEqual(self.web.get("/api/notify/link/1234567").status_code, 400)
-        data = self.web.get("/api/notify/channels?client=../../x").get_json()
-        self.assertFalse(any(c["linked"] for c in data["channels"]))
+                self.assertEqual(self.post("/api/notify/link", body).status_code, 400)
+        bad = self.web.post("/api/notify/link", data="x", content_type="text/plain", headers=self.headers)
+        self.assertEqual(bad.status_code, 400)
+        self.assertEqual(self.web.post("/api/notify/link", json=[1, 2], headers=self.headers).status_code, 400)
+        self.assertEqual(self.get("/api/notify/link/12ab56").status_code, 400)
+        self.assertEqual(self.get("/api/notify/link/1234567").status_code, 400)
 
     def test_unlink_and_test_message(self):
-        self.assertEqual(self.web.post("/api/notify/test", json={"client": CLIENT}).status_code, 404)
-        self.hub.handle_message("telegram", 8, "Lan", self.hub.codes.create("telegram", CLIENT))
+        self.assertEqual(self.post("/api/notify/test", {}).status_code, 404)
+        self.hub.handle_message("telegram", 8, "Lan", self.hub.codes.create("telegram", self.uid))
         self.bots.calls.clear()
-        res = self.web.post("/api/notify/test", json={"client": CLIENT})
+        res = self.post("/api/notify/test", {})
         self.assertEqual(res.get_json(), {"sent": ["telegram"]})
         self.assertEqual(self.bots.sent(), [("telegram", "8", nl.TEST_TEXT)])
         self.bots.fail_send = True
-        self.assertEqual(self.web.post("/api/notify/test", json={"client": CLIENT}).status_code, 502)
+        self.assertEqual(self.post("/api/notify/test", {}).status_code, 502)
         self.bots.fail_send = False
         self.bots.calls.clear()
-        res = self.web.delete("/api/notify/link", json={"channel": "telegram", "client": CLIENT})
+        res = self.web.delete("/api/notify/link", json={"channel": "telegram"}, headers=self.headers)
         self.assertEqual(res.get_json(), {"removed": 1})
         self.assertEqual(self.bots.sent(), [("telegram", "8", nl.UNLINKED_TEXT)])
-        res = self.web.delete("/api/notify/link", json={"channel": "telegram", "client": CLIENT})
+        res = self.web.delete("/api/notify/link", json={"channel": "telegram"}, headers=self.headers)
         self.assertEqual(res.get_json(), {"removed": 0})
-        self.assertEqual(self.web.delete("/api/notify/link", json={"channel": "x", "client": CLIENT}).status_code, 400)
+        self.assertEqual(self.web.delete("/api/notify/link", json={"channel": "x"}, headers=self.headers).status_code, 400)
 
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_code_for_a_deleted_account_is_refused(self):
+        code = self.hub.codes.create("telegram", self.uid)
+        self.accounts.delete_user(self.uid)
+        self.assertEqual(self.hub.handle_message("telegram", 8, "Lan", code), nl.EXPIRED_TEXT)
+        self.assertEqual(self.hub.store.all(), [])
 
 
 class BotDisplayNameTest(unittest.TestCase):

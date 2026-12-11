@@ -8,6 +8,7 @@ import '../l10n/app_strings.dart';
 import '../models/assistant.dart';
 import '../models/rain_route.dart';
 import '../models/sensor.dart';
+import '../services/account_session.dart';
 import '../services/api_service.dart';
 import '../services/background_alerts.dart';
 import '../services/navigation.dart';
@@ -15,6 +16,7 @@ import '../services/notify_links.dart';
 import '../services/user_location_service.dart';
 import '../services/voice_io.dart';
 import '../theme/app_theme.dart';
+import '../widgets/account_sheet.dart';
 import '../widgets/assistant_avatar.dart';
 import '../widgets/dashboard_widgets.dart';
 import '../widgets/navigation_banner.dart';
@@ -40,8 +42,12 @@ class DashboardScreen extends StatefulWidget {
     this.navigationPositions,
     this.askNotifyOnStart = true,
     this.wakeWord = false,
+    this.account,
   });
   final ApiService? api;
+
+  /// Phiên đăng nhập (test truyền bản riêng); mặc định đọc token đã lưu.
+  final AccountSession? account;
   final bool autoRefresh, loadMapTiles;
   final TileProvider? mapTileProvider;
 
@@ -65,6 +71,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     with WidgetsBindingObserver {
   late ApiService _api;
   late bool _ownsApi;
+  late final AccountSession _account;
   Timer? _timer;
   StreamSubscription<Reading>? _alertSub;
   Timer? _sseRetryTimer;
@@ -148,6 +155,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   void initState() {
     super.initState();
     _api = widget.api ?? ApiService();
+    _account = widget.account ?? AccountSession();
     // Trình duyệt không có giọng tiếng Việt thì máy chủ đọc thay.
     DeviceVoiceIO.instance.cloudVoiceUrl = (text, language) =>
         _api.voiceUrl(text, language);
@@ -167,6 +175,7 @@ class _DashboardScreenState extends State<DashboardScreen>
         } catch (_) {
           // Máy không lấy được vị trí: vẫn hỏi tiếp các bước sau.
         }
+        if (mounted) await _account.restore(_api);
         if (mounted) await _askNotifyChannels();
         if (mounted) await _loadWakeWord();
       }());
@@ -236,6 +245,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     _conversation.dispose();
     _stationsSignal.dispose();
     _searchController.dispose();
+    if (widget.account == null) _account.dispose();
     if (_ownsApi) _api.close();
     super.dispose();
   }
@@ -272,13 +282,16 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   /// Hỏi một lần: có muốn nhận cảnh báo qua Telegram/Zalo không. Máy chủ chưa
-  /// cài bot nào thì chưa hỏi (để khi cài xong sẽ hỏi).
+  /// cài bot nào thì chưa hỏi (để khi cài xong sẽ hỏi). Chọn kênh mà chưa đăng
+  /// nhập thì mở màn đăng ký/đăng nhập trước, xong quay lại bước kết nối.
   Future<void> _askNotifyChannels() async {
     if (!widget.askNotifyOnStart) return;
     try {
       if (await NotifyPrefs.asked()) return;
-      final client = await NotifyPrefs.clientId();
-      final channels = await _api.notifyChannels(client);
+      final token = _account.token;
+      final channels = token == null
+          ? await _api.accountConfig()
+          : await _api.notifyChannels(token);
       final open = [
         for (final c in channels)
           if (c.available) c,
@@ -288,14 +301,24 @@ class _DashboardScreenState extends State<DashboardScreen>
       if (open.any((c) => c.linked) || !mounted) return;
       final choice = await showNotifyConsent(context, open);
       if (choice == null || !mounted) return;
+      final signed = await ensureSignedIn(
+        context,
+        api: _api,
+        session: _account,
+      );
+      if (signed == null || !mounted) return;
+      // Tài khoản cũ có thể đã kết nối kênh này từ máy khác.
+      final current = await _api.notifyChannels(signed);
+      if (current.any((c) => c.id == choice && c.linked) || !mounted) return;
       await connectNotifyChannel(
         context,
         api: _api,
-        client: client,
+        token: signed,
         channel: open.firstWhere((c) => c.id == choice),
       );
-    } catch (_) {
+    } catch (error) {
       // Máy chủ cũ chưa có API này hoặc mất mạng: lần mở sau hỏi lại.
+      await _account.handleError(error);
     }
   }
 
@@ -406,11 +429,15 @@ class _DashboardScreenState extends State<DashboardScreen>
       _routePanelKey = GlobalKey<RainRoutePanelState>();
       _weatherPanelKey = GlobalKey<WeatherPanelState>();
     });
+    // Token thuộc máy chủ cũ: hỏi máy chủ mới, không hợp lệ thì đăng xuất.
+    unawaited(_account.restore(_api));
     await _load();
   }
 
   Map<String, dynamic> _assistantContext() => {
     'tab': const ['weather', 'map', 'alerts', 'settings'][_tab],
+    // Trợ lý nói rõ cần đăng nhập khi được nhờ bật cảnh báo Zalo/Telegram.
+    'signed_in': _account.signedIn,
     if (_conversation.awaiting.isNotEmpty) 'awaiting': _conversation.awaiting,
     'trip': ?_conversation.trip,
     'last_place': ?_conversation.lastPlace,
@@ -1418,6 +1445,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                                   serverUrl: _api.baseUrl,
                                   onOpenServerSettings: _settings,
                                   api: _api,
+                                  account: _account,
                                   wakeWord: _wakeAllowed ? _wakeEnabled : null,
                                   onWakeWordChanged: _setWakeWord,
                                   wakeState: _wakeState,

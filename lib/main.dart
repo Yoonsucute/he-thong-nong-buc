@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'l10n/app_strings.dart';
 import 'screens/dashboard_screen.dart';
+import 'services/account_session.dart';
 import 'services/api_service.dart';
 import 'services/background_alerts.dart';
 import 'services/user_location_service.dart';
@@ -33,9 +34,13 @@ class MyApp extends StatefulWidget {
     this.voice,
     this.navigationPositions,
     this.wakeWord = false,
+    this.account,
   });
 
   final ApiService? api;
+
+  /// Phiên đăng nhập (test truyền bản riêng).
+  final AccountSession? account;
   final bool autoRefresh;
   final bool loadMapTiles;
   final TileProvider? mapTileProvider;
@@ -128,6 +133,7 @@ class _MyAppState extends State<MyApp> {
           voice: widget.voice,
           navigationPositions: widget.navigationPositions,
           wakeWord: widget.wakeWord,
+          account: widget.account,
         ),
       ),
     ),

@@ -9,8 +9,10 @@ người dùng và từ đó gửi cảnh báo nóng bức vào chat này.
   ``ZALO_BOT_LINK`` là đường dẫn mở chat với bot để app hiện nút mở Zalo,
   ``ZALO_BOT_NAME`` là tên hiển thị của bot (vd. "Bot HeatWatch") để app ghi đúng tên cần tìm.
 
-Danh sách người nhận lưu trong ``backend/instance/notify_subscribers.json``
-(chỉ có kênh, mã chat, tên hiển thị và mã máy; không có vị trí).
+Liên kết gắn với tài khoản người dùng (backend/accounts.py, bảng MySQL ``user_notify_links``):
+chỉ có kênh, mã chat, tên hiển thị và mã tài khoản; không có vị trí. Mọi API ``/api/notify/*``
+bắt buộc token đăng nhập. Tệp cũ ``backend/instance/notify_subscribers.json`` (liên kết theo mã máy,
+trước khi có tài khoản) không còn được đọc: các liên kết đó đã tắt, người dùng đăng nhập rồi kết nối lại.
 """
 from datetime import datetime, timedelta, timezone
 import json
@@ -24,7 +26,12 @@ import time
 import urllib.error
 import urllib.request
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, g, jsonify, request
+
+try:
+    from .accounts import LOGIN_REQUIRED, AccountLinkStore, login_required
+except ImportError:
+    from accounts import LOGIN_REQUIRED, AccountLinkStore, login_required
 
 LOGGER = logging.getLogger("heatwatch.notify")
 LOCAL_TZ = timezone(timedelta(hours=7))
@@ -42,7 +49,6 @@ CHANNELS = {
     },
 }
 CODE_TTL = timedelta(minutes=10)
-_CLIENT_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _CODE_RE = re.compile(r"(?<!\d)(\d{6})(?!\d)")
 _STOP_WORDS = ("/stop", "stop", "dung", "dừng", "huy", "hủy", "tat", "tắt")
 
@@ -186,6 +192,12 @@ class LinkCodes:
             if entry is None:
                 return {"status": "expired"}
             return {"status": entry["status"], "channel": entry["channel"], "name": entry["name"]}
+
+    def owner(self, code):
+        with self._lock:
+            self._prune()
+            entry = self._codes.get(code)
+            return entry["client_id"] if entry else None
 
     def claim(self, channel, code, name=""):
         """Đánh dấu mã đã được gửi tới bot; trả về mã máy hoặc None."""
@@ -369,7 +381,8 @@ class NotifyHub:
             client_id = self.codes.claim(channel, match.group(1), name)
             if client_id is None:
                 return EXPIRED_TEXT
-            self.store.add(channel, chat_id, client_id, name)
+            if self.store.add(channel, chat_id, client_id, name) is False:
+                return EXPIRED_TEXT  # tài khoản đã bị xóa trong lúc chờ mã
             return LINKED_TEXT
         return HELP_TEXT
 
@@ -431,8 +444,7 @@ def hub():
     global _HUB
     with _HUB_LOCK:
         if _HUB is None:
-            path = Path(__file__).resolve().parent / "instance" / "notify_subscribers.json"
-            _HUB = NotifyHub(SubscriberStore(os.getenv("NOTIFY_STORE", "") or path))
+            _HUB = NotifyHub(AccountLinkStore())
         return _HUB
 
 
@@ -459,20 +471,23 @@ def start_bots(logger=None):
 # ---------------------------------------------------------------------------
 
 bp = Blueprint("notify_links", __name__)
-
-
-def _client_arg(value):
-    return value if isinstance(value, str) and _CLIENT_RE.match(value) else None
+# Mọi API dưới đây cần token đăng nhập; chủ liên kết là tài khoản (g.account["id"]).
+_account = login_required(message=LOGIN_REQUIRED)
 
 
 def _bad(message, status=400):
     return jsonify({"error": message}), status
 
 
+def _json_body():
+    body = request.get_json(silent=True)
+    return body if isinstance(body, dict) else {}
+
+
 @bp.get("/api/notify/channels")
+@_account
 def channels():
-    client_id = _client_arg(request.args.get("client"))
-    linked = {r.get("channel"): r for r in hub().store.for_client(client_id)} if client_id else {}
+    linked = {r.get("channel"): r for r in hub().store.for_client(g.account["id"])}
     out = []
     for channel, spec in CHANNELS.items():
         available = bool(channel_token(channel))
@@ -485,18 +500,14 @@ def channels():
 
 
 @bp.post("/api/notify/link")
+@_account
 def create_link():
-    body = request.get_json(silent=True)
-    body = body if isinstance(body, dict) else {}
-    channel = body.get("channel")
-    client_id = _client_arg(body.get("client"))
+    channel = _json_body().get("channel")
     if channel not in CHANNELS:
         return _bad("Kênh phải là telegram hoặc zalo.")
-    if client_id is None:
-        return _bad("Mã máy không hợp lệ.")
     if not channel_token(channel):
         return _bad(f"Máy chủ chưa cài bot {CHANNELS[channel]['name']}.", 503)
-    code = hub().codes.create(channel, client_id)
+    code = hub().codes.create(channel, g.account["id"])
     info = hub().bot_info(channel) or {}
     return jsonify({
         "channel": channel, "code": code, "url": hub().link_url(channel, code),
@@ -506,36 +517,34 @@ def create_link():
 
 
 @bp.get("/api/notify/link/<code>")
+@_account
 def link_status(code):
     if not re.fullmatch(r"\d{6}", code or ""):
         return _bad("Mã phải gồm 6 chữ số.")
+    # Mã của tài khoản khác: coi như hết hạn, không lộ gì.
+    if hub().codes.owner(code) != g.account["id"]:
+        return jsonify({"status": "expired"})
     return jsonify(hub().codes.status(code))
 
 
 @bp.delete("/api/notify/link")
+@_account
 def remove_link():
-    body = request.get_json(silent=True)
-    body = body if isinstance(body, dict) else {}
-    channel = body.get("channel")
-    client_id = _client_arg(body.get("client"))
-    if channel not in CHANNELS or client_id is None:
-        return _bad("Thiếu kênh hoặc mã máy.")
-    removed = hub().store.remove(channel, client_id=client_id)
+    channel = _json_body().get("channel")
+    if channel not in CHANNELS:
+        return _bad("Thiếu kênh.")
+    removed = hub().store.remove(channel, client_id=g.account["id"])
     for row in removed:
         hub().send(channel, row.get("chat_id"), UNLINKED_TEXT)
     return jsonify({"removed": len(removed)})
 
 
 @bp.post("/api/notify/test")
+@_account
 def send_test():
-    body = request.get_json(silent=True)
-    body = body if isinstance(body, dict) else {}
-    client_id = _client_arg(body.get("client"))
-    if client_id is None:
-        return _bad("Mã máy không hợp lệ.")
-    rows = hub().store.for_client(client_id)
+    rows = hub().store.for_client(g.account["id"])
     if not rows:
-        return _bad("Máy này chưa kết nối Telegram hay Zalo.", 404)
+        return _bad("Tài khoản này chưa kết nối Telegram hay Zalo.", 404)
     sent = [r["channel"] for r in rows if hub().send(r["channel"], r.get("chat_id"), TEST_TEXT)]
     if not sent:
         return _bad("Không gửi được tin nhắn thử. Kiểm tra mã bot trên máy chủ.", 502)

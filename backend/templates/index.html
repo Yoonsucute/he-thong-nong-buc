@@ -24,7 +24,7 @@
   <script>window.HEATWATCH_SCALE = {{ heat_scale|tojson }};</script>
   <style>{% for level in heat_scale.levels %}.lvl-{{ level.code }}{--heat:{{ level.color }}}{% endfor %}</style>
   <link rel="stylesheet" href="{{ url_for('static', filename='heat_levels.css', v='ui-v2') }}">
-  <script defer src="{{ url_for('static', filename='dashboard.js', v='ui-v37') }}"></script>
+  <script defer src="{{ url_for('static', filename='dashboard.js', v='ui-v38') }}"></script>
 </head>
 <body class="admin-view theme-dark" data-active-tab="overview">
   <a class="skip-link" href="#main">Đến nội dung chính</a>
@@ -39,6 +39,7 @@
       {% if admin_view %}<a href="#devices" data-admin-tab="devices" class="nav-item"><span class="nav-ico" aria-hidden="true">📡</span> Quản lý thiết bị</a>{% endif %}
       <a href="#history" data-admin-tab="history" class="nav-item"><span class="nav-ico" aria-hidden="true">📈</span> Lịch sử &amp; CSV</a>
       <a href="#forecast" data-admin-tab="forecast" class="nav-item"><span class="nav-ico" aria-hidden="true">🤖</span> Dự báo &amp; AI</a>
+      {% if admin_view %}<a href="#users" data-admin-tab="users" class="nav-item"><span class="nav-ico" aria-hidden="true">👤</span> Người dùng</a>{% endif %}
       <a href="#alerts" data-admin-tab="alerts" class="nav-item"><span class="nav-bell-wrap" aria-hidden="true"><span class="nav-ico">🔔</span><span id="nav-alert-count" class="nav-count nav-bell-badge" hidden>0</span></span> Cảnh báo</a>
     </nav>
     <div class="sidebar-footer">
@@ -166,6 +167,12 @@
         </article>
       </section>
 
+      {% if admin_view %}
+      <section id="users" data-admin-panel="users" class="page-section">
+        <div class="section-title"><div><div class="eyebrow">TÀI KHOẢN APP</div><h2>Người dùng</h2><p>Tài khoản đăng ký bằng số điện thoại để nhận cảnh báo qua Telegram/Zalo. Số điện thoại hiện dạng che; bấm "Xem số" khi cần. Mật khẩu tạm chỉ hiện một lần.</p></div><button id="users-refresh" class="btn" type="button">↻ Tải lại</button></div>
+        <article class="panel"><p id="users-message" class="muted" role="status"></p><div class="table-responsive"><table class="table device-table align-middle mb-0"><thead><tr><th scope="col">Số điện thoại</th><th scope="col">Ngày tạo</th><th scope="col">Telegram</th><th scope="col">Zalo</th><th scope="col">Trạng thái</th><th scope="col"><span class="visually-hidden">Thao tác</span></th></tr></thead><tbody id="user-rows"><tr><td colspan="6" class="empty-cell">Đang tải danh sách người dùng…</td></tr></tbody></table></div></article>
+      </section>
+      {% endif %}
       <section id="alerts" data-admin-panel="alerts" class="page-section">
         <div class="section-title"><div><div class="eyebrow">THEO DÕI TRỰC TIẾP</div><h2>Danh sách cảnh báo</h2><p>Các bản đo vượt ngưỡng tại điểm đo đang chọn, tự động cập nhật trực tiếp qua SSE.</p></div><span class="threshold-note">{% for band in heat_scale.levels if band["from"] and band["from"] >= heat_scale.alert_min %}{{ band.label }} từ {{ band["from"]|round|int }}°C{% if not loop.last %} · {% endif %}{% endfor %}<br>Thang {{ heat_scale.source }}</span></div>
         <article class="panel">

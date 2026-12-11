@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/app_strings.dart';
+import '../services/account_session.dart';
 import '../services/api_service.dart';
 import '../services/background_alerts.dart';
-import '../services/notify_links.dart';
 import '../services/wake_word.dart';
 import '../theme/app_theme.dart';
+import 'account_sheet.dart';
 import 'dashboard_widgets.dart';
 import 'notify_consent.dart';
 
@@ -16,6 +17,7 @@ class SettingsPanel extends StatefulWidget {
     required this.serverUrl,
     required this.onOpenServerSettings,
     this.api,
+    this.account,
     this.wakeWord,
     this.onWakeWordChanged,
     this.wakeState,
@@ -28,8 +30,10 @@ class SettingsPanel extends StatefulWidget {
   final String serverUrl;
   final VoidCallback onOpenServerSettings;
 
-  /// Có thì hiện thẻ nhận cảnh báo qua Telegram/Zalo.
+  /// Có (cùng [account]) thì hiện thẻ Tài khoản và thẻ nhận cảnh báo qua
+  /// Telegram/Zalo.
   final ApiService? api;
+  final AccountSession? account;
 
   /// Câu gọi "Xin chào trợ lý AI" đang bật hay tắt; null thì không hiện công
   /// tắc.
@@ -285,8 +289,15 @@ class _SettingsPanelState extends State<SettingsPanel> {
         ),
         const SizedBox(height: 14),
 
-        // 3. CẢNH BÁO QUA ZALO / TELEGRAM
-        if (widget.api != null) ...[
+        // 3. TÀI KHOẢN (chỉ cần cho cảnh báo qua Zalo / Telegram)
+        // 4. CẢNH BÁO QUA ZALO / TELEGRAM
+        if (widget.api != null && widget.account != null) ...[
+          Container(
+            decoration: elevatedCardDecoration(hw, radius: 22),
+            padding: const EdgeInsets.all(18),
+            child: AccountCard(api: widget.api!, session: widget.account!),
+          ),
+          const SizedBox(height: 14),
           Container(
             decoration: elevatedCardDecoration(hw, radius: 22),
             padding: const EdgeInsets.all(18),
@@ -294,13 +305,13 @@ class _SettingsPanelState extends State<SettingsPanel> {
               // Đổi máy chủ thì tải lại trạng thái kết nối.
               key: ValueKey(widget.api!.baseUrl),
               api: widget.api!,
-              clientId: NotifyPrefs.clientId,
+              session: widget.account!,
             ),
           ),
           const SizedBox(height: 14),
         ],
 
-        // 4. PHIÊN BẢN ỨNG DỤNG
+        // 5. PHIÊN BẢN ỨNG DỤNG
         Container(
           decoration: elevatedCardDecoration(hw, radius: 22),
           padding: const EdgeInsets.all(18),
