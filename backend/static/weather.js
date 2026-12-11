@@ -41,12 +41,15 @@ window.HeatWatchWeather = (() => {
     return slots;
   }
 
+  // Thang NOAA do máy chủ gửi (window.HEATWATCH_SCALE từ backend/heat_levels.py).
   function heatWarning(hi) {
     const n = numeric(hi);
-    if (n === null) return { level: "normal", label: "Chưa rõ" };
-    if (n >= 38) return { level: "danger", label: "Nguy hiểm" };
-    if (n >= 32) return { level: "caution", label: "Cảnh báo" };
-    return { level: "normal", label: "An toàn" };
+    const levels = (window.HEATWATCH_SCALE || {}).levels || [];
+    if (n === null || !levels.length) return { level: "normal", label: "Chưa rõ" };
+    let band = levels[0];
+    for (const item of levels) if (item.from !== null && n >= item.from) band = item;
+    const css = { safe: "normal", caution: "caution", extreme_caution: "caution", danger: "danger", extreme_danger: "danger" };
+    return { level: css[band.code] || "normal", label: band.label };
   }
 
   function renderForecastDetail(item) {
@@ -170,8 +173,9 @@ window.HeatWatchWeather = (() => {
     $("weather-icon").textContent = symbols[current.icon] || symbols.unknown;
     $("weather-description").textContent = current.description;
     $("weather-humidity").textContent = measure(current.humidity, "%");
-    $("weather-rain-label").textContent = "Khả năng mưa";
-    $("weather-rain").textContent = measure(current.rain_probability, "%");
+    // Cảm biến mưa của trạm chỉ báo có hay không có mưa tại trạm.
+    $("weather-rain-label").textContent = "Mưa tại trạm";
+    $("weather-rain").textContent = current.rain_detected === true ? "Có mưa" : current.rain_detected === false ? "Không mưa" : "—";
     $("weather-time").textContent = "Cập nhật lúc " + timeLabel(current.time);
     $("weather-current").hidden = false;
     $("weather-status").hidden = true;

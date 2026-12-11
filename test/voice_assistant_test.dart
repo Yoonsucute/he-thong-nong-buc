@@ -132,12 +132,10 @@ Map<String, Object?> routePlan() => {
       'id': 'route-1',
       'distance_km': 5,
       'duration_seconds': 600,
-      'weather_complete': true,
       'heat_complete': true,
       'max_heat_index': 39,
       'heat_risk': 'high',
-      'max_rain_probability': 42,
-      'heat_source_percent': {'esp32': 100, 'lstm': 0, 'open_meteo': 0},
+      'heat_source_percent': {'esp32': 100, 'lstm': 0, 'simulated': 0},
       'geometry': [
         [10.76, 106.68],
         [10.77, 106.69],
@@ -174,12 +172,10 @@ Map<String, Object?> navRoute(String id, {double east = 0}) => {
   'id': id,
   'distance_km': 1.2,
   'duration_seconds': 360,
-  'weather_complete': true,
   'heat_complete': true,
   'max_heat_index': 37,
   'heat_risk': 'moderate',
-  'max_rain_probability': 30,
-  'heat_source_percent': {'esp32': 100, 'lstm': 0, 'open_meteo': 0},
+  'heat_source_percent': {'esp32': 100, 'lstm': 0, 'simulated': 0},
   'geometry': [
     for (var i = 0; i <= 6; i++)
       [at(i * 100, east).latitude, at(i * 100, east).longitude],
@@ -311,6 +307,8 @@ Future<DashboardRun> runOnDashboard(
   bool holdSpeech = false,
   bool micWorks = true,
   bool wakeWord = false,
+  Map<String, Object?>? weather,
+  bool noStationNearby = false,
 }) async {
   fixtures.phoneSize(tester, Size(width, 844));
   final requests = <Uri>[];
@@ -328,7 +326,14 @@ Future<DashboardRun> runOnDashboard(
         case '/api/alerts':
           return fixtures.respond([]);
         case '/api/weather':
-          return fixtures.respond(fixtures.mockWeather());
+          if (noStationNearby) {
+            return fixtures.respond({
+              'error': 'Chưa có trạm đo đang hoạt động trong bán kính 3 km.',
+              'code': 'weather_unavailable',
+              'radius_km': 3,
+            }, 503);
+          }
+          return fixtures.respond(weather ?? fixtures.mockWeather());
         case '/api/sensor/forecast':
           return fixtures.respond(fixtures.mockForecast('ESP32_01'));
         case '/api/rain-route/geocode':
@@ -1246,7 +1251,7 @@ void main() {
       expect(run.voice.spoken[1], 'Đang tìm đường.');
       expect(
         run.voice.spoken[2],
-        'Tìm được tuyến 5,0 km, khoảng 10 phút. Khả năng mưa cao nhất 42%. '
+        'Tìm được tuyến 5,0 km, khoảng 10 phút. '
         'Bạn muốn bắt đầu dẫn đường không?',
       );
       // Hỏi ở khung nhỏ rồi nghe câu trả lời luôn (người dùng chưa nói gì),
@@ -3146,12 +3151,56 @@ void main() {
       );
       final said = run.voice.log.where((l) => l.contains('độ ẩm'));
       expect(said, isNotEmpty);
-      expect(said.last, contains('Khả năng mưa 42%'));
-      // Hỏi lúc nào lấy số lúc đó: máy chủ không dùng số đã lưu, câu đọc
-      // nói rõ giờ của số liệu.
+      expect(said.last, isNot(contains('Khả năng mưa')));
+      // Máy chủ đọc số đo trạm trong MySQL (không có số lưu tạm để làm mới),
+      // nên app không gửi `fresh`; câu đọc nói rõ giờ của số liệu.
       final asked = run.requests.lastWhere((u) => u.path == '/api/weather');
-      expect(asked.queryParameters['fresh'], '1');
+      expect(asked.queryParameters.containsKey('fresh'), isFalse);
       expect(said.last, contains('Số liệu lúc'));
+    });
+
+    testWidgets('weather for a place without a station says so', (
+      tester,
+    ) async {
+      // D: Đà Lạt không có trạm trong 3 km: nói rõ, không đọc số của nơi khác.
+      final run = await runOnDashboard(
+        tester,
+        [
+          command(
+            'weather_at',
+            place: 'Đà Lạt',
+            reply: 'Đang xem thời tiết ở Đà Lạt.',
+          ),
+        ],
+        say: ['thời tiết ở Đà Lạt'],
+        noStationNearby: true,
+      );
+      expect(
+        run.voice.log,
+        contains('nói: Chưa có trạm đo gần Đà Lạt.'),
+        reason: '${run.voice.log}',
+      );
+      expect(run.voice.log.where((l) => l.contains('độ ẩm')), isEmpty);
+    });
+
+    testWidgets('weather from a simulated station is said to be simulated', (
+      tester,
+    ) async {
+      // Xa trạm thật của app (>3 km): số liệu lấy từ máy chủ, là trạm mô phỏng.
+      mockLocation(tester, const LatLng(10.98, 106.65));
+      final run = await runOnDashboard(
+        tester,
+        [command('weather_at', reply: 'Đang xem thời tiết ở chỗ bạn.')],
+        say: ['thời tiết thế nào'],
+        weather: {
+          ...fixtures.mockWeather(),
+          'source': 'simulated',
+          'simulated': true,
+        },
+      );
+      final said = run.voice.log.where((l) => l.contains('độ ẩm'));
+      expect(said, isNotEmpty, reason: '${run.voice.log}');
+      expect(said.last, contains('theo trạm mô phỏng'));
     });
 
     test('weather speech has temperature, rain and advice', () {
@@ -3160,13 +3209,18 @@ void main() {
           place: 'Huế',
           temperature: 30.1,
           humidity: 70,
-          heatIndex: 39,
-          rainChance: 60,
+          heatIndex: 43,
+          rainDetected: true,
           description: 'Mây rải rác',
         ),
-        'Ở Huế bây giờ mây rải rác, 30 độ, độ ẩm 70%, chỉ số nóng bức 39 độ. '
-        'Khả năng mưa 60%. Nóng nguy hiểm, hạn chế ra ngoài buổi trưa. '
+        'Ở Huế bây giờ mây rải rác, 30 độ, độ ẩm 70%, chỉ số nóng bức 43 độ. '
+        'Trạm đang ghi nhận có mưa. Nóng nguy hiểm, hạn chế ra ngoài buổi trưa. '
         'Nhớ mang áo mưa.',
+      );
+      expect(
+        weatherSpeech(temperature: 25, rainDetected: true, english: true),
+        "Where you are it's 25 degrees now. The station is seeing rain. "
+        'Bring a raincoat.',
       );
       expect(
         weatherSpeech(temperature: 25, humidity: 80, english: true),

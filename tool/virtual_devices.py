@@ -2,7 +2,7 @@
 
 Trạm ảo (mã ESP32_11..ESP32_18) rải không đều, cách ~450 m tới 1,2 km quanh
 trạm thật được cập nhật gần nhất (ví dụ ESP32_01) và đi theo khi trạm thật đổi chỗ. Số đo
-bám theo trạm thật khi trạm thật đang bật (tắt thì theo Open-Meteo); có đủ khối phần cứng (SHT31, OLED, SIM 4G, GPS, mưa,
+bám theo trạm thật; trạm thật tắt (không có số đo trong 2 phút) thì ngừng gửi. Có đủ khối phần cứng (SHT31, OLED, SIM 4G, GPS, mưa,
 bụi). Bản tin đi qua đúng hàm nhận MQTT của backend rồi ghi vào MySQL; không
 gửi Telegram/Zalo.
 
@@ -41,7 +41,7 @@ def main():
     parser.add_argument("--interval", type=int, default=30, help="giây giữa 2 lượt gửi (mặc định 30, 5–100)")
     parser.add_argument("--radius", type=float, default=1200, help="khoảng cách xa nhất tới trạm thật, mét (mặc định 1200)")
     parser.add_argument("--around", metavar="DEVICE_ID", help="mã trạm thật làm tâm (mặc định: trạm thật mới nhất)")
-    parser.add_argument("--center", type=parse_center, metavar="LAT,LON", help="đặt tâm cố định thay vì theo trạm thật")
+    parser.add_argument("--center", type=parse_center, metavar="LAT,LON", help="đặt trạm quanh tâm cố định (số đo vẫn theo trạm thật)")
     parser.add_argument("--once", action="store_true", help="gửi 1 lượt rồi thoát")
     parser.add_argument("--off", action="store_true", help="ẩn các trạm ảo khỏi bản đồ")
     parser.add_argument("--purge", action="store_true", help="xóa hẳn trạm ảo và số đo của chúng")
@@ -80,14 +80,14 @@ def main():
             if fleet.source == "duplicate":
                 print(stamp, "Flask (VIRTUAL_DEVICES=1) hoặc tool khác đang gửi trạm ảo; bỏ lượt này để không ghi trùng."
                       " Tắt bớt một nơi.", flush=True)
+            elif fleet.source == "real_off":
+                print(stamp, "trạm thật không có số đo mới trong 2 phút; trạm mô phỏng tạm dừng.", flush=True)
             elif anchor is None:
-                print(stamp, "chưa có trạm thật nào có vị trí GPS; dùng --center LAT,LON", flush=True)
+                print(stamp, "chưa có trạm thật nào có vị trí GPS; bật trạm thật trước.", flush=True)
             else:
-                where = f"quanh {anchor[0]}" if anchor[0] else "quanh tâm cố định"
-                source = {"real_device": "trạm thật", "open_meteo": "Open-Meteo (trạm thật đang tắt)"}.get(
-                    fleet.source, "giá trị mặc định (trạm thật tắt, Open-Meteo lỗi)")
+                where = "quanh tâm cố định" if args.center else f"quanh {anchor[0]}"
                 print(stamp, f"đã gửi 1 lượt {where} ({anchor[1]:.6f}, {anchor[2]:.6f}), xa nhất {args.radius:g} m;"
-                      f" nhiệt độ/độ ẩm theo {source}", flush=True)
+                      f" nhiệt độ/độ ẩm theo trạm thật {anchor[0]}", flush=True)
             if args.once:
                 break
             time.sleep(args.interval)

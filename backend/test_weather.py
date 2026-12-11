@@ -1,5 +1,6 @@
 """Tests for station-only /api/weather and /api/environment endpoints (no Open-Meteo)."""
 from datetime import datetime, timezone
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -7,10 +8,11 @@ from .app import app
 
 
 class WeatherApiTests(unittest.TestCase):
-    def sample_station(self, lat=11.02, lon=106.65, online=True, rain=False, dust=18.5):
+    def sample_station(self, lat=11.02, lon=106.65, online=True, rain=False, dust=18.5, device_id="ESP32_01",
+                       temperature=31.4):
         stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
         return {
-            "device_id": "ESP32_01",
+            "device_id": device_id,
             "name": "Trạm Phú Hòa",
             "enabled": True,
             "is_online": online,
@@ -18,7 +20,7 @@ class WeatherApiTests(unittest.TestCase):
             "longitude": lon,
             "latest": {
                 "created_at": stamp,
-                "temperature": 31.4,
+                "temperature": temperature,
                 "humidity": 66.0,
                 "heat_index": 36.2,
                 "rain_detected": rain,
@@ -36,6 +38,14 @@ class WeatherApiTests(unittest.TestCase):
         self.assertEqual(data["current"]["temperature"], 31.4)
         self.assertEqual(data["current"]["humidity"], 66.0)
         self.assertEqual(data["hourly"], [])
+
+    def test_weather_reports_station_rain_not_a_rain_chance(self):
+        # Trạm chỉ đo có mưa hay không: không có "khả năng mưa" nào để trả.
+        station = self.sample_station(rain=True)
+        with patch.dict(app.extensions, route_heat=(lambda: [station], lambda s: [])):
+            current = app.test_client().get("/api/weather?point=11.021,106.651").get_json()["current"]
+        self.assertIs(current["rain_detected"], True)
+        self.assertNotIn("rain_probability", current)
 
     def test_weather_returns_503_when_no_station_is_nearby(self):
         with patch.dict(app.extensions, route_heat=(lambda: [], lambda s: [])):
@@ -70,6 +80,42 @@ class WeatherApiTests(unittest.TestCase):
             self.assertEqual(data["air_quality"]["level"], level)
             dust_advice = any("bụi" in item.lower() for item in data["advisory"]["recommendations"])
             self.assertEqual(dust_advice, calibrated)
+
+    def get(self, path, stations):
+        with patch.dict(app.extensions, route_heat=(lambda: stations, lambda s: [])):
+            return app.test_client().get(path)
+
+    def test_real_station_wins_over_a_nearer_simulated_one(self):
+        real = self.sample_station(lat=11.035, temperature=31.4)          # ~1,7 km
+        simulated = self.sample_station(device_id="ESP32_12", temperature=35.0)  # ngay tại điểm hỏi
+        for path in ("/api/weather?point=11.02,106.65", "/api/environment?point=11.02,106.65"):
+            with self.subTest(path=path):
+                data = self.get(path, [simulated, real]).get_json()
+                self.assertIs(data["simulated"], False)
+                self.assertEqual(data["source"], "ESP32")
+                self.assertEqual(data["station_id"], "ESP32_01")
+
+    def test_simulated_only_answer_is_flagged(self):
+        simulated = self.sample_station(device_id="ESP32_12", rain=True)
+        weather = self.get("/api/weather?point=11.02,106.65", [simulated]).get_json()
+        self.assertIs(weather["simulated"], True)
+        self.assertEqual(weather["source"], "simulated")
+        self.assertIn("theo trạm mô phỏng", weather["current"]["description"])
+        env = self.get("/api/environment?point=11.02,106.65", [simulated]).get_json()
+        self.assertIs(env["simulated"], True)
+        self.assertEqual(env["source"], "simulated")
+        self.assertEqual(env["rain_source"], "simulated")
+
+    def test_station_radius_is_3_km_like_the_app(self):
+        from . import weather as weather_module
+        self.assertEqual(weather_module.SENSOR_RADIUS_KM, 3.0)
+        far = self.sample_station(lat=11.02 + 4 / 111)  # ~4 km
+        response = self.get("/api/weather?point=11.02,106.65", [far])
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.get_json()["radius_km"], 3.0)
+        app_source = (Path(__file__).resolve().parent.parent / "lib" / "widgets" / "weather_panel.dart").read_text(
+            encoding="utf-8")
+        self.assertIn("kWeatherStationRadiusMeters = 3000", app_source)
 
 
 if __name__ == "__main__":

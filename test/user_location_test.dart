@@ -123,15 +123,13 @@ void main() {
                 'id': 'route-1',
                 'distance_km': 5,
                 'duration_seconds': 600,
-                'weather_complete': true,
                 'heat_complete': true,
                 'max_heat_index': 39,
-                'heat_risk': 'high',
-                'max_rain_probability': 42,
+                'heat_risk': 'moderate', // 39 °C: Rất thận trọng (NOAA)
                 'heat_source_percent': {
                   'esp32': 100,
                   'lstm': 0,
-                  'open_meteo': 0,
+                  'simulated': 0,
                 },
                 'geometry': [
                   [10.78, 106.7],
@@ -174,7 +172,7 @@ void main() {
           ),
         ),
       );
-      await tester.tap(find.text('Tìm đường tránh nóng bức và hạn chế mưa'));
+      await tester.tap(find.text('Tìm đường tránh nóng'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Dùng vị trí của tôi'));
       await tester.pumpAndSettle();
@@ -198,15 +196,13 @@ void main() {
       expect(requests.single.queryParameters.containsKey('accuracy'), isFalse);
       expect(find.text('Tuyến phù hợp nhất'), findsOneWidget);
       expect(find.text('Tuyến ngắn nhất'), findsOneWidget);
-      expect(find.text('Tuyến ít nguy cơ nóng bức và mưa'), findsOneWidget);
+      expect(find.text('Tuyến ít nóng bức nhất'), findsOneWidget);
       expect(
-        find.textContaining('Nóng bức Cao · Đỉnh 39.0 °C'),
+        find.textContaining('Nóng bức Rất thận trọng · Đỉnh 39.0 °C'),
         findsNWidgets(3),
       );
-      expect(
-        find.textContaining('Xác suất mưa cao nhất 42%'),
-        findsNWidgets(3),
-      );
+      // Tuyến chỉ xếp theo nóng bức: không có "xác suất mưa".
+      expect(find.textContaining('Xác suất mưa'), findsNothing);
       final sources = find.text('Nguồn dữ liệu từng đoạn của tuyến đang chọn');
       await tester.ensureVisible(sources);
       await tester.tap(sources);
@@ -235,7 +231,7 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('Tìm đường tránh nóng bức và hạn chế mưa'));
+    await tester.tap(find.text('Tìm đường tránh nóng'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Dùng vị trí của tôi'));
     await tester.enterText(
@@ -284,7 +280,7 @@ void main() {
           ),
         ),
       );
-      await tester.tap(find.text('Tìm đường tránh nóng bức và hạn chế mưa'));
+      await tester.tap(find.text('Tìm đường tránh nóng'));
       await tester.pumpAndSettle();
       final start = find.byKey(const ValueKey('route-start'));
       String value() => tester.widget<TextField>(start).controller!.text;

@@ -3,10 +3,11 @@
 Dùng để thử bản đồ, cảnh báo và chỉ đường khi mới có 1 trạm thật. 8 trạm ảo
 rải không đều quanh trạm thật, cách từ ~450 m tới 1,2 km (mặc định trạm thật
 được cập nhật gần nhất, ví dụ ESP32_01), và đi theo khi trạm thật đổi vị trí.
-Khi trạm thật đang bật (có số đo trong 2 phút), nhiệt độ và độ ẩm của trạm ảo
-bám theo trạm thật, chỉ lệch nhẹ. Khi trạm thật tắt thì lấy Open-Meteo tại vị
-trí từng trạm ảo (cache 10 phút). Mưa: lấy của trạm thật nếu cảm biến
-mưa hoạt động, không thì lấy Open-Meteo. (Trạm không còn cảm biến UV.)
+Trạm ảo chỉ chạy khi trạm thật đang bật (có số đo trong 2 phút): nhiệt độ, độ ẩm
+và mưa bám theo trạm thật, chỉ lệch nhẹ. Trạm thật tắt thì trạm ảo ngừng gửi
+(không lấy nguồn ngoài, không dùng giá trị mặc định), nên không bao giờ có số
+liệu mô phỏng "chạy một mình". Cảm biến mưa của trạm thật không báo thì coi là
+không mưa. (Trạm không còn cảm biến UV.)
 
 Hai cách chạy:
 - Cùng máy chủ Flask: đặt VIRTUAL_DEVICES=1 trong backend/.env.
@@ -20,11 +21,6 @@ import math
 import random
 from types import SimpleNamespace
 
-try:
-    from .rain_routes import RouteError, http_json
-except ImportError:
-    from rain_routes import RouteError, http_json
-
 # Mã giống thiết bị thật nhưng chừa ESP32_02..10 cho mạch thật làm thêm sau này.
 VIRTUAL_IDS = tuple(f"ESP32_{number}" for number in range(11, 19))
 LEGACY_PREFIX = "VIRTUAL_"  # trạm ảo đời đầu đặt rải khắp TP.HCM
@@ -32,8 +28,6 @@ DEFAULT_RADIUS_M = 1200.0  # khoảng cách xa nhất tới trạm thật
 DEFAULT_INTERVAL_S = 30
 EARTH_M_PER_DEG = 111_320.0
 
-OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
-OPEN_METEO_TTL_S = 600  # Open-Meteo cập nhật 15 phút/lần; không gọi lại mỗi 30 giây
 REAL_DEVICE_MAX_AGE_S = 120  # trạm thật coi là "đang bật" nếu có số đo trong 2 phút
 # Chênh lệch nhỏ cố định từng trạm so với trạm thật (°C, %): chỗ nắng hơn, chỗ râm hơn.
 OFFSETS = [(-0.4, 1.5), (0.3, -1.0), (0.5, -2.0), (-0.2, 0.5),
@@ -120,43 +114,6 @@ def latest_conditions(api, device_id, max_age_s=REAL_DEVICE_MAX_AGE_S):
     }
 
 
-def open_meteo_conditions(api, points):
-    """Số đo Open-Meteo hiện tại cho từng điểm (1 lần gọi cho mọi điểm), hoặc None nếu lỗi.
-
-    Mỗi phần tử: {"temperature", "humidity", "raining"}.
-    """
-    if not points:
-        return []
-    params = {
-        "latitude": ",".join(f"{lat:.3f}" for lat, _ in points),
-        "longitude": ",".join(f"{lon:.3f}" for _, lon in points),
-        "current": "temperature_2m,relative_humidity_2m,precipitation",
-        "timezone": "auto",
-    }
-    try:
-        with api.app.app_context():
-            url = api.app.config.get("OPEN_METEO_URL", OPEN_METEO_URL)
-            data = http_json(url, params=params, provider="conditions", ttl=OPEN_METEO_TTL_S)
-        rows = data if isinstance(data, list) else [data]
-        if len(rows) != len(points):
-            return None
-        result = []
-        for row in rows:
-            current = row["current"]
-            temperature = float(current["temperature_2m"])
-            humidity = float(current["relative_humidity_2m"])
-            if not (-40 <= temperature <= 60 and 0 <= humidity <= 100):
-                return None
-            result.append({
-                "temperature": temperature,
-                "humidity": humidity,
-                "raining": float(current.get("precipitation") or 0) > 0.1,
-            })
-        return result
-    except (RouteError, KeyError, TypeError, ValueError, AttributeError):
-        return None
-
-
 SENDER_LOCK_NAME = "heatwatch_virtual_devices"
 
 
@@ -226,8 +183,8 @@ class VirtualFleet:
         }
         self.last_round = None
         self.lock = SenderLock()
-        # "real_device", "open_meteo", "default" của lượt gửi gần nhất, hoặc "duplicate"
-        # khi bỏ lượt vì nơi khác (Flask khác / tool) đang gửi trạm ảo.
+        # "real_device" khi lượt gần nhất đã gửi, "real_off" khi bỏ lượt vì trạm thật tắt,
+        # "duplicate" khi bỏ lượt vì nơi khác (Flask khác / tool) đang gửi trạm ảo.
         self.source = None
 
     def payload(self, device_id, lat, lon, conditions, interval):
@@ -281,29 +238,21 @@ class VirtualFleet:
         }
 
     def conditions(self, api, anchor_id, points):
-        """Số đo nguồn cho từng trạm ảo; ghi nguồn đã dùng vào self.source."""
+        """Số đo cho từng trạm ảo theo trạm thật, hoặc None khi trạm thật tắt (không gửi)."""
         real = latest_conditions(api, anchor_id)
-        weather = open_meteo_conditions(api, points)
-        if real is not None:
-            # Trạm thật đang bật: bám theo trạm thật, lệch nhẹ từng trạm.
-            self.source = "real_device"
-            result = []
-            for index in range(len(points)):
-                dt, dh = OFFSETS[index % len(OFFSETS)]
-                fallback = weather[index] if weather else {}
-                result.append({
-                    "temperature": real["temperature"] + dt,
-                    "humidity": real["humidity"] + dh,
-                    "raining": real["raining"] if real["raining"] is not None else fallback.get("raining", False),
-                })
-            return result
-        if weather is not None:
-            self.source = "open_meteo"
-            return weather
-        # Không có trạm thật đang bật và Open-Meteo lỗi: giá trị mặc định để trạm không offline.
-        self.source = "default"
-        return [{"temperature": 31.0 + dt, "humidity": 70.0 + dh, "raining": False}
-                for dt, dh in (OFFSETS[index % len(OFFSETS)] for index in range(len(points)))]
+        if real is None:
+            self.source = "real_off"
+            return None
+        self.source = "real_device"
+        result = []
+        for index in range(len(points)):
+            dt, dh = OFFSETS[index % len(OFFSETS)]
+            result.append({
+                "temperature": real["temperature"] + dt,
+                "humidity": real["humidity"] + dh,
+                "raining": bool(real["raining"]),
+            })
+        return result
 
     @staticmethod
     def heat_index(temperature, humidity):
@@ -318,17 +267,20 @@ class VirtualFleet:
         if not self.lock.held(api):
             self.source = "duplicate"
             return None
+        previous = self.last_round[0] if self.last_round else None
+        anchor = find_anchor(api, self.anchor_id, prefer=previous)
+        if anchor is None:
+            self.last_round = None
+            return None
         if self.center:
-            anchor = (None, *self.center)
-        else:
-            previous = self.last_round[0] if self.last_round else None
-            anchor = find_anchor(api, self.anchor_id, prefer=previous)
-            if anchor is None:
-                self.last_round = None
-                return None
+            # --center chỉ đổi chỗ đặt trạm; số đo vẫn bám trạm thật.
+            anchor = (anchor[0], *self.center)
         anchor_id, lat, lon = anchor
         points = [station_position(lat, lon, index, self.radius_m) for index in range(len(VIRTUAL_IDS))]
         conditions = self.conditions(api, anchor_id, points)
+        if conditions is None:
+            self.last_round = None
+            return None
         for device_id, (point_lat, point_lon), condition in zip(VIRTUAL_IDS, points, conditions):
             message = self.payload(device_id, point_lat, point_lon, condition, interval)
             api.on_message(None, None, SimpleNamespace(payload=json.dumps(message).encode("utf-8")))
@@ -371,7 +323,7 @@ def run_forever(api, stop_event, interval=DEFAULT_INTERVAL_S, radius_m=DEFAULT_R
                 anchor_id=None, center=None, logger=None):
     """Vòng lặp chạy trong luồng nền của Flask cho tới khi stop_event được bật."""
     fleet = VirtualFleet(radius_m=radius_m, anchor_id=anchor_id, center=center)
-    warned = None  # cảnh báo đang treo: "no_anchor" / "duplicate", chỉ ghi log 1 lần
+    warned = None  # trạng thái đang treo: "no_anchor" / "duplicate" / "real_off", chỉ ghi log 1 lần
     error_since = None  # lúc bắt đầu chuỗi lỗi liên tiếp (vd. MySQL tắt)
     last_error_log = None
     legacy_hidden = False
@@ -381,11 +333,14 @@ def run_forever(api, stop_event, interval=DEFAULT_INTERVAL_S, radius_m=DEFAULT_R
                 hide_legacy(api)
                 legacy_hidden = True
             anchor = fleet.send_round(api, interval)
-            state = "duplicate" if fleet.source == "duplicate" else ("no_anchor" if anchor is None else None)
+            state = (fleet.source if fleet.source in ("duplicate", "real_off") and anchor is None
+                     else "no_anchor" if anchor is None else None)
             if state != warned and logger:
                 if state == "duplicate":
                     logger.warning("Thiết bị ảo: nơi khác đang gửi trạm ảo (Flask khác hoặc tool/virtual_devices.py); "
                                    "tạm dừng để không ghi trùng số đo.")
+                elif state == "real_off":
+                    logger.info("Thiết bị ảo: trạm thật không có số đo mới trong 2 phút; tạm dừng trạm mô phỏng.")
                 elif state == "no_anchor":
                     logger.warning("Thiết bị ảo: chưa có trạm thật nào có vị trí GPS để đặt trạm ảo xung quanh.")
                 elif warned == "duplicate":

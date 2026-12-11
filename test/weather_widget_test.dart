@@ -36,7 +36,10 @@ void main() {
         station(rain: true),
         english: false,
       );
-      expect((sky.icon, sky.description), ('rain', 'Đang mưa (trạm đo gần đó)'));
+      expect(
+        (sky.icon, sky.description),
+        ('rain', 'Đang mưa (trạm đo gần đó)'),
+      );
     });
 
     test('no station nearby: keep the model', () {
@@ -92,7 +95,7 @@ void main() {
               points.add(request.url.queryParameters['point']!);
               if (weatherFails) {
                 return fixtures.respond({
-                  'error': 'Open-Meteo chưa phản hồi',
+                  'error': 'Máy chủ chưa phản hồi',
                 }, 503);
               }
               final mock = fixtures.mockWeather();
@@ -126,7 +129,10 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('31.2 °C'), findsOneWidget);
-      expect(find.text('Khả năng mưa đến 15:00'), findsOneWidget);
+      // Trạm chỉ đo có mưa hay không: không hiện "khả năng mưa".
+      expect(find.text('Mưa tại trạm'), findsOneWidget);
+      expect(find.text('Không mưa'), findsOneWidget);
+      expect(find.textContaining('Khả năng mưa'), findsNothing);
       expect(find.text('Dự báo nóng bức 5 giờ tới'), findsOneWidget);
       expect(forecastStations, contains('ESP32_01'));
       expect(find.text('37.0°'), findsOneWidget);

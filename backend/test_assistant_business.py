@@ -15,7 +15,7 @@ except ImportError:  # chạy trong thư mục backend
     import voice_assistant as va
 
 NOW = datetime(2026, 12, 9, 13, 10, tzinfo=va.VIETNAM_TZ)
-ROUTE = {"destination": "chợ Bến Thành", "distance_km": 5.2, "duration_min": 18, "peak_rain": 42, "peak_heat": 36}
+ROUTE = {"destination": "chợ Bến Thành", "distance_km": 5.2, "duration_min": 18, "peak_heat": 36}
 NAV = {"active": True, "destination": "chợ Bến Thành", "remaining_km": 3.5, "remaining_min": 12,
        "next": "Rẽ phải", "next_m": 230, "rain_ahead": 62, "heat_ahead": 38, "off_route": False}
 STATIONS = [

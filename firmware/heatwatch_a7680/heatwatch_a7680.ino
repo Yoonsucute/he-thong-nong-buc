@@ -154,9 +154,13 @@ float calculateHeatIndex(float tempC, float rh) {
   return roundf(((hi_f - 32.0f) / 1.8f) * 10.0f) / 10.0f;
 }
 
+// Thang chi so nong buc NOAA / National Weather Service (doi sang do C).
+// Phai khop backend/heat_levels.py (backend/test_heat_levels.py kiem tra).
 String getWarning(float hi) {
-  if (hi >= 38.0f) return "CUC KY NGUY HIEM";
-  if (hi >= 32.0f) return "CANH BAO NONG";
+  if (hi >= 54.0f) return "CUC KY NGUY HIEM";
+  if (hi >= 41.0f) return "NGUY HIEM";
+  if (hi >= 32.0f) return "RAT THAN TRONG";
+  if (hi >= 27.0f) return "THAN TRONG";
   return "AN TOAN";
 }
 

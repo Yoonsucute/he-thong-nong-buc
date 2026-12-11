@@ -12,46 +12,52 @@ import 'package:http/testing.dart';
 
 void main() {
   group('buildForecastSlots (+1h .. +5h)', () {
-    test('returns 15:00..19:00 at 14:00 and advances to 16:00..20:00 at 15:00', () {
-      final at14 = buildForecastSlots(DateTime(2026, 12, 9, 14, 15));
-      expect(at14.map((s) => s.timeLabel).toList(), [
-        '15:00',
-        '16:00',
-        '17:00',
-        '18:00',
-        '19:00',
-      ]);
-      expect(at14.every((s) => !s.crossesMidnight), isTrue);
+    test(
+      'returns 15:00..19:00 at 14:00 and advances to 16:00..20:00 at 15:00',
+      () {
+        final at14 = buildForecastSlots(DateTime(2026, 12, 9, 14, 15));
+        expect(at14.map((s) => s.timeLabel).toList(), [
+          '15:00',
+          '16:00',
+          '17:00',
+          '18:00',
+          '19:00',
+        ]);
+        expect(at14.every((s) => !s.crossesMidnight), isTrue);
 
-      final at15 = buildForecastSlots(DateTime(2026, 12, 9, 15, 0));
-      expect(at15.map((s) => s.timeLabel).toList(), [
-        '16:00',
-        '17:00',
-        '18:00',
-        '19:00',
-        '20:00',
-      ]);
-    });
+        final at15 = buildForecastSlots(DateTime(2026, 12, 9, 15, 0));
+        expect(at15.map((s) => s.timeLabel).toList(), [
+          '16:00',
+          '17:00',
+          '18:00',
+          '19:00',
+          '20:00',
+        ]);
+      },
+    );
 
-    test('handles midnight rollover cleanly from 23:00 to 00:00..04:00 next day', () {
-      final at23 = buildForecastSlots(DateTime(2026, 12, 9, 23, 25));
-      expect(at23.map((s) => s.timeLabel).toList(), [
-        '00:00',
-        '01:00',
-        '02:00',
-        '03:00',
-        '04:00',
-      ]);
-      expect(at23.map((s) => s.hourKey).toList(), [
-        '2026-12-10T00',
-        '2026-12-10T01',
-        '2026-12-10T02',
-        '2026-12-10T03',
-        '2026-12-10T04',
-      ]);
-      expect(at23.every((s) => s.crossesMidnight), isTrue);
-      expect(at23.every((s) => s.dateLabel == '10/12'), isTrue);
-    });
+    test(
+      'handles midnight rollover cleanly from 23:00 to 00:00..04:00 next day',
+      () {
+        final at23 = buildForecastSlots(DateTime(2026, 12, 9, 23, 25));
+        expect(at23.map((s) => s.timeLabel).toList(), [
+          '00:00',
+          '01:00',
+          '02:00',
+          '03:00',
+          '04:00',
+        ]);
+        expect(at23.map((s) => s.hourKey).toList(), [
+          '2026-12-10T00',
+          '2026-12-10T01',
+          '2026-12-10T02',
+          '2026-12-10T03',
+          '2026-12-10T04',
+        ]);
+        expect(at23.every((s) => s.crossesMidnight), isTrue);
+        expect(at23.every((s) => s.dateLabel == '10/12'), isTrue);
+      },
+    );
   });
 
   group('WeatherPanel interactive 5-hour forecast selector', () {
@@ -99,14 +105,13 @@ void main() {
         if (path.endsWith('/api/weather')) {
           return http.Response(
             jsonEncode({
-              'source': 'Open-Meteo',
+              'source': 'ESP32',
               'current': {
                 'time': midnightMode
                     ? '2026-12-09T23:25+07:00'
                     : '2026-12-09T14:00+07:00',
                 'temperature': 28.0,
                 'humidity': 74.0,
-                'rain_probability': 10.0,
                 'icon': 'cloudy',
                 'description': 'Nhiều mây',
               },
@@ -116,7 +121,6 @@ void main() {
                   'time': '${hourlyTimes[i].substring(0, 16)}+07:00',
                   'temperature': temps[i],
                   'humidity': hums[i],
-                  'rain_probability': 10.0 + i * 5,
                   'icon': 'cloudy',
                   'description': 'Nhiều mây',
                 },
@@ -139,11 +143,7 @@ void main() {
       'device_id': 'ESP32_01',
       'name': 'Trạm 01',
       'is_online': true,
-      'location': {
-        'latitude': 10.98,
-        'longitude': 106.66,
-        'source': 'gps',
-      },
+      'location': {'latitude': 10.98, 'longitude': 106.66, 'source': 'gps'},
       'latest': {
         'temperature': 29.0,
         'humidity': 70.0,
@@ -181,11 +181,14 @@ void main() {
           expect(find.byKey(ValueKey('forecast-hour-$i')), findsOneWidget);
         }
 
-        // Default selection is +1h (15:00, HI 30.5 °C, An toàn); LSTM mode MUST NOT show Temperature/Humidity
+        // Default selection is +1h (15:00, HI 30.5 °C, Thận trọng theo thang NOAA); LSTM mode MUST NOT show Temperature/Humidity
         final detail = find.byKey(const ValueKey('forecast-selected-detail'));
         expect(detail, findsOneWidget);
         expect(
-          find.descendant(of: detail, matching: find.textContaining('15:00 (+1h)')),
+          find.descendant(
+            of: detail,
+            matching: find.textContaining('15:00 (+1h)'),
+          ),
           findsOneWidget,
         );
         expect(
@@ -201,15 +204,18 @@ void main() {
           findsNothing,
         );
         expect(
-          find.descendant(of: detail, matching: find.text('An toàn')),
+          find.descendant(of: detail, matching: find.text('Thận trọng')),
           findsOneWidget,
         );
 
-        // Tap +2h (16:00, HI 33.2 °C, Cảnh báo)
+        // Tap +2h (16:00, HI 33.2 °C, Rất thận trọng)
         await tester.tap(find.byKey(const ValueKey('forecast-hour-2')));
         await tester.pumpAndSettle();
         expect(
-          find.descendant(of: detail, matching: find.textContaining('16:00 (+2h)')),
+          find.descendant(
+            of: detail,
+            matching: find.textContaining('16:00 (+2h)'),
+          ),
           findsOneWidget,
         );
         expect(
@@ -217,15 +223,18 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.descendant(of: detail, matching: find.text('Cảnh báo')),
+          find.descendant(of: detail, matching: find.text('Rất thận trọng')),
           findsOneWidget,
         );
 
-        // Tap +4h (18:00, HI 39.1 °C, Nguy hiểm)
+        // Tap +4h (18:00, HI 39.1 °C, vẫn Rất thận trọng: Nguy hiểm từ 41 °C)
         await tester.tap(find.byKey(const ValueKey('forecast-hour-4')));
         await tester.pumpAndSettle();
         expect(
-          find.descendant(of: detail, matching: find.textContaining('18:00 (+4h)')),
+          find.descendant(
+            of: detail,
+            matching: find.textContaining('18:00 (+4h)'),
+          ),
           findsOneWidget,
         );
         expect(
@@ -233,7 +242,7 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.descendant(of: detail, matching: find.text('Nguy hiểm')),
+          find.descendant(of: detail, matching: find.text('Rất thận trọng')),
           findsOneWidget,
         );
 
@@ -241,7 +250,10 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('forecast-hour-5')));
         await tester.pumpAndSettle();
         expect(
-          find.descendant(of: detail, matching: find.textContaining('19:00 (+5h)')),
+          find.descendant(
+            of: detail,
+            matching: find.textContaining('19:00 (+5h)'),
+          ),
           findsOneWidget,
         );
         expect(

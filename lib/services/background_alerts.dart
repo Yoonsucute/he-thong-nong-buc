@@ -190,7 +190,11 @@ AlertDecision decideNotification({
   final newestByDevice = <String, Reading>{};
   for (final a in alerts) {
     final at = a.createdAt;
-    if (a.level < 1 || at == null || virtualIds.contains(a.deviceId)) continue;
+    if (a.level < kAlertLevel ||
+        at == null ||
+        virtualIds.contains(a.deviceId)) {
+      continue;
+    }
     final age = now.difference(at);
     if (age.isNegative && age.abs() > const Duration(minutes: 5)) continue;
     if (age > BackgroundAlerts.recentWindow) continue;
@@ -222,12 +226,14 @@ AlertDecision decideNotification({
   final others = ranked.length - 1;
   final String title, body;
   if (english) {
-    title = level >= 2 ? 'Dangerous heat' : 'Heat caution';
+    title = level >= kDangerLevel ? 'Dangerous heat' : 'Heat: extreme caution';
     body =
         '$name: heat index $hi °C'
         '${others > 0 ? ' · $others more station${others > 1 ? 's' : ''}' : ''}';
   } else {
-    title = level >= 2 ? 'Nóng bức nguy hiểm' : 'Cảnh báo nóng bức';
+    title = level >= kDangerLevel
+        ? 'Nóng bức nguy hiểm'
+        : 'Nóng bức: rất thận trọng';
     body =
         '$name: chỉ số nóng ${hi.replaceAll('.', ',')} °C'
         '${others > 0 ? ' · thêm $others trạm' : ''}';

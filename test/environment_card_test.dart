@@ -15,13 +15,10 @@ import 'widget_test.dart' as fixtures;
 /// - chế độ tiếng Anh còn nhãn và lời khuyên tiếng Việt;
 /// - chuyển tab giữ vị trí cuộn của tab cũ.
 Map<String, Object?> environment() => {
-  'source': 'open-meteo',
+  'source': 'ESP32',
   'temperature': 32.6,
   'humidity': 50,
   'heat_index': 35.5,
-  // Mô hình đo 0,25 mm mưa, nhưng cảm biến mưa của trạm thấy khô.
-  'rain_mm': 0.25,
-  'rain_probability': 88,
   'is_raining': false,
   'pm2_5': 15.2,
   // Giả lập cảm biến bụi đã hiệu chuẩn; trường hợp chưa hiệu chuẩn ở test riêng.
@@ -70,6 +67,12 @@ ApiService environmentApi({Map<String, Object?>? env}) => ApiService(
 );
 
 /// Thanh cuộn chính của tab đang mở (không phải bản đồ hay hàng chip).
+/// Chữ [text] trong ô mưa của thẻ Môi trường (thẻ thời tiết cũng có ô mưa).
+Finder inRainTile(String text) => find.descendant(
+  of: find.byKey(const ValueKey('env-rain-tile')),
+  matching: find.text(text),
+);
+
 Finder tabScroll(int tab) => find
     .descendant(
       of: find.byKey(ValueKey('tab-$tab')),
@@ -106,7 +109,8 @@ void main() {
         200,
         scrollable: tabScroll(0),
       );
-      expect(find.text('Không mưa'), findsOneWidget);
+      expect(inRainTile('Không mưa'), findsOneWidget);
+      expect(inRainTile('Cảm biến mưa'), findsOneWidget);
       expect(find.text('Có mưa'), findsNothing);
       expect(find.textContaining('đo tại Trạm 13'), findsOneWidget);
       expect(find.textContaining('ESP32'), findsNothing);
@@ -115,6 +119,41 @@ void main() {
       expect(find.text('Bụi và mưa tại khu vực'), findsOneWidget);
     },
   );
+
+  testWidgets('no station rain reading: a dash, never "dry" or a chance', (
+    tester,
+  ) async {
+    final env = environment()
+      ..['rain_source'] = 'none'
+      ..['is_raining'] = null
+      ..remove('sensor');
+    await openApp(tester, env: env);
+    await tester.scrollUntilVisible(
+      find.text('MƯA TẠI TRẠM'),
+      200,
+      scrollable: tabScroll(0),
+    );
+    expect(inRainTile('Chưa có số đo'), findsOneWidget);
+    expect(inRainTile('—'), findsOneWidget);
+    expect(inRainTile('Không mưa'), findsNothing);
+    for (final wrong in ['Trời khô ráo', 'Xác suất']) {
+      expect(find.textContaining(wrong), findsNothing, reason: wrong);
+    }
+  });
+
+  testWidgets('rain from a simulated station is labelled simulated', (
+    tester,
+  ) async {
+    final env = environment()..['rain_source'] = 'simulated';
+    await openApp(tester, env: env);
+    await tester.scrollUntilVisible(
+      find.text('MƯA TẠI TRẠM'),
+      200,
+      scrollable: tabScroll(0),
+    );
+    expect(inRainTile('Trạm mô phỏng'), findsOneWidget);
+    expect(find.textContaining('trạm mô phỏng'), findsOneWidget);
+  });
 
   testWidgets('uncalibrated dust is reference only, never an air rating', (
     tester,
@@ -159,8 +198,8 @@ void main() {
     expect(find.textContaining('chống nắng'), findsNothing);
     expect(find.textContaining('UV'), findsNothing);
     expect(find.text('Moderate PM2.5'), findsOneWidget);
-    expect(find.textContaining('Hot weather (HI 35.5 °C)'), findsOneWidget);
-    expect(find.text('No rain'), findsOneWidget);
+    expect(find.textContaining('Extreme Caution (HI 35.5 °C)'), findsOneWidget);
+    expect(inRainTile('No rain'), findsOneWidget);
   });
 
   test('English advice follows the server levels', () {
@@ -171,7 +210,7 @@ void main() {
       raining: true,
     );
     expect(advice, hasLength(3));
-    expect(advice[0], startsWith('Dangerous heat (HI 39.0 °C)'));
+    expect(advice[0], startsWith('Extreme Caution (HI 39.0 °C)'));
     expect(advice[1], startsWith('Unhealthy PM2.5 (60.0 µg/m³)'));
     expect(advice[2], startsWith('Rain'));
     expect(advice.join(' '), isNot(contains('UV')));

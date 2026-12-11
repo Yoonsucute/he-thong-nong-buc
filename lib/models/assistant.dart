@@ -54,7 +54,7 @@ class AssistantCommand {
   /// giờ chiều", "30 phút nữa"); 0 = đi ngay. Tối đa [maxDepartMinutes].
   final int departMinutes;
 
-  /// Dự báo mưa, nóng (LSTM) chỉ có cho 5 giờ tới.
+  /// Dự báo chỉ số nóng bức (LSTM) chỉ có cho 5 giờ tới.
   static const maxDepartMinutes = 300;
 
   /// Giờ khởi hành tính từ [now], hoặc null nếu đi ngay.

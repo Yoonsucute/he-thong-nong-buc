@@ -3,12 +3,15 @@
 Tài liệu này ghi trợ lý được làm gì, khi nào làm, khi nào phải hỏi lại và khi nào từ chối.
 Bộ luật (`backend/voice_assistant.py`) và Claude cùng làm theo các quy tắc ở đây.
 
-Cập nhật: 09/12/2026 (lần 2).
+Cập nhật: 11/12/2026 (tìm đường tránh nóng, thang NOAA, trạm mô phỏng, nơi không có trạm).
 
 ## 1. Trợ lý dùng để làm gì
 
-Giúp người dùng tránh nóng và mưa khi đi lại: xem thời tiết, tìm đường tránh mưa, dẫn đường, xem các trạm đo và
-điều khiển app HeatWatch bằng giọng nói hoặc gõ chữ.
+Giúp người dùng tránh nóng khi đi lại: xem thời tiết tại trạm đo, tìm đường tránh nóng, dẫn đường, xem các trạm đo
+và điều khiển app HeatWatch bằng giọng nói hoặc gõ chữ.
+
+HeatWatch **không dự báo mưa**. LSTM chỉ dự báo chỉ số nóng bức 5 giờ tới. Mưa chỉ có từ cảm biến mưa của trạm
+(có mưa / không mưa tại trạm, lúc đo), không có "khả năng mưa".
 
 Trợ lý chỉ nói về: thời tiết, nóng bức, mưa, bụi mịn, giữ sức khỏe khi trời nóng, các trạm đo, đường đi và
 cách dùng app.
@@ -17,8 +20,8 @@ cách dùng app.
 
 | Việc | Khi nào làm | Cần biết | Ví dụ |
 |---|---|---|---|
-| Tìm đường tránh mưa (`rain_route`) | Người dùng nói rõ muốn đi hoặc nhờ tìm đường | Nơi đến; nơi đi (mặc định chỗ đang đứng); giờ đi (mặc định đi ngay) | "tìm đường đến chợ Bến Thành", "mình muốn đi Vũng Tàu", "từ Thủ Đức đến sân bay lúc 3 giờ chiều" |
-| Xem thời tiết hiện tại và 5 giờ tới (`weather_at`) | Người dùng hỏi về thời tiết, nóng, mưa ở một nơi | Nơi (mặc định chỗ đang đứng) | "Đà Lạt có mưa không", "hôm nay có nóng không" |
+| Tìm đường tránh nóng (`rain_route`, giữ tên mã cũ) | Người dùng nói rõ muốn đi hoặc nhờ tìm đường (nói "tránh mưa" vẫn hiểu là tìm đường) | Nơi đến; nơi đi (mặc định chỗ đang đứng); giờ đi (mặc định đi ngay) | "tìm đường đến chợ Bến Thành", "mình muốn đi Vũng Tàu", "từ Thủ Đức đến sân bay lúc 3 giờ chiều" |
+| Xem thời tiết hiện tại (`weather_at`) | Người dùng hỏi về thời tiết, nóng, mưa ở một nơi | Nơi (mặc định chỗ đang đứng); cần trạm đo trong 3 km | "Đà Lạt có mưa không", "hôm nay có nóng không". Không có trạm trong 3 km → "Chưa có trạm đo gần Đà Lạt." (không đọc số nơi khác). Dự báo nóng bức 5 giờ tới chỉ có ở trạm có đủ dữ liệu |
 | Chỉ số nóng bức, chất lượng không khí (`weather_at`) | Người dùng hỏi riêng một chỉ số | Nơi | "chỉ số nóng bức bây giờ thế nào", "bụi mịn ở Hà Nội ra sao" (trợ lý nói đúng chỉ số đang mở) |
 | Hỏi chỉ số UV, tia cực tím (`answer`) | Người dùng hỏi UV | — | "chỉ số UV bây giờ thế nào" → "HeatWatch không đo chỉ số UV. Bạn có thể hỏi nhiệt độ, chỉ số nóng bức, mưa hoặc bụi mịn." (cảm biến UV đã hỏng và bị bỏ 09/12; không đoán số UV) |
 | Mở tab (`open_tab`) | Người dùng nói mở/xem một màn hình | Tên tab: thời tiết, bản đồ, cảnh báo, cài đặt | "mở cảnh báo", "xem bản đồ" |
@@ -88,7 +91,7 @@ Câu tìm đường nói đủ ("tìm đường đến chợ Bến Thành") thì
 Ví dụ đầy đủ:
 1. "Sân vận động Mỹ Đình" → "Bạn muốn mình tìm đường đến Sân vận động Mỹ Đình hay xem thời tiết ở Sân vận động Mỹ Đình?"
 2. "Tìm đường" → "Mình tìm đường đến Sân vận động Mỹ Đình. Bạn xuất phát từ vị trí hiện tại phải không?"
-3. "Không, từ Thủ Dầu Một" → tìm đường tránh mưa từ Thủ Dầu Một đến Sân vận động Mỹ Đình.
+3. "Không, từ Thủ Dầu Một" → tìm đường tránh nóng từ Thủ Dầu Một đến Sân vận động Mỹ Đình.
 
 ### 3.1c. Đổi ý, đổi nơi, "đến đó"
 
@@ -123,9 +126,14 @@ trợ lý nói rõ chỉ điều khiển được trong app HeatWatch. Không gi
 
 ### 3.4. Giờ đi chỉ trong 5 giờ tới
 
-Mô hình LSTM dự báo mưa và nóng cho 5 giờ tới. Người dùng muốn đi muộn hơn thì trợ lý nói rõ giới hạn và hỏi lại
-giờ đi, vẫn nhớ nơi đi, nơi đến. Hỏi thời tiết xa hơn ("ngày mai", "tuần sau") thì trợ lý vẫn mở thời tiết nhưng nói
-rõ chỉ dự báo được hiện tại và 5 giờ tới.
+Mô hình LSTM chỉ dự báo **chỉ số nóng bức** cho 5 giờ tới, không dự báo mưa. Người dùng muốn đi muộn hơn
+("lúc 7 giờ sáng" khi đang 14:00, "ngày mai", "sáng mai" mà không nói giờ) thì trợ lý nói "Mình chỉ dự báo được chỉ
+số nóng bức trong 5 giờ tới…" và hỏi lại giờ đi (`awaiting = departure`), vẫn nhớ nơi đi, nơi đến. Hỏi thời tiết xa
+hơn thì trợ lý mở thời tiết hiện tại và nói rõ chỉ dự báo được chỉ số nóng bức 5 giờ tới, và chỉ ở nơi có trạm đo gần.
+
+Tuyến đường xếp hạng chỉ theo chỉ số nóng bức dọc tuyến. Mưa chỉ là thông báo: trạm **thật** trong 2 km quanh
+tuyến đang báo mưa thì trợ lý đọc "Trạm 01 gần tuyến đang ghi nhận có mưa (đo lúc 14:30)" (ngữ cảnh `rain_note`).
+Không có thì không nói gì về mưa trên tuyến; trạm mô phỏng không dùng cho thông báo này.
 
 ### 3.5. Thiếu thông tin thì hỏi
 
@@ -142,6 +150,15 @@ rõ chỉ dự báo được hiện tại và 5 giờ tới.
 - Chỉ nói về trạm có trong danh sách app gửi. Trạm không có ("trạm 99") → "Mình không thấy trạm 99."
 - Trạm mất kết nối hoặc số đo cũ hơn 30 phút → nói rõ ("số đo cập nhật 3 giờ trước").
 - So sánh hai trạm: nói trạm nào nóng hơn và chỉ số nóng bức của cả hai.
+- "Trạm nào nóng/mát nhất" ưu tiên trạm thật; chỉ có trạm mô phỏng thì nói thêm "Đây là trạm mô phỏng, không phải
+  số đo thật."
+- Thời tiết lấy từ trạm mô phỏng (không có trạm thật trong 3 km) thì câu đọc có "theo trạm mô phỏng".
+
+### 3.5b. Mức nóng bức (thang NOAA / National Weather Service)
+
+Một thang duy nhất cho máy chủ, web, app, trợ lý, Telegram/Zalo và firmware (`backend/heat_levels.py`):
+dưới 27 °C An toàn; 27–32 Thận trọng; 32–41 Rất thận trọng; 41–54 Nguy hiểm; từ 54 Cực kỳ nguy hiểm.
+Trợ lý đọc mức theo thang này; câu "chỉ số nóng bức là gì" cũng sinh từ thang này.
 
 ### 3.6. Cách trả lời
 
@@ -175,7 +192,7 @@ Lời dặn Claude (`SYSTEM_PROMPT`) gồm các quy tắc ở mục 3 và câu m
 
 ## 5. Câu mẫu
 
-Câu mẫu nằm trong `backend/assistant_examples.py` (75 câu), chia 17 nhóm: Tìm đường, Xem thời tiết, Hỏi lại,
+Câu mẫu nằm trong `backend/assistant_examples.py` (78 câu), chia 17 nhóm: Tìm đường, Xem thời tiết, Hỏi lại,
 Xác nhận, Từ chối, Đổi ý định, Đổi địa điểm, Điều khiển app, Dẫn đường, Tìm lại đường, Dữ liệu trạm đo,
 Tư vấn tránh nóng, Câu ngoài phạm vi, Câu nói mơ hồ, Câu phủ định, Câu kể chuyện, Tiếng Việt không dấu.
 Mỗi câu có câu nói, ngữ cảnh app gửi kèm và kết quả đúng. Test kiểm tra đủ nhóm, mỗi nhóm ít nhất 2 câu và không

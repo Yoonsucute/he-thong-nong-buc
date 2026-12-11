@@ -5,7 +5,7 @@ import os
 from unittest import TestCase, main
 from unittest.mock import MagicMock, patch
 
-from backend import app as api
+from backend import alerts_notifier, app as api
 from backend.ml.ml_service import ForecastUnavailable, run_lstm_forecast
 from backend.ml import ml_service
 
@@ -68,7 +68,7 @@ class ApiTests(TestCase):
         response = self.client.get("/api/sensor/latest?device_id=ESP32_01")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["heat_index"], 34.5)
-        self.assertEqual(response.json["warning_level"], "caution")
+        self.assertEqual(response.json["warning_level"], "extreme_caution")
         self.assertTrue(response.json["created_at"].endswith("+07:00"))
         sql, params = self.cursor.execute.call_args.args
         self.assertIn("device_id = %s", sql)
@@ -220,7 +220,57 @@ class ApiTests(TestCase):
         response = self.client.get("/api/alerts?device_id=A")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.json), 1)
-        self.assertEqual(response.json[0]["warning_level"], "danger")
+        self.assertEqual(response.json[0]["warning_level"], "extreme_caution")
+
+    def test_alerts_merge_consecutive_readings_of_a_station_into_one_episode(self):
+        # A4: mỗi bản tin ≥ 32 từng là một dòng; nay gộp bản tin liên tiếp của một trạm thành một đợt.
+        t = self.now
+        self.cursor.fetchall.return_value = [  # mới nhất trước, như câu SQL
+            self.reading(heat_index=Decimal("33.0"), created_at=t),
+            self.reading(heat_index=Decimal("36.5"), created_at=t - timedelta(minutes=5)),
+            self.reading(heat_index=Decimal("34.0"), created_at=t - timedelta(minutes=10)),
+            # cách hơn 30 phút: đợt khác
+            self.reading(heat_index=Decimal("35.0"), created_at=t - timedelta(hours=2)),
+        ]
+        response = self.client.get("/api/alerts")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json), 2)
+        first = response.json[0]
+        self.assertEqual(first["readings"], 3)
+        self.assertEqual(first["heat_index"], 36.5)  # chỉ số cao nhất của đợt
+        self.assertEqual(first["started_at"], api.iso_datetime(t - timedelta(minutes=10)))
+        self.assertEqual(first["ended_at"], api.iso_datetime(t))
+        self.assertEqual(first["created_at"], first["ended_at"])
+        self.assertEqual(response.json[1]["readings"], 1)
+
+    def test_alerts_skip_simulated_stations_unless_asked(self):
+        self.cursor.fetchall.return_value = []
+        self.client.get("/api/alerts")
+        sql, params = self.cursor.execute.call_args.args
+        self.assertIn("NOT IN", sql)
+        self.assertIn("ESP32_12", params)
+        self.client.get("/api/alerts?include_simulated=1")
+        sql, params = self.cursor.execute.call_args.args
+        self.assertNotIn("NOT IN", sql)
+        # Chọn đúng một trạm mô phỏng (trang chi tiết trạm) thì vẫn xem được cảnh báo của trạm đó.
+        self.client.get("/api/alerts?device_id=ESP32_12")
+        sql, params = self.cursor.execute.call_args.args
+        self.assertNotIn("NOT IN", sql)
+        self.assertIn("ESP32_12", params)
+
+    def test_model_note_does_not_present_simulated_csv_metrics_as_real(self):
+        # A5: evaluation_metrics.json (source=csv) đo trên phu_hoa_tdm_45d.csv = Open-Meteo + dao động mô phỏng.
+        report = {"source": "csv", "mode": "fine_tune",
+                  "metrics": {"overall": {"mae": 1.9041, "rmse": 2.52, "r2": 0.6132}}}
+        with patch.object(api, "load_model_evaluation_report", return_value=report):
+            _status, note = api.forecast_model_metadata()
+        self.assertIn("mô phỏng", note)
+        self.assertIn("chưa kiểm chứng trên cảm biến thật", note)
+        self.assertNotIn("dữ liệu lịch sử CSV", note)
+        with patch.object(api, "load_model_evaluation_report", return_value=dict(report, source="mysql")):
+            _status, note = api.forecast_model_metadata()
+        self.assertIn("cảm biến thật", note)
+        self.assertNotIn("mô phỏng", note)
 
     def test_database_error_response_and_cleanup(self):
         self.cursor.execute.side_effect = api.pymysql.OperationalError(2006, "Disconnected")
@@ -813,14 +863,49 @@ class ApiTests(TestCase):
                 "A", {"heat_index": 27.0, "temperature": 26.5, "humidity": 55.0, "dust_ug_m3": 120.0}))
             # Trời nguy hiểm: gửi cảnh báo nóng bức, nhưng không nhắc tới bụi chưa hiệu chuẩn.
             self.assertTrue(alerts_notifier.dispatch_alert_async(
-                "B", {"heat_index": 40.1, "temperature": 35.0, "humidity": 60.0, "dust_ug_m3": 120.0}))
+                "B", {"heat_index": 41.5, "temperature": 35.0, "humidity": 60.0, "dust_ug_m3": 120.0}))
         self.assertEqual(len(sent_messages), 1)
         self.assertNotIn("Bụi", sent_messages[0]["message"])
         info = alerts_notifier.classify_pm25(120.0)
         self.assertEqual(info["level"], "uncalibrated")
         advisory = alerts_notifier.health_advisory(heat_index=30.0, pm2_5=120.0)
-        self.assertEqual(advisory["overall_level"], "normal")
+        self.assertEqual(advisory["overall_level"], "caution")  # HI 30: Thận trọng (NOAA); bụi không nâng mức
         self.assertFalse(any("Bụi" in item or "bụi" in item for item in advisory["recommendations"]))
+
+    def test_reading_uses_the_noaa_scale_from_heat_levels(self):
+        for heat, code, label in ((26.0, "safe", "AN TOÀN"), (30.0, "caution", "THẬN TRỌNG"),
+                                  (34.5, "extreme_caution", "RẤT THẬN TRỌNG"), (45.0, "danger", "NGUY HIỂM"),
+                                  (55.0, "extreme_danger", "CỰC KỲ NGUY HIỂM")):
+            with self.subTest(heat=heat):
+                result = api.reading_json(self.reading(heat_index=Decimal(str(heat))))
+                self.assertEqual((result["warning_level"], result["warning_status"]), (code, label))
+
+    def test_telegram_zalo_wait_for_danger_level_unless_env_lowers_it(self):
+        reading = {"heat_index": 40.0, "temperature": 35.0, "humidity": 60.0}
+        with patch.dict("os.environ", {}, clear=True):
+            self.assertFalse(alerts_notifier.should_trigger_alert(reading))
+            self.assertTrue(alerts_notifier.should_trigger_alert({**reading, "heat_index": 41.0}))
+        with patch.dict("os.environ", {"ALERT_HEAT_INDEX": "33"}):
+            self.assertTrue(alerts_notifier.should_trigger_alert(reading))
+
+    def test_alert_message_names_station_place_and_measurement_time(self):
+        reading = {"heat_index": 43.2, "temperature": 36.0, "humidity": 62.0, "device_name": "Trạm Phú Hòa",
+                   "latitude": 10.98123, "longitude": 106.67456, "created_at": "2026-12-10T13:05:00+07:00"}
+        text = alerts_notifier.build_alert_message("ESP32_01", reading)
+        self.assertIn("Trạm Phú Hòa", text)
+        self.assertIn("10.98123, 106.67456", text)
+        self.assertIn("13:05 10/12/2026", text)
+        self.assertIn("Nguy hiểm", text)
+        self.assertIn("NOAA", text)
+        self.assertNotIn("CỰC KỲ", text)
+
+    def test_health_advisory_follows_the_noaa_scale(self):
+        self.assertEqual(alerts_notifier.health_advisory(heat_index=30.0)["overall_level"], "caution")
+        self.assertEqual(alerts_notifier.health_advisory(heat_index=35.0)["overall_level"], "extreme_caution")
+        self.assertEqual(alerts_notifier.health_advisory(heat_index=45.0)["overall_level"], "danger")
+        advice = alerts_notifier.health_advisory(heat_index=45.0)["recommendations"][0]
+        self.assertIn("Nguy hiểm", advice)
+        self.assertNotIn("cực kỳ", advice.lower())
 
 if __name__ == "__main__":
     main()

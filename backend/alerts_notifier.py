@@ -7,11 +7,13 @@ import threading
 import urllib.request
 
 try:
+    from . import heat_levels
     from .notify_links import hub as notify_hub
-    from .station_names import station_label
+    from .station_names import display_name as station_display_name
 except ImportError:
+    import heat_levels
     from notify_links import hub as notify_hub
-    from station_names import station_label
+    from station_names import display_name as station_display_name
 
 LOCAL_TZ = timezone(timedelta(hours=7))
 LOGGER = logging.getLogger("heatwatch.alerts")
@@ -55,9 +57,14 @@ def classify_pm25(pm2_5):
     return {"level": "hazardous", "label": "Rất nguy hại", "advice": "Hạn chế tối đa hoạt động ngoài trời do bụi mịn rất cao."}
 
 
-# Ngưỡng chỉ số nóng bức (HI) áp dụng chung cho mọi người.
-HEAT_CAUTION = 32.0
-HEAT_DANGER = 38.0
+# Lời khuyên theo từng mức của thang NOAA (ngưỡng nằm trong heat_levels.py).
+HEAT_ADVICE = {
+    "safe": "mức nhiệt an toàn.",
+    "caution": "trời nóng, nhớ uống đủ nước.",
+    "extreme_caution": "uống đủ nước, mặc đồ chống nắng khi đi xe máy, nghỉ ở chỗ mát.",
+    "danger": "tránh phơi nắng lâu, uống nước đều đặn và chọn tuyến đường mát.",
+    "extreme_danger": "hạn chế tối đa ra ngoài trời, ở nơi mát và theo dõi dấu hiệu say nắng.",
+}
 
 
 def health_advisory(heat_index=None, pm2_5=None, rain_mm=None, rain_probability=None, rain_detected=None):
@@ -67,23 +74,15 @@ def health_advisory(heat_index=None, pm2_5=None, rain_mm=None, rain_probability=
 
     if heat_index is not None:
         hi = float(heat_index)
-        if hi >= HEAT_DANGER:
-            overall_level = "danger"
-            recommendations.append(
-                f"Nóng bức cực kỳ nguy hiểm (HI {hi:.1f} °C): tránh phơi nắng lâu, uống nước đều đặn và chọn tuyến đường mát."
-            )
-        elif hi >= HEAT_CAUTION:
-            overall_level = "caution"
-            recommendations.append(
-                f"Trời nóng bức (HI {hi:.1f} °C): uống đủ nước, mặc đồ chống nắng khi đi xe máy."
-            )
-        else:
-            recommendations.append(f"Mức nhiệt an toàn (HI {hi:.1f} °C).")
+        level = heat_levels.level_for(hi)
+        if level["index"] >= 0:
+            overall_level = level["code"]
+            recommendations.append(f"{level['label']} (HI {hi:.1f} °C): {HEAT_ADVICE[level['code']]}")
 
     pm_info = classify_pm25(pm2_5)
     if pm_info["advice"] and pm_info["level"] in ("moderate", "sensitive", "unhealthy", "hazardous"):
         recommendations.append(f"{pm_info['label']} ({float(pm2_5):.1f} µg/m³): {pm_info['advice']}")
-        if pm_info["level"] in ("unhealthy", "hazardous") and overall_level == "normal":
+        if pm_info["level"] in ("unhealthy", "hazardous") and overall_level in ("normal", "safe"):
             overall_level = "caution"
 
     if rain_detected is not None:
@@ -97,7 +96,7 @@ def health_advisory(heat_index=None, pm2_5=None, rain_mm=None, rain_probability=
         recommendations.append("Có mưa hoặc nguy cơ mưa cao: chuẩn bị áo mưa và giảm tốc độ khi đi xe máy.")
 
     return {
-        "heat_thresholds": {"caution": HEAT_CAUTION, "danger": HEAT_DANGER},
+        "heat_scale": heat_levels.scale_json(),
         "overall_level": overall_level,
         "pm25": pm_info,
         "is_raining": is_raining,
@@ -117,29 +116,43 @@ def _http_post_json(url, payload, timeout=8):
         return resp.status
 
 
+def _measured_at(reading):
+    """Giờ đo của bản tin (giờ Việt Nam); thiếu thì dùng giờ hiện tại."""
+    try:
+        stamp = datetime.fromisoformat(str(reading.get("created_at")))
+        stamp = stamp.replace(tzinfo=LOCAL_TZ) if stamp.tzinfo is None else stamp.astimezone(LOCAL_TZ)
+    except (TypeError, ValueError):
+        stamp = datetime.now(LOCAL_TZ)
+    return stamp.strftime("%H:%M %d/%m/%Y")
+
+
 def build_alert_message(device_id, reading):
+    """Tin Telegram/Zalo gửi mọi người đăng ký: ghi rõ trạm, khu vực (tọa độ) và giờ đo."""
     hi = reading.get("heat_index")
     temp = reading.get("temperature")
     hum = reading.get("humidity")
     pm25 = reading.get("pm2_5") if reading.get("pm2_5") is not None else reading.get("dust_ug_m3")
     rain = reading.get("rain_detected")
-    parts = [
-        f"⚠️ CẢNH BÁO HEATWATCH [{station_label(device_id)}]",
-        f"• Chỉ số nóng bức (HI): {hi} °C (Nhiệt độ: {temp} °C | Độ ẩm: {hum}%)",
-    ]
+    level = heat_levels.level_for(hi)
+    parts = [f"⚠️ CẢNH BÁO HEATWATCH [{station_display_name(reading.get('device_name'), device_id)}]"]
+    lat, lon = reading.get("latitude"), reading.get("longitude")
+    if isinstance(lat, (int, float)) and isinstance(lon, (int, float)):
+        parts.append(f"• Khu vực: {lat:.5f}, {lon:.5f} (https://maps.google.com/?q={lat:.5f},{lon:.5f})")
+    parts.append(f"• Giờ đo: {_measured_at(reading)}")
+    parts.append(f"• Chỉ số nóng bức (HI): {hi} °C, mức {level['label']} (Nhiệt độ: {temp} °C | Độ ẩm: {hum}%)")
     if pm25 is not None and dust_calibrated():
         # Bụi chưa hiệu chuẩn không được đưa vào tin cảnh báo chính thức.
         parts.append(f"• Bụi mịn PM2.5: {pm25} µg/m³ ({classify_pm25(pm25)['label']})")
     if rain:
         parts.append("• Trạng thái mưa: Phát hiện có mưa tại trạm")
-    parts.append(f"• Thời gian: {datetime.now(LOCAL_TZ).strftime('%H:%M %d/%m/%Y')}")
+    parts.append(f"• Thang mức nóng bức: {heat_levels.SOURCE}")
     return "\n".join(parts)
 
 
 def should_trigger_alert(reading):
     hi = reading.get("heat_index")
     pm25 = reading.get("pm2_5") if reading.get("pm2_5") is not None else reading.get("dust_ug_m3")
-    if hi is not None and float(hi) >= 38.0:
+    if hi is not None and float(hi) >= heat_levels.push_threshold():
         return True
     if pm25 is not None and dust_calibrated() and float(pm25) >= 55.5:
         return True

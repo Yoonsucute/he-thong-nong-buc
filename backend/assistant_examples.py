@@ -22,9 +22,10 @@ GROUPS = (
     "Câu ngoài phạm vi", "Câu nói mơ hồ", "Câu phủ định", "Câu kể chuyện", "Tiếng Việt không dấu",
 )
 
-_ROUTE = {"destination": "chợ Bến Thành", "distance_km": 5.2, "duration_min": 18, "peak_rain": 42, "peak_heat": 36}
+_ROUTE = {"destination": "chợ Bến Thành", "distance_km": 5.2, "duration_min": 18, "peak_heat": 36}
 _NAV = {"active": True, "destination": "chợ Bến Thành", "remaining_km": 3.5, "remaining_min": 12,
-        "next": "Rẽ phải vào Lê Lợi", "next_m": 230, "rain_ahead": 62, "heat_ahead": 38, "off_route": False}
+        "next": "Rẽ phải vào Lê Lợi", "next_m": 230, "heat_ahead": 38, "off_route": False,
+        "rain_note": "Trạm 01 gần tuyến đang ghi nhận có mưa (đo lúc 10:05)."}
 _STATIONS = [
     {"id": "ESP32_01", "online": True, "temperature": 33.4, "humidity": 60, "heat_index": 39.2, "age_min": 2},
     {"id": "ESP32_12", "online": True, "temperature": 34.8, "humidity": 58, "heat_index": 42.5, "age_min": 4},
@@ -41,13 +42,13 @@ def _asked(awaiting, destination, depart=0):
     return {"awaiting": awaiting, "trip": _trip(destination, depart=depart), "last_place": destination}
 
 
-_ROUTE_REPLY = "Đang tìm đường tránh mưa từ vị trí của bạn đến {}."
+_ROUTE_REPLY = "Đang tìm đường tránh nóng từ vị trí của bạn đến {}."
 _CHOOSE = "Bạn muốn mình tìm đường đến {0} hay xem thời tiết ở {0}?"
 _FROM_HERE = "Mình tìm đường đến {}. Bạn xuất phát từ vị trí hiện tại phải không?"
 _DONE = "Được rồi, bạn cần gì cứ nói nhé."
 _WONT = "Được rồi, mình không làm việc đó. Bạn cần gì cứ nói nhé."
 _OUT_OF_SCOPE = ("Xin lỗi, câu này nằm ngoài phạm vi của mình. Mình chỉ giúp về thời tiết, nóng bức, mưa, "
-                 "trạm đo và tìm đường tránh mưa trong app HeatWatch.")
+                 "trạm đo và tìm đường tránh nóng trong app HeatWatch.")
 _UNCLEAR = "Mình chưa hiểu câu này, mình chỉ giúp về thời tiết, nóng bức, mưa và đường đi trong HeatWatch."
 
 # (nhóm, câu nói, ngữ cảnh, kết quả đúng)
@@ -59,19 +60,29 @@ EXAMPLES = [
      {"action": "rain_route", "destination": "chợ Bến Thành", "reply": _ROUTE_REPLY.format("chợ Bến Thành")}),
     ("Tìm đường", "từ Thủ Đức đến sân bay Tân Sơn Nhất lúc 3 giờ chiều", None,
      {"action": "rain_route", "origin": "Thủ Đức", "destination": "sân bay Tân Sơn Nhất", "depart_minutes": 110,
-      "reply": "Đang tìm đường tránh mưa từ Thủ Đức đến sân bay Tân Sơn Nhất, khởi hành lúc 15:00."}),
+      "reply": "Đang tìm đường tránh nóng từ Thủ Đức đến sân bay Tân Sơn Nhất, khởi hành lúc 15:00."}),
     ("Tìm đường", "30 phút nữa đi nhà thờ Đức Bà", None,
      {"action": "rain_route", "destination": "nhà thờ Đức Bà", "depart_minutes": 30,
-      "reply": "Đang tìm đường tránh mưa từ vị trí của bạn đến nhà thờ Đức Bà, khởi hành lúc 13:40."}),
+      "reply": "Đang tìm đường tránh nóng từ vị trí của bạn đến nhà thờ Đức Bà, khởi hành lúc 13:40."}),
     # Giờ đi quá 5 giờ dự báo LSTM: hỏi lại giờ, nhớ chuyến đi.
     ("Tìm đường", "tìm đường đến Vũng Tàu lúc 9 giờ tối", None,
      {"action": "answer", "destination": "Vũng Tàu", "awaiting": "departure",
-      "reply": "Mình chỉ dự báo được mưa và nắng nóng trong 5 giờ tới, tức là đến khoảng 18:10. "
+      "reply": "Mình chỉ dự báo được chỉ số nóng bức trong 5 giờ tới, tức là đến khoảng 18:10. "
+               "Bạn muốn đi lúc mấy giờ trong khoảng đó, hay đi ngay?"}),
+    # "sáng mai"/"ngày mai" không kèm giờ: cũng ngoài 5 giờ dự báo, hỏi giờ đi, nhớ nơi đến.
+    ("Tìm đường", "tìm đường đến chợ Lớn sáng mai", None,
+     {"action": "answer", "destination": "chợ Lớn", "awaiting": "departure",
+      "reply": "Mình chỉ dự báo được chỉ số nóng bức trong 5 giờ tới, tức là đến khoảng 18:10. "
+               "Bạn muốn đi lúc mấy giờ trong khoảng đó, hay đi ngay?"}),
+    # "giờ" kèm buổi: "7 giờ sáng" lúc 13:10 là 7 giờ sáng mai, không phải 19:00.
+    ("Tìm đường", "tìm đường đến chợ Lớn lúc 7 giờ sáng", None,
+     {"action": "answer", "destination": "chợ Lớn", "awaiting": "departure",
+      "reply": "Mình chỉ dự báo được chỉ số nóng bức trong 5 giờ tới, tức là đến khoảng 18:10. "
                "Bạn muốn đi lúc mấy giờ trong khoảng đó, hay đi ngay?"}),
     # Thiếu nơi đến: hỏi lại.
     ("Tìm đường", "tìm đường", None,
      {"action": "answer", "awaiting": "destination",
-      "reply": "Bạn muốn đi đến đâu? Ví dụ: tìm đường tránh mưa đến chợ Bến Thành."}),
+      "reply": "Bạn muốn đi đến đâu? Ví dụ: tìm đường tránh nóng đến chợ Bến Thành."}),
     ("Tìm đường", "về nhà", None,
      {"action": "answer", "awaiting": "destination",
       "reply": "Bạn cho mình địa chỉ cụ thể của nhà nhé, ví dụ: tìm đường đến 123 Nguyễn Huệ, Quận 1."}),
@@ -93,15 +104,21 @@ EXAMPLES = [
       "reply": "HeatWatch không đo chỉ số UV. Bạn có thể hỏi nhiệt độ, chỉ số nóng bức, mưa hoặc bụi mịn."}),
     ("Xem thời tiết", "bụi mịn ở Hà Nội ra sao", None,
      {"action": "weather_at", "place": "Hà Nội", "reply": "Đang xem chất lượng không khí ở Hà Nội."}),
-    # Xa hơn 5 giờ dự báo: nói rõ, chỉ mở hiện tại và 5 giờ tới.
+    # Xa hơn 5 giờ dự báo: nói rõ, chỉ xem hiện tại; không hứa "5 giờ tới" vì Đà Lạt chưa chắc có trạm đo.
+    # Không có trạm trong 3 km thì app báo "Chưa có trạm đo gần Đà Lạt".
     ("Xem thời tiết", "ngày mai Đà Lạt có mưa không", None,
      {"action": "weather_at", "place": "Đà Lạt",
-      "reply": "Mình chỉ dự báo được trong 5 giờ tới, nên mình mở thời tiết ở Đà Lạt hiện tại và 5 giờ tới."}),
+      "reply": "Mình chỉ dự báo được chỉ số nóng bức trong 5 giờ tới và chỉ ở nơi có trạm đo gần. "
+               "Mình xem thời tiết ở Đà Lạt hiện tại."}),
     ("Xem thời tiết", "what's the weather in Hanoi", None,
      {"action": "weather_at", "place": "Hanoi", "reply": "Checking the weather in Hanoi."}),
-    # Đang có tuyến: hỏi mưa trên đường thì trả lời bằng số của tuyến.
+    # Đang có tuyến: HeatWatch không dự đoán mưa, chỉ báo trạm đo THẬT gần tuyến đang ghi nhận mưa.
     ("Xem thời tiết", "trên đường có mưa không", {"route": _ROUTE},
-     {"action": "answer", "reply": "Trên tuyến đã chọn, khả năng mưa cao nhất khoảng 42 phần trăm."}),
+     {"action": "answer", "reply": "Chưa có trạm đo thật gần tuyến báo mưa. Chỉ số nóng bức cao nhất khoảng 36 độ, "
+                                  "nhớ uống nước."}),
+    ("Xem thời tiết", "phía trước có mưa không", {"nav": _NAV},
+     {"action": "answer", "reply": "Trạm 01 gần tuyến đang ghi nhận có mưa (đo lúc 10:05). Chỉ số nóng bức cao nhất "
+                                  "khoảng 38 độ, nhớ uống nước."}),
 
     # --- Hỏi lại: không làm gì chỉ vì nghe thấy tên nơi ---
     ("Hỏi lại", "sân vận động Mỹ Đình", None,
@@ -109,10 +126,10 @@ EXAMPLES = [
       "reply": _CHOOSE.format("sân vận động Mỹ Đình")}),
     ("Hỏi lại", "mình định đi Vũng Tàu", None,
      {"action": "answer", "destination": "Vũng Tàu", "awaiting": "confirm_route",
-      "reply": "Bạn có muốn mình tìm đường tránh mưa đến Vũng Tàu không?"}),
+      "reply": "Bạn có muốn mình tìm đường tránh nóng đến Vũng Tàu không?"}),
     ("Hỏi lại", "mai mình đi Vũng Tàu", None,
      {"action": "answer", "destination": "Vũng Tàu", "awaiting": "plan_time",
-      "reply": "Bạn có muốn mình tìm đường tránh mưa đến Vũng Tàu không? Nếu có, bạn định đi lúc mấy giờ?"}),
+      "reply": "Bạn có muốn mình tìm đường tránh nóng đến Vũng Tàu không? Nếu có, bạn định đi lúc mấy giờ?"}),
     ("Hỏi lại", "Đà Lạt lạnh lắm", None,
      {"action": "answer", "destination": "Đà Lạt", "awaiting": "confirm_weather",
       "reply": "Bạn có muốn mình xem thời tiết ở Đà Lạt không?"}),
@@ -129,7 +146,7 @@ EXAMPLES = [
       "reply": _ROUTE_REPLY.format("sân vận động Mỹ Đình")}),
     ("Xác nhận", "không, từ Thủ Dầu Một", _asked("confirm_origin", "sân vận động Mỹ Đình"),
      {"action": "rain_route", "origin": "Thủ Dầu Một", "destination": "sân vận động Mỹ Đình",
-      "reply": "Đang tìm đường tránh mưa từ Thủ Dầu Một đến sân vận động Mỹ Đình."}),
+      "reply": "Đang tìm đường tránh nóng từ Thủ Dầu Một đến sân vận động Mỹ Đình."}),
     ("Xác nhận", "không", _asked("confirm_origin", "sân vận động Mỹ Đình"),
      {"action": "answer", "destination": "sân vận động Mỹ Đình", "awaiting": "origin",
       "reply": "Bạn xuất phát từ đâu?"}),
@@ -146,7 +163,7 @@ EXAMPLES = [
      {"action": "answer", "destination": "Vũng Tàu", "awaiting": "plan_time", "reply": "Bạn định đi lúc mấy giờ?"}),
     ("Xác nhận", "3 giờ chiều", _asked("plan_time", "Vũng Tàu"),
      {"action": "rain_route", "destination": "Vũng Tàu", "depart_minutes": 110,
-      "reply": "Đang tìm đường tránh mưa từ vị trí của bạn đến Vũng Tàu, khởi hành lúc 15:00."}),
+      "reply": "Đang tìm đường tránh nóng từ vị trí của bạn đến Vũng Tàu, khởi hành lúc 15:00."}),
     ("Xác nhận", "có", {"route": _ROUTE, "awaiting": "confirm_nav"},
      {"action": "nav_start", "reply": "Bắt đầu dẫn đường đến chợ Bến Thành."}),
 
@@ -171,7 +188,7 @@ EXAMPLES = [
      {"action": "rain_route", "destination": "chợ Lớn", "reply": _ROUTE_REPLY.format("chợ Lớn")}),
     ("Đổi địa điểm", "từ Thủ Đức nhé", {"route": _ROUTE},
      {"action": "rain_route", "origin": "Thủ Đức", "destination": "chợ Bến Thành",
-      "reply": "Đang tìm đường tránh mưa từ Thủ Đức đến chợ Bến Thành."}),
+      "reply": "Đang tìm đường tránh nóng từ Thủ Đức đến chợ Bến Thành."}),
     ("Đổi địa điểm", "tìm đường đến đó", {"last_place": "Đà Lạt"},
      {"action": "rain_route", "destination": "Đà Lạt", "reply": _ROUTE_REPLY.format("Đà Lạt")}),
 
@@ -204,11 +221,11 @@ EXAMPLES = [
 
     # --- Dữ liệu trạm đo: chỉ dùng số app gửi kèm, không bịa ---
     ("Dữ liệu trạm đo", "trạm nào nóng nhất", {"stations": _STATIONS},
-     {"action": "answer", "reply": "Nóng nhất là trạm 12, chỉ số nóng bức 42,5 độ."}),
+     {"action": "answer", "reply": "Nóng nhất là trạm 01, chỉ số nóng bức 39,2 độ."}),  # trạm mô phỏng 12 nóng hơn nhưng không phải số đo thật
     ("Dữ liệu trạm đo", "so sánh trạm 1 và trạm 12", {"stations": _STATIONS},
-     {"action": "answer", "reply": "Trạm 12 nóng hơn: chỉ số nóng bức 42,5 độ, trạm 01 là 39,2 độ."}),
+     {"action": "answer", "reply": "Trạm mô phỏng 12 nóng hơn: chỉ số nóng bức 42,5 độ, trạm 01 là 39,2 độ."}),
     ("Dữ liệu trạm đo", "trạm 13 còn hoạt động không", {"stations": _STATIONS},
-     {"action": "answer", "reply": "Trạm 13 đang mất kết nối, số đo cập nhật 3 giờ trước."}),
+     {"action": "answer", "reply": "Trạm mô phỏng 13 đang mất kết nối, số đo cập nhật 3 giờ trước."}),
     ("Dữ liệu trạm đo", "trạm 99 nhiệt độ bao nhiêu", {"stations": _STATIONS},
      {"action": "answer", "reply": "Mình không thấy trạm 99."}),
 
@@ -260,5 +277,5 @@ EXAMPLES = [
       "reply": _CHOOSE.format("sân bay Tân Sơn Nhất")}),
     ("Tiếng Việt không dấu", "minh dinh di vung tau chieu nay", None,
      {"action": "answer", "destination": "vung tau", "awaiting": "plan_time",
-      "reply": "Bạn có muốn mình tìm đường tránh mưa đến Vũng Tàu không? Nếu có, bạn định đi lúc mấy giờ?"}),
+      "reply": "Bạn có muốn mình tìm đường tránh nóng đến Vũng Tàu không? Nếu có, bạn định đi lúc mấy giờ?"}),
 ]

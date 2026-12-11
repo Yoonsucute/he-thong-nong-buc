@@ -12,8 +12,11 @@ import '../models/weather.dart';
 import 'package:latlong2/latlong.dart';
 
 class ApiException implements Exception {
-  const ApiException(this.message, {this.statusCode});
+  const ApiException(this.message, {this.statusCode, this.code});
   final String message;
+
+  /// Mã lỗi máy chủ (ví dụ "weather_unavailable": không có trạm gần đó).
+  final String? code;
 
   /// Mã HTTP khi máy chủ trả lỗi (null nếu mất kết nối).
   final int? statusCode;
@@ -76,6 +79,10 @@ class ApiService {
           body is Map
               ? '${body['error'] ?? 'Không thể tải dữ liệu.'}'
               : 'Máy chủ trả về lỗi ${response.statusCode}.',
+          statusCode: response.statusCode,
+          code: body is Map && body['code'] is String
+              ? body['code'] as String
+              : null,
         );
       }
       return body;
@@ -104,19 +111,16 @@ class ApiService {
         .toList();
   }
 
-  /// Máy chủ gọi Open-Meteo, chờ tối đa 12 giây và thử lại một lần khi quá
-  /// giờ, nên app chờ lâu hơn tổng thời gian đó.
-  static const openMeteoTimeout = Duration(seconds: 30);
+  /// Thời gian chờ /api/weather và /api/environment (máy chủ đọc số đo trạm
+  /// trong MySQL, không gọi dịch vụ thời tiết bên ngoài).
+  static const weatherTimeout = Duration(seconds: 30);
 
-  /// [fresh]: người dùng vừa hỏi hoặc chọn nơi này, máy chủ lấy số mới
-  /// (không dùng số đã lưu 10 phút).
-  Future<LocalWeather> weather(LatLng point, {bool fresh = false}) async {
+  Future<LocalWeather> weather(LatLng point) async {
     final latitude = point.latitude.toStringAsFixed(2);
     final longitude = point.longitude.toStringAsFixed(2);
     final data = await _get('/api/weather', {
       'point': '$latitude,$longitude',
-      if (fresh) 'fresh': '1',
-    }, openMeteoTimeout);
+    }, weatherTimeout);
     try {
       return LocalWeather.fromJson(data as Map<String, dynamic>);
     } catch (_) {
@@ -127,19 +131,15 @@ class ApiService {
   Future<Map<String, dynamic>> environment(
     LatLng point, {
     double? heatIndex,
-    bool fresh = false,
   }) async {
     final latitude = point.latitude.toStringAsFixed(2);
     final longitude = point.longitude.toStringAsFixed(2);
     // Cảnh báo nóng bức là cảnh báo chung cho mọi người.
-    final query = <String, String>{
-      'point': '$latitude,$longitude',
-      if (fresh) 'fresh': '1',
-    };
+    final query = <String, String>{'point': '$latitude,$longitude'};
     if (heatIndex != null) {
       query['heat_index'] = heatIndex.toStringAsFixed(1);
     }
-    final data = await _get('/api/environment', query, openMeteoTimeout);
+    final data = await _get('/api/environment', query, weatherTimeout);
     if (data is! Map) {
       throw const ApiException('Dữ liệu môi trường không hợp lệ.');
     }

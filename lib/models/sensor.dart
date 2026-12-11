@@ -63,12 +63,30 @@ String stationLabel(String nameOrId, {bool simulated = false}) {
   return text;
 }
 
-int warningLevel(double? heatIndex) =>
-    heatIndex == null ? -1 : (heatIndex >= 38 ? 2 : (heatIndex >= 32 ? 1 : 0));
+/// Thang chỉ số nóng bức NOAA / National Weather Service (°C). Phải khớp
+/// backend/heat_levels.py (backend/test_heat_levels.py kiểm tra file này).
+/// Mức: 0 An toàn, 1 Thận trọng, 2 Rất thận trọng, 3 Nguy hiểm,
+/// 4 Cực kỳ nguy hiểm; -1 chưa có số.
+const kHeatLevelThresholds = <double>[27, 32, 41, 54];
+
+/// Từ mức này (Rất thận trọng, 32 °C) tính là cảnh báo: tab Cảnh báo, chuông,
+/// thông báo nền.
+const kAlertLevel = 2;
+
+/// Từ mức này (Nguy hiểm, 41 °C) là nóng nguy hiểm.
+const kDangerLevel = 3;
+
+int warningLevel(double? heatIndex) => heatIndex == null
+    ? -1
+    : kHeatLevelThresholds.where((start) => heatIndex >= start).length;
+
+bool isHeatAlert(double? heatIndex) => warningLevel(heatIndex) >= kAlertLevel;
 
 String warningText(int level) => switch (level) {
-  2 => 'Cực kỳ nguy hiểm',
-  1 => 'Cảnh báo nóng',
+  4 => 'Cực kỳ nguy hiểm',
+  3 => 'Nguy hiểm',
+  2 => 'Rất thận trọng',
+  1 => 'Thận trọng',
   0 => 'An toàn',
   _ => 'Chưa có dữ liệu',
 };
@@ -96,7 +114,10 @@ class Reading {
           ? json['rain_detected'] as bool
           : null,
       dust = number(json['dust_ug_m3']),
-      dustCalibrated = json['dust_calibrated'] == true;
+      dustCalibrated = json['dust_calibrated'] == true,
+      startedAt = parseTime(json['started_at']),
+      endedAt = parseTime(json['ended_at']),
+      alertReadings = (json['readings'] as num?)?.toInt();
 
   final String deviceId;
   final double? temperature, humidity, heatIndex, latitude, longitude;
@@ -112,6 +133,12 @@ class Reading {
   final DateTime? createdAt;
   final String locationSource;
   final DateTime? locationUpdatedAt;
+
+  /// Chỉ có ở /api/alerts: một phần tử là một đợt nóng của trạm (từ [startedAt]
+  /// đến [endedAt], gồm [alertReadings] bản tin); [heatIndex] là chỉ số cao nhất.
+  final DateTime? startedAt, endedAt;
+  final int? alertReadings;
+  bool get isAlertEpisode => startedAt != null && endedAt != null;
   int get level => warningLevel(heatIndex);
 }
 

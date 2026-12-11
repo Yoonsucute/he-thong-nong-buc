@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -715,201 +716,222 @@ class RainRoutePanelState extends State<RainRoutePanel> {
           ),
           padding: const EdgeInsets.all(14),
           child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: color.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        label,
-                        style: TextStyle(
-                          color: color,
-                          fontWeight: FontWeight.w800,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                if (route != null) ...[
-                  const SizedBox(width: 8),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(
-                        _duration(route.durationSeconds, s),
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: color,
-                        ),
-                      ),
-                      Text(
-                        '${route.distanceKm.toStringAsFixed(1)} km',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: hw.muted,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-            if (route == null) ...[
-              const SizedBox(height: 8),
-              Text(
-                s.routeUnavailable,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: hw.muted,
-                ),
-              ),
-            ] else ...[
-              const SizedBox(height: 10),
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
-                    child: Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: hw.cardSurface,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: hw.cardBorder),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            s.isVi ? 'MỨC CHỊU NHIỆT' : 'HEAT EXPOSURE',
-                            style: TextStyle(
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w700,
-                              color: hw.muted,
-                            ),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: color.withValues(alpha: 0.15),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          label,
+                          style: TextStyle(
+                            color: color,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 11,
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            s.isVi
-                                ? 'Nóng bức ${s.routeRiskLabel(route.heatRisk)} · Đỉnh ${measurement(route.peakHeat)}'
-                                : 'Heat ${s.routeRiskLabel(route.heatRisk)} · Peak ${measurement(route.peakHeat)}',
-                            style: TextStyle(
-                              color: routeRiskColor(route.heatRisk),
-                              fontWeight: FontWeight.w700,
-                              fontSize: 11.5,
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: hw.cardSurface,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: hw.cardBorder),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            s.isVi ? 'KHẢ NĂNG MƯA' : 'RAIN RISK',
-                            style: TextStyle(
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w700,
-                              color: hw.muted,
-                            ),
+                  if (route != null) ...[
+                    const SizedBox(width: 8),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          _duration(route.durationSeconds, s),
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: color,
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            s.isVi
-                                ? 'Xác suất mưa cao nhất ${_percentage(route.peakRain)}'
-                                : 'Peak rain ${_percentage(route.peakRain)}',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: hw.ink,
-                            ),
+                        ),
+                        Text(
+                          '${route.distanceKm.toStringAsFixed(1)} km',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: hw.muted,
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                  ),
+                  ],
                 ],
               ),
-              const SizedBox(height: 10),
-              _coverageBar(route, hw),
-              const SizedBox(height: 6),
-              Text(
-                s.isVi
-                    ? 'Theo thời gian tuyến: trạm đo ${_percentage(route.heatSources[RouteHeatSource.esp32], digits: 1)} · '
-                          'LSTM ${_percentage(route.heatSources[RouteHeatSource.lstm], digits: 1)}'
-                    : 'Route share: station ${_percentage(route.heatSources[RouteHeatSource.esp32], digits: 1)} · '
-                          'LSTM ${_percentage(route.heatSources[RouteHeatSource.lstm], digits: 1)}',
-                style: TextStyle(fontSize: 11, color: hw.muted),
-              ),
-              if (!route.heatComplete || !route.weatherComplete)
-                Padding(
-                  padding: const EdgeInsets.only(top: 3),
-                  child: Text(
-                    s.isVi
-                        ? 'Bao phủ: nóng bức ${_percentage(route.heatCoverage, digits: 1)} · mưa ${_percentage(route.rainCoverage, digits: 1)}'
-                        : 'Coverage: heat ${_percentage(route.heatCoverage, digits: 1)} · rain ${_percentage(route.rainCoverage, digits: 1)}',
-                    style: TextStyle(fontSize: 11, color: hw.muted),
+              if (route == null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  s.routeUnavailable,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: hw.muted,
                   ),
                 ),
-              if (_plan!.reasons[role] case final reason?)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    reason,
-                    style: TextStyle(fontSize: 12, color: hw.ink),
+                // Nói rõ vì sao chưa xếp hạng và bao nhiêu phần tuyến có dữ liệu.
+                const SizedBox(height: 4),
+                Text(
+                  s.routeUnrankedReason(
+                    _plan!.routes
+                        .map((r) => r.heatCoverage ?? 0)
+                        .reduce(math.min),
                   ),
+                  key: const ValueKey('route-unranked-reason'),
+                  style: TextStyle(fontSize: 12, color: hw.muted),
                 ),
-              if (role != 'recommended' && route.id == _plan!.recommendedId)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    s.sameAsRecommended,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: hw.blue,
+              ] else ...[
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: hw.cardSurface,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: hw.cardBorder),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              s.isVi ? 'MỨC CHỊU NHIỆT' : 'HEAT EXPOSURE',
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w700,
+                                color: hw.muted,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              s.isVi
+                                  ? 'Nóng bức ${s.routeRiskLabel(route.heatRisk)} · Đỉnh ${measurement(route.peakHeat)}'
+                                  : 'Heat ${s.routeRiskLabel(route.heatRisk)} · Peak ${measurement(route.peakHeat)}',
+                              style: TextStyle(
+                                color: routeRiskColor(route.heatRisk),
+                                fontWeight: FontWeight.w700,
+                                fontSize: 11.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: hw.cardSurface,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: hw.cardBorder),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // Cảm biến mưa của trạm THẬT gần tuyến: chỉ thông
+                            // báo, không dự báo, không dùng để xếp hạng.
+                            Text(
+                              s.isVi
+                                  ? 'MƯA TẠI TRẠM GẦN TUYẾN'
+                                  : 'RAIN AT NEARBY STATIONS',
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w700,
+                                color: hw.muted,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              route.rainNotes.isNotEmpty
+                                  ? (s.isVi
+                                        ? route.rainNotes.join(' ')
+                                        : s.rainNoticeTitle)
+                                  : (s.isVi
+                                        ? 'Chưa có trạm thật gần tuyến báo mưa'
+                                        : 'No real station near the route reports rain'),
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: route.rainNotes.isNotEmpty
+                                    ? hw.blue
+                                    : hw.ink,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                _coverageBar(route, hw),
+                const SizedBox(height: 6),
+                Text(
+                  s.isVi
+                      ? 'Theo thời gian tuyến: trạm thật ${_percentage(route.heatSources[RouteHeatSource.esp32], digits: 1)} · '
+                            'LSTM ${_percentage(route.heatSources[RouteHeatSource.lstm], digits: 1)}'
+                            '${(route.heatSources[RouteHeatSource.simulated] ?? 0) > 0 ? ' · trạm mô phỏng ${_percentage(route.heatSources[RouteHeatSource.simulated], digits: 1)}' : ''}'
+                      : 'Route share: real station ${_percentage(route.heatSources[RouteHeatSource.esp32], digits: 1)} · '
+                            'LSTM ${_percentage(route.heatSources[RouteHeatSource.lstm], digits: 1)}'
+                            '${(route.heatSources[RouteHeatSource.simulated] ?? 0) > 0 ? ' · simulated ${_percentage(route.heatSources[RouteHeatSource.simulated], digits: 1)}' : ''}',
+                  style: TextStyle(fontSize: 11, color: hw.muted),
+                ),
+                if (!route.heatComplete)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Text(
+                      s.routeUnrankedReason(route.heatCoverage),
+                      style: TextStyle(fontSize: 11, color: hw.muted),
                     ),
                   ),
+                if (_plan!.reasons[role] case final reason?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      reason,
+                      style: TextStyle(fontSize: 12, color: hw.ink),
+                    ),
+                  ),
+                if (role != 'recommended' && route.id == _plan!.recommendedId)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      s.sameAsRecommended,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: hw.blue,
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 6),
+                TextButton.icon(
+                  onPressed: () {
+                    setState(() => _selectedRouteId = route.id);
+                    widget.onRouteSelected?.call(route);
+                  },
+                  icon: Icon(
+                    isSelected ? Icons.check_circle : Icons.map_outlined,
+                    size: 18,
+                  ),
+                  label: Text(isSelected ? s.viewingOnMap : s.viewOnMap),
                 ),
-              const SizedBox(height: 6),
-              TextButton.icon(
-                onPressed: () {
-                  setState(() => _selectedRouteId = route.id);
-                  widget.onRouteSelected?.call(route);
-                },
-                icon: Icon(
-                  isSelected ? Icons.check_circle : Icons.map_outlined,
-                  size: 18,
-                ),
-                label: Text(isSelected ? s.viewingOnMap : s.viewOnMap),
-              ),
+              ],
             ],
-          ],
-        ),
+          ),
         ),
       ),
     );
@@ -1025,7 +1047,6 @@ class RainRoutePanelState extends State<RainRoutePanel> {
           subtitle: Text(
             [
               '${s.isVi ? 'Nóng bức' : 'Heat'} ${measurement(segment.heatIndex)} · ${s.routeHeatSourceLabel(segment.source)}',
-              '${s.isVi ? 'Mưa' : 'Rain'} ${_percentage(segment.probability)}',
               if (segment.stationName != null)
                 '${segment.stationName} · ${s.isVi ? 'Cách điểm đánh giá' : 'Distance'} ${measurement(segment.stationDistanceKm, 'km')}',
               if (segment.measuredAt != null)

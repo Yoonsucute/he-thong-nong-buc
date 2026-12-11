@@ -77,29 +77,40 @@ BoxDecoration elevatedCardDecoration(
   ],
 );
 
+/// Màu 5 mức thang NOAA (xem kHeatLevelThresholds): An toàn, Thận trọng,
+/// Rất thận trọng, Nguy hiểm, Cực kỳ nguy hiểm; xám khi chưa có số.
 Color levelColor(int level) => switch (level) {
-  2 => const Color(0xFFDC2626),
-  1 => const Color(0xFFD97706),
+  4 => const Color(0xFF9F1239),
+  3 => const Color(0xFFDC2626),
+  2 => const Color(0xFFEA580C),
+  1 => const Color(0xFFCA8A04),
   0 => const Color(0xFF0D9488),
   _ => const Color(0xFF64748B),
 };
 
-Color adaptiveLevelColor(BuildContext context, int level) {
-  final hw = HeatWatchColors.of(context);
-  return switch (level) {
-    2 => hw.danger,
-    1 => hw.caution,
-    0 => hw.safe,
-    _ => hw.offline,
-  };
-}
+Color adaptiveLevelColor(BuildContext context, int level) =>
+    heatLevelColor(HeatWatchColors.of(context), level);
+
+Color heatLevelColor(HeatWatchColors hw, int level) => switch (level) {
+  4 => Color.lerp(hw.danger, const Color(0xFF9333EA), .45)!,
+  3 => hw.danger,
+  2 => Color.lerp(hw.caution, hw.danger, .45)!,
+  1 => hw.caution,
+  0 => hw.safe,
+  _ => hw.offline,
+};
 
 Color _levelColorOnSky(int level) => switch (level) {
-  2 => const Color(0xFFFFB4BA),
+  4 => const Color(0xFFF0ABFC),
+  3 => const Color(0xFFFFB4BA),
+  2 => const Color(0xFFFDBA74),
   1 => const Color(0xFFFDE68A),
   0 => const Color(0xFF99F6E4),
   _ => const Color(0xFFE2EEFF),
 };
+
+/// Thanh màu chỉ số nóng bức hiện từ 20 °C tới 60 °C.
+const _spectrumMin = 20.0, _spectrumMax = 60.0;
 
 class StatusBadge extends StatelessWidget {
   const StatusBadge({super.key, required this.level, this.onDark = false});
@@ -401,9 +412,10 @@ class HeatIndexCard extends StatelessWidget {
 
   double? _spectrumFraction(double? heat) {
     if (heat == null) return null;
-    if (heat <= 32) return ((heat - 20) / 12 * 0.476).clamp(0.02, 0.476);
-    if (heat <= 38) return 0.476 + (heat - 32) / 6 * 0.286;
-    return (0.762 + (heat - 38) / 6 * 0.238).clamp(0.762, 0.98);
+    return ((heat - _spectrumMin) / (_spectrumMax - _spectrumMin)).clamp(
+      0.02,
+      0.98,
+    );
   }
 
   @override
@@ -491,39 +503,33 @@ class HeatIndexCard extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      Expanded(
-                        flex: 48,
-                        child: Container(
-                          height: 6,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFF2DD4BF),
-                            borderRadius: BorderRadius.horizontal(
-                              left: Radius.circular(999),
+                      for (final (i, from) in [
+                        _spectrumMin,
+                        ...kHeatLevelThresholds,
+                      ].indexed) ...[
+                        if (i > 0) const SizedBox(width: 3),
+                        Expanded(
+                          flex:
+                              (((i < kHeatLevelThresholds.length
+                                              ? kHeatLevelThresholds[i]
+                                              : _spectrumMax) -
+                                          from) *
+                                      10)
+                                  .round(),
+                          child: Container(
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: _levelColorOnSky(i),
+                              borderRadius: BorderRadius.horizontal(
+                                left: Radius.circular(i == 0 ? 999 : 0),
+                                right: Radius.circular(
+                                  i == kHeatLevelThresholds.length ? 999 : 0,
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 3),
-                      Expanded(
-                        flex: 28,
-                        child: Container(
-                          height: 6,
-                          color: const Color(0xFFFBBF24),
-                        ),
-                      ),
-                      const SizedBox(width: 3),
-                      Expanded(
-                        flex: 24,
-                        child: Container(
-                          height: 6,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFFF87171),
-                            borderRadius: BorderRadius.horizontal(
-                              right: Radius.circular(999),
-                            ),
-                          ),
-                        ),
-                      ),
+                      ],
                     ],
                   ),
                   Positioned(
@@ -564,16 +570,16 @@ class HeatIndexCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 6),
-                const Text(
-                  '32°C',
-                  style: TextStyle(fontSize: 10, color: Color(0xFFD0E7FF)),
-                ),
-                const SizedBox(width: 6),
-                const Text(
-                  '38°C+',
-                  style: TextStyle(fontSize: 10, color: Color(0xFFD0E7FF)),
-                ),
+                for (final from in kHeatLevelThresholds) ...[
+                  const SizedBox(width: 6),
+                  Text(
+                    '${from.round()}°C',
+                    style: const TextStyle(
+                      fontSize: 10,
+                      color: Color(0xFFD0E7FF),
+                    ),
+                  ),
+                ],
               ],
             ),
           ],
@@ -942,12 +948,8 @@ class _TrendPainter extends CustomPainter {
     if (values.length <= 12) {
       for (var i = 0; i < points.length; i++) {
         final point = points[i];
-        final dotColor = switch (warningLevel(values[i])) {
-          2 => hw.danger,
-          1 => hw.caution,
-          0 => hw.safe,
-          _ => color,
-        };
+        final level = warningLevel(values[i]);
+        final dotColor = level < 0 ? color : heatLevelColor(hw, level);
         canvas.drawCircle(point, 5.5, Paint()..color = hw.cardSurface);
         canvas.drawCircle(point, 3.6, Paint()..color = dotColor);
       }

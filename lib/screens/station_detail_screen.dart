@@ -449,11 +449,7 @@ class _StationDetailScreenState extends State<StationDetailScreen>
     final selectedColor = adaptiveLevelColor(context, selectedLvl);
     final now = DateTime.now();
 
-    String levelLabel(int lvl) => lvl == 2
-        ? (s.isVi ? 'Nguy hiểm' : 'Danger')
-        : lvl == 1
-        ? (s.isVi ? 'Cảnh báo' : 'Caution')
-        : (s.isVi ? 'An toàn' : 'Safe');
+    String levelLabel(int lvl) => s.warningLabel(lvl < 0 ? 0 : lvl);
 
     return Container(
       decoration: elevatedCardDecoration(hw),

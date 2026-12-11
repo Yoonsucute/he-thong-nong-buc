@@ -200,17 +200,8 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   void _onRealtimeAlert(Reading reading) {
     if (!mounted) return;
-    final key = '${reading.deviceId}|${reading.createdAt?.toIso8601String()}';
-    setState(() {
-      final filtered = _alerts
-          .where(
-            (a) => '${a.deviceId}|${a.createdAt?.toIso8601String()}' != key,
-          )
-          .toList();
-      _alerts = [reading, ...filtered].take(100).toList();
-      _alertError = null;
-    });
-    // Không bật thanh thông báo; cảnh báo mới chỉ được thêm vào tab Cảnh báo.
+    // Máy chủ gộp bản tin liên tiếp thành đợt nóng: tải lại danh sách thay vì
+    // chèn từng bản tin thành một dòng. Không bật thanh thông báo.
     unawaited(_load());
   }
 
@@ -431,7 +422,7 @@ class _DashboardScreenState extends State<DashboardScreen>
         'destination': _routePanelKey.currentState!.destinationLabel,
         'distance_km': route.distanceKm,
         'duration_min': route.durationSeconds / 60,
-        'peak_rain': ?route.peakRain,
+        if (route.rainNotes.isNotEmpty) 'rain_note': route.rainNotes.join(' '),
         'peak_heat': ?route.peakHeat,
       },
     if (_userPosition != null)
@@ -483,7 +474,11 @@ class _DashboardScreenState extends State<DashboardScreen>
           (update?.remainingSeconds ?? session.route.durationSeconds) / 60,
       if (step != null) 'next': step.text,
       'next_m': ?update?.toNextM,
-      'rain_ahead': ?update?.rainAhead,
+      'rain_note':
+          ?(update?.rainNote ??
+          (session.route.rainNotes.isEmpty
+              ? null
+              : session.route.rainNotes.join(' '))),
       'heat_ahead': ?update?.heatAhead,
       'off_route': update?.status == NavStatus.offRoute,
     };
@@ -1268,7 +1263,16 @@ class _DashboardScreenState extends State<DashboardScreen>
     final hw = HeatWatchColors.of(context);
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final online = _stations.where((e) => e.online).length;
-    final hot = _stations.where((e) => (e.latest?.level ?? -1) > 0).length;
+    // Trạm "đang nóng": còn gửi số đo và mức cảnh báo > an toàn (trạm đã tắt không tính).
+    final hot = _stations
+        // Chỉ trạm thật, khớp danh sách cảnh báo (máy chủ bỏ trạm mô phỏng).
+        .where(
+          (e) =>
+              !e.isVirtual &&
+              e.online &&
+              (e.latest?.level ?? -1) >= kAlertLevel,
+        )
+        .length;
 
     return Scaffold(
       appBar: AppBar(
@@ -1524,13 +1528,15 @@ class _DashboardScreenState extends State<DashboardScreen>
             ),
             NavigationDestination(
               icon: Badge(
-                isLabelVisible: _alerts.isNotEmpty || hot > 0,
-                label: Text('${hot > 0 ? hot : _alerts.length}'),
+                // Chỉ đếm trạm đang nóng, không đếm số bản tin cũ trong danh sách.
+                isLabelVisible: hot > 0,
+                label: Text('$hot'),
                 child: const Icon(Icons.notifications_outlined),
               ),
               selectedIcon: Badge(
-                isLabelVisible: _alerts.isNotEmpty || hot > 0,
-                label: Text('${hot > 0 ? hot : _alerts.length}'),
+                // Chỉ đếm trạm đang nóng, không đếm số bản tin cũ trong danh sách.
+                isLabelVisible: hot > 0,
+                label: Text('$hot'),
                 child: const Icon(Icons.notifications),
               ),
               label: s.tabAlerts,
@@ -1667,7 +1673,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     final matchesFilter = switch (_filter) {
       _StationFilter.all => true,
       _StationFilter.online => e.online,
-      _StationFilter.warning => (e.latest?.level ?? -1) > 0,
+      _StationFilter.warning => (e.latest?.level ?? -1) >= kAlertLevel,
     };
     return matchesQuery && matchesFilter;
   }).toList();
@@ -1908,13 +1914,26 @@ class _DashboardScreenState extends State<DashboardScreen>
     Container(
       padding: const EdgeInsets.all(14),
       decoration: elevatedCardDecoration(hw, radius: 16),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _scaleItem(hw.safe, s.thresholdScaleSafe),
-          const SizedBox(width: 8),
-          _scaleItem(hw.caution, s.thresholdScaleCaution),
-          const SizedBox(width: 8),
-          _scaleItem(hw.danger, s.thresholdScaleDanger),
+          // Danh sách cảnh báo tính từ mức "Rất thận trọng" (thang NOAA).
+          Row(
+            children: [
+              for (var level = kAlertLevel; level <= 4; level++) ...[
+                if (level > kAlertLevel) const SizedBox(width: 8),
+                _scaleItem(
+                  heatLevelColor(hw, level),
+                  s.thresholdScaleItem(level),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            s.thresholdScaleSource,
+            style: TextStyle(fontSize: 11, color: hw.muted),
+          ),
         ],
       ),
     ),
@@ -2015,7 +2034,13 @@ class _DashboardScreenState extends State<DashboardScreen>
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  displayTime(alert.createdAt),
+                  alert.isAlertEpisode
+                      ? s.alertEpisodeSpan(
+                          displayTime(alert.startedAt, date: false),
+                          displayTime(alert.endedAt),
+                          alert.alertReadings ?? 1,
+                        )
+                      : displayTime(alert.createdAt),
                   style: TextStyle(fontSize: 12, color: hw.muted),
                 ),
               ],

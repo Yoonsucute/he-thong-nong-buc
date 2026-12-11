@@ -344,7 +344,8 @@ class _StationMapState extends State<StationMap> {
                   RouteHeatSource.lstm => const StrokePattern.dotted(
                     spacingFactor: 1.8,
                   ),
-                  RouteHeatSource.openMeteo => _modeledPattern,
+                  // Trạm mô phỏng: nét đứt riêng, không lẫn với trạm thật.
+                  RouteHeatSource.simulated => _modeledPattern,
                   _ => const StrokePattern.solid(),
                 },
         ),

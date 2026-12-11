@@ -1,6 +1,6 @@
 # Tiến độ dự án HeatWatch
 
-Cập nhật: 10/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md) (báo cáo cũ 05/12 đã lưu trữ ở [docs_archive/BAO_CAO_TINH_TRANG.md](docs_archive/BAO_CAO_TINH_TRANG.md)). Dựa trên mã nguồn hiện tại và cấu hình `backend/.env` trên máy phát triển.
+Cập nhật: 11/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md) (báo cáo cũ 05/12 đã lưu trữ ở [docs_archive/BAO_CAO_TINH_TRANG.md](docs_archive/BAO_CAO_TINH_TRANG.md)). Dựa trên mã nguồn hiện tại và cấu hình `backend/.env` trên máy phát triển.
 
 ## ✅ Đã làm được
 
@@ -18,6 +18,32 @@ Cập nhật: 10/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF
 - [ ] Khi thẻ "Dữ liệu trạm thật" báo đủ 152 cửa sổ: chạy `python backend/ml/evaluate_real_station.py --device ESP32_01 --output backend/ml/reports/real_eval_v1.json` (và thêm `--model`/`--scaler` của v2 để so), rồi đưa kết quả thật vào README và slide.
 - [ ] **Bật ESP32_01 chạy liên tục** (≥ 12 giờ để dự báo trạm thật, ≥ 7 ngày để đánh giá mô hình). Ngày 10/12: mới 41 giờ dữ liệu, chuỗi liên tục dài nhất 6 giờ.
 
+### Nhóm 1 — sửa lỗi chương trình (10–11/12/2026, chưa commit)
+- [x] A1 Trợ lý hiểu "sáng/trưa/chiều/tối/đêm" sau giờ: "lúc 7 giờ sáng" lúc 14:00 không còn ra 19:00 mà hỏi lại giờ (quá 5 giờ tới); thêm "7h sáng", "3 giờ rưỡi chiều", "7 giờ kém 15 tối", gõ không dấu, "at 7 am" (`backend/voice_assistant.py`, test `backend/test_voice_corpus.py`).
+- [x] A2 "tìm đường đến chợ Lớn ngày mai / sáng mai" (không có giờ): báo chỉ dự báo 5 giờ tới, hỏi giờ đi, giữ nơi đến.
+- [x] A3 Chuông chỉ đếm trạm **thật** đang nóng (mức ≥ Rất thận trọng), không còn hiện số bản tin cũ.
+- [x] A4 `/api/alerts` và tab Cảnh báo (app, web) mặc định bỏ trạm mô phỏng (`include_simulated=1` nếu cần) và gộp bản tin liên tiếp của một trạm thành một đợt (bắt đầu, kết thúc, chỉ số cao nhất).
+- [x] A5 Nhãn mô hình ghi đúng: tinh chỉnh trên dữ liệu mô phỏng, MAE đo trên dữ liệu mô phỏng.
+- [x] A6 Dọn: `.env.example` (`FORECAST_IMPUTATION=0`, bỏ `OPEN_METEO_*`), xóa `backend/static/rain_routes.js`, bỏ tham số `fresh` và tên `openMeteoTimeout` trong app.
+
+### Nhóm 2 — nghiệp vụ (11/12/2026, chưa commit)
+- [x] **Tìm đường tránh nóng** (đổi tên từ "tránh mưa"): xếp hạng tuyến chỉ theo chỉ số nóng bức, bỏ trọng số mưa 40 %. Cảm biến mưa chỉ dùng để thông báo: trạm **thật** trong 2 km quanh tuyến đang báo mưa thì hiện và đọc "Trạm 01 gần tuyến đang ghi nhận có mưa (đo lúc HH:MM)"; trạm mô phỏng không dùng. Tuyến chưa xếp hạng thì app nói rõ lý do và tỉ lệ thời gian đi có số liệu (`backend/rain_routes.py`, `backend/route_heat.py`, `lib/widgets/rain_route_panel.dart`).
+- [x] Không còn chữ "dự báo mưa", "khả năng mưa" ở app, web, trợ lý: LSTM chỉ dự báo chỉ số nóng bức. Ô "Khả năng mưa" ở tab Thời tiết (luôn "—") thay bằng **"Mưa tại trạm"** (Có mưa / Không mưa); thẻ Môi trường không còn "Xác suất %" hay "Trời khô ráo" đoán, không có số đo mưa thì ghi "Chưa có số đo".
+- [x] **Trạm mô phỏng dừng khi trạm thật tắt** (không có số đo mới trong 2 phút); bỏ hẳn Open-Meteo và hằng số 31 °C / 70 % trong `backend/virtual_devices.py`.
+- [x] Trạm mô phỏng không còn bị coi là số đo thật: `/api/weather`, `/api/environment` ưu tiên trạm thật và gắn `simulated`; trợ lý và app đọc "theo trạm mô phỏng"; nguồn nhiệt trên tuyến có loại "simulated" với nhãn riêng; "trạm nào nóng/mát nhất" ưu tiên trạm thật, trạm mô phỏng thì nói rõ.
+- [x] Thời tiết một nơi không có trạm (vd. Đà Lạt): trợ lý nói "Chưa có trạm đo gần Đà Lạt.", không hứa "5 giờ tới". Bán kính thống nhất 3 km ở app (`weather_panel.dart`) và máy chủ (`weather.py`).
+- [x] **Thang NOAA / National Weather Service** thống nhất ở máy chủ, web, app, trợ lý, Telegram/Zalo, firmware: dưới 27 °C An toàn; 27–32 Thận trọng; 32–41 Rất thận trọng; 41–54 Nguy hiểm; từ 54 Cực kỳ nguy hiểm. Một chỗ duy nhất: `backend/heat_levels.py` (web nhận qua `window.HEATWATCH_SCALE`, app `kHeatLevelThresholds` có test đối chiếu). Tab Cảnh báo, chuông, thông báo nền tính từ 32 °C; **Telegram/Zalo gửi từ 41 °C**, đổi được bằng `ALERT_HEAT_INDEX` trong `backend/.env` (vd. hạ xuống khi demo).
+- [x] Tin Telegram/Zalo vẫn gửi mọi người đã kết nối, nay ghi rõ tên trạm, khu vực (tọa độ + Google Maps), giờ đo và nguồn thang.
+- [x] Web: cảnh báo trực tiếp (SSE) bỏ qua trạm mô phỏng, trừ khi đang xem đúng trạm đó.
+- [x] Firmware: `getWarning` trong `firmware/heatwatch_a7680/heatwatch_a7680.ino` đổi sang thang NOAA (chữ không dấu). **Chỉ sửa code, chưa biên dịch thử, chưa nạp.**
+- [x] Test viết trước rồi mới sửa. Kết quả: backend 342 đạt (giai đoạn 1: 299), Flutter 259 đạt / 2 bỏ qua (giai đoạn 1: 246), `flutter analyze` sạch. Có thêm `backend/test_heat_levels.py`, `test/heat_scale_test.dart`.
+- [ ] Nạp firmware mới lên ESP32_01 (thang NOAA trên OLED).
+- [ ] Khởi động lại Flask, mở web bằng Ctrl+F5 (tệp tĩnh `dashboard.js` lên `ui-v35`); build lại APK.
+- [ ] Kiểm tra bằng mắt trên trình duyệt: cảnh báo trực tiếp của trạm mô phỏng không hiện khi không chọn trạm đó (bộ lọc SSE ở JS chưa có test tự động).
+- [ ] Web chỉ có 3 màu (xanh, vàng, đỏ) cho 5 mức NOAA; app có đủ 5 màu.
+- [ ] `tool/check_rain_routes_ui.py` kiểm tra khung tìm đường trên web đã bỏ: đề xuất xóa hoặc lưu trữ (người dùng quyết định).
+- [ ] `backend/.env` trên máy vẫn đặt `FORECAST_IMPUTATION=1` (code mặc định 0): người dùng tự đổi nếu muốn tắt nội suy.
+
 ### Thiết bị ESP32 (`firmware/`)
 - [x] Đo nhiệt độ, độ ẩm bằng SHT31; tính chỉ số nóng bức (HI) ngay trên mạch.
 - [x] Màn OLED hiển thị số đo và trạng thái GPS.
@@ -32,10 +58,10 @@ Cập nhật: 10/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF
 - [x] Nhận MQTT, lưu MySQL, tự tạo bảng và tự thêm cột còn thiếu.
 - [x] API: thiết bị, số đo mới nhất, lịch sử, cảnh báo, kiểm tra máy chủ.
 - [x] Đẩy cảnh báo trực tiếp xuống web và app (Server-Sent Events).
-- [x] Dự báo 5 giờ bằng LSTM. Mô hình đã huấn luyện bằng CSV thật: MAE 1,90 °C, RMSE 2,52 °C, R² 0,61 (30/11/2026).
+- [x] Dự báo 5 giờ bằng LSTM: MAE 1,90 °C, RMSE 2,52 °C, R² 0,61 (30/11/2026). *Đính chính 10/12: CSV fine-tune là Open-Meteo + dao động mô phỏng, không phải số đo thật; chỉ số chưa kiểm chứng trên cảm biến thật.*
 - [x] Script tự huấn luyện lại mô hình định kỳ (`ml/auto_finetune.py`).
-- [x] Thời tiết, UV, bụi PM2.5 từ Open-Meteo; cảnh báo sức khỏe chung cho mọi người.
-- [x] Tìm đường xe máy tránh nóng và mưa: tuyến lấy từ Valhalla; nhiệt lấy từ ESP32, rồi LSTM, rồi Open-Meteo; có xếp hạng tuyến.
+- [x] ~~Thời tiết, UV, bụi PM2.5 từ Open-Meteo~~ Nay thời tiết, mưa, bụi lấy từ trạm đo (UV đã bỏ 09/12, Open-Meteo đã gỡ khỏi thời gian chạy); cảnh báo sức khỏe chung cho mọi người.
+- [x] Tìm đường xe máy **tránh nóng**: tuyến lấy từ Valhalla; nhiệt lấy từ trạm thật, rồi LSTM, rồi trạm mô phỏng (ghi rõ); xếp hạng chỉ theo chỉ số nóng bức (11/12: bỏ Open-Meteo và trọng số mưa).
 - [x] Đăng nhập quản trị: có CSRF, chặn sau 10 lần sai, phiên 8 giờ.
 - [x] Tự nạp `backend/.env` khi khởi động (`backend/env_file.py`).
 - [x] 108 test backend đều qua.
@@ -51,12 +77,12 @@ Cập nhật: 10/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF
 - [x] 4 tab: Thời tiết, Bản đồ, Cảnh báo, Cài đặt. Tự làm mới mỗi 15 giây và nhận cảnh báo trực tiếp.
 - [x] Chi tiết trạm: lịch sử 24 giờ / 7 ngày, dự báo.
 - [x] Định vị người dùng, tìm địa chỉ, lưu địa điểm gần đây.
-- [x] Tìm đường tránh nóng/mưa, tô màu từng đoạn.
+- [x] Tìm đường tránh nóng, tô màu từng đoạn; báo mưa từ trạm thật gần tuyến.
 - [x] Thẻ "Môi trường & Cảnh báo sức khỏe".
 - [x] Giao diện sáng/tối, tiếng Việt/tiếng Anh, đổi địa chỉ máy chủ ngay trong app.
 - [x] APK release: `build/app/outputs/flutter-apk/app-release.apk`, build lúc 19:46 ngày 03/12/2026. Bản này chưa có các sửa đổi app của buổi tối.
 - [x] Bản web release chạy nhanh (`.\tool\check_flutter.ps1 web`, mở ở `localhost:8080`): hiện dữ liệu sau ~0,5 giây, có màn chờ nền tối, CanvasKit đóng gói kèm; bản đồ nền tối khi chờ ảnh vệ tinh, không hủy ô ảnh giữa chừng, 06/12/2026.
-- [x] Trợ lý giọng nói: nút mic nghe tiếng Việt, app tự tìm đường tránh mưa, xem thời tiết một nơi, mở tab, định vị; đọc câu trả lời. Backend `/api/assistant` dùng Claude khi có khóa, không thì dùng bộ hiểu lệnh tiếng Việt có sẵn (`backend/voice_assistant.py`), 06/12/2026.
+- [x] Trợ lý giọng nói: nút mic nghe tiếng Việt, app tự tìm đường tránh nóng (trước 11/12 gọi là "tránh mưa"), xem thời tiết một nơi, mở tab, định vị; đọc câu trả lời. Backend `/api/assistant` dùng Claude khi có khóa, không thì dùng bộ hiểu lệnh tiếng Việt có sẵn (`backend/voice_assistant.py`), 06/12/2026.
 - [x] Kiểm thử trợ lý với hơn 170 câu nói mẫu (`backend/test_voice_corpus.py`): có/không dấu, chữ hoa, đuôi câu "nhé/giúp mình/mà né mưa nha", giờ giấc, phương tiện, điểm đi "từ X"/"đang ở X", địa danh trùng từ thời tiết (Đà Nẵng, Hà Nội), câu hỏi trạm đo, ừ/dạ/thôi khỏi, tiếng Anh; dữ liệu gửi sai cho `/api/assistant` (không phải JSON, `text` không phải chữ, 300/301 ký tự, emoji, chữ tổ hợp NFD, ngữ cảnh rác); app chạy đúng từng loại lệnh và đọc lỗi khi không tìm thấy địa chỉ hoặc vị trí, 06/12/2026.
 - [x] Dẫn đường từng bước (turn-by-turn): máy chủ trả các bước rẽ tiếng Việt từ Valhalla (`backend/navigation_text.py`); app bám GPS mỗi 3 giây (`lib/services/navigation.dart`), báo trước chỗ rẽ 300 m và 60 m, báo mưa/nóng phía trước, báo đến nơi; thanh dẫn đường có nút "Tìm đường khác" và "Dừng", 06/12/2026.
 - [x] Đi sai đường: lệch khỏi tuyến quá 40 m (2 lần liên tiếp) thì tự tìm đường mới từ chỗ đang đứng; đi ngược hướng thì nhắc quay đầu, lùi quá 300 m thì tìm đường mới; GPS yếu thì không báo lệch nhầm, 06/12/2026.
@@ -93,13 +119,13 @@ Cập nhật: 10/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF
 - [x] Sửa lỗi nói mà trợ lý không phản hồi: micro tự tắt sau 3 giây kể từ lúc bật dù người dùng chưa kịp nói. Giờ chờ tối đa 8 giây để người dùng bắt đầu nói, nghe được chữ thì im 3 giây là xong câu (docs_archive/BAO_CAO_KIEM_THU_LUONG.md mục 7, lần 5), 08/12/2026.
 - [x] Trò chuyện liên tục: làm lệnh xong, trợ lý thu về khung nhỏ ở giữa dưới cùng (một dòng chữ và nút X) rồi nghe tiếp, người dùng không phải bấm lại. Câu hỏi tiếp ("bắt đầu dẫn đường không?") cũng hỏi ở khung nhỏ. Bấm X thì tắt trợ lý, câu gọi nghe lại (docs_archive/BAO_CAO_KIEM_THU_LUONG.md mục 7, lần 6), 08/12/2026.
 - [x] Trợ lý hiểu câu hỏi thời tiết khi micro nghe thiếu hoặc sai chữ ("thời Thủ Dầu Một thế nào", "thời tiếc ở Huế") và câu hỏi ngắn "Đà Lạt ra sao". Tên nơi có chữ "Thới" không còn bị cắt (docs_archive/BAO_CAO_KIEM_THU_LUONG.md mục 7, lần 7), 08/12/2026.
-- [x] Nguồn thời tiết dự phòng MET Norway khi Open-Meteo không phản hồi trong 13 giây. Hỏi trợ lý hoặc chọn nơi thì lấy số liệu mới đúng nơi đó (không dùng số đã lưu 10 phút); câu đọc nói rõ giờ của số liệu; tải mới lỗi thì báo lỗi, không đọc số cũ (docs_archive/BAO_CAO_KIEM_THU_LUONG.md mục 7, lần 8), 08/12/2026.
+- [x] *(Đã gỡ cùng Open-Meteo, commit `f576fd6`: thời tiết nay chỉ lấy từ trạm đo.)* ~~Nguồn thời tiết dự phòng MET Norway khi Open-Meteo không phản hồi trong 13 giây.~~ Hỏi trợ lý hoặc chọn nơi thì lấy số liệu mới đúng nơi đó (không dùng số đã lưu 10 phút); câu đọc nói rõ giờ của số liệu; tải mới lỗi thì báo lỗi, không đọc số cũ (docs_archive/BAO_CAO_KIEM_THU_LUONG.md mục 7, lần 8), 08/12/2026.
 - [x] Bỏ cách gọi "mưa phùn" (mã drizzle của mô hình) cho Việt Nam: gọi là mưa rất nhỏ / mưa nhỏ. Lượng mưa dưới 0,1 mm thì gọi là nhiều mây. Cảm biến mưa của trạm ESP32 trong vòng 3 km được ưu tiên hơn mô hình (docs_archive/BAO_CAO_KIEM_THU_LUONG.md mục 7, lần 9), 08/12/2026.
 - [x] Đã gỡ chế độ nghe câu gọi khi ẩn app/tắt màn hình (Vosk, dịch vụ nền Android) theo yêu cầu người dùng: chỉ cần nghe khi đang mở app. Bỏ thư viện Vosk nên APK không nặng thêm 29 MB; phần Android trở về như bản đã commit (docs_archive/BAO_CAO_KIEM_THU_LUONG.md mục 7, lần 10 và 11), 09/12/2026.
 - [x] Câu gọi trong app không còn tự thôi nghe sau 3 lỗi: lỗi thì nghe lại sau 3 s, 10 s, 30 s, 60 s. Máy chưa cho micro hoặc không có bộ nhận giọng thì nút trợ lý có chấm đỏ, Cài đặt báo lý do và có nút "Thử lại", 09/12/2026.
 - [x] Trợ lý tự tắt sau 12 giây im lặng: người dùng đã nói câu đầu tiên (câu gọi "Xin chào HeatWatch"/"hey HeatWatch" cũng tính) mà sau đó 12 giây không nói gì thì trợ lý tự tắt như bấm X, câu gọi nghe lại. Trả lời xong là trợ lý nghe tiếp luôn (khung lớn và khung nhỏ); nói trong 12 giây thì đếm lại từ đầu. Bấm nút mở mà chưa nói gì, hoặc đang gõ chữ, thì không tự tắt. Câu gọi nhận thêm cách máy hay viết "hey HeatWatch" (hey heat watch, hây hít oát, hê HeatWatch, hey heat watt…), câu thường như "hey Siri", "hít thở sâu" không bật trợ lý. Thử luồng trên Chrome (docs_archive/BAO_CAO_KIEM_THU_LUONG.md mục 7, lần 11), 09/12/2026.
 - [ ] Thử micro và câu gọi trên Chrome/Edge thật (trình duyệt thử nghiệm của Claude chặn micro).
-- [x] Không ghi mã mạch "ESP32_01" cho người dùng nữa: app, website, tin cảnh báo Telegram/Zalo và trợ lý đều gọi là "Trạm 01" (trạm ảo: "Trạm ảo 02"); chữ "ESP32" đổi thành "trạm"/"trạm đo". Trạm có tên riêng thì hiện tên riêng kèm số trạm. Hỏi trợ lý "trạm 15 bao nhiêu độ" cũng được. Mã thiết bị vẫn giữ nguyên trong cơ sở dữ liệu, MQTT và ô "Mã thiết bị" ở trang quản trị (`backend/station_names.py`, `stationLabel` trong `lib/models/sensor.dart`; docs_archive/BAO_CAO_KIEM_THU_LUONG.md mục 7, lần 12), 09/12/2026.
+- [x] Không ghi mã mạch "ESP32_01" cho người dùng nữa: app, website, tin cảnh báo Telegram/Zalo và trợ lý đều gọi là "Trạm 01" (trạm ảo: nay là "Trạm mô phỏng 11…18", 10/12); chữ "ESP32" đổi thành "trạm"/"trạm đo". Trạm có tên riêng thì hiện tên riêng kèm số trạm. Hỏi trợ lý "trạm 15 bao nhiêu độ" cũng được. Mã thiết bị vẫn giữ nguyên trong cơ sở dữ liệu, MQTT và ô "Mã thiết bị" ở trang quản trị (`backend/station_names.py`, `stationLabel` trong `lib/models/sensor.dart`; docs_archive/BAO_CAO_KIEM_THU_LUONG.md mục 7, lần 12), 09/12/2026.
 - [x] Dò lỗi app trên Chrome và sửa 5 lỗi: thẻ Môi trường ghi "Có mưa" theo mô hình trong khi trạm gần đó thấy khô (giờ theo cảm biến của trạm); thẻ ghi "đo tại trạm ESP32_13" (giờ "Trạm 13"); tiếng Anh còn nhãn UV/bụi mịn và lời khuyên tiếng Việt; chuyển tab mở tab mới ở giữa/cuối trang theo vị trí cuộn của tab cũ; danh sách trạm ghi số không nói là chỉ số nóng bức nên lệch với nhiệt độ trên ghim bản đồ (`test/environment_card_test.dart`; docs_archive/BAO_CAO_KIEM_THU_LUONG.md mục 7, lần 13), 09/12/2026.
 - [x] Trợ lý từ chối câu hỏi ngoài luồng (kiến thức chung, chính trị, toán, kể chuyện, văn thơ, code, dịch, nấu ăn, giá vàng/tiền ảo/chứng khoán, thể thao, chuyện tình cảm; cả tiếng Anh và gõ không dấu): nói rõ "câu này nằm ngoài phạm vi của mình" và việc mình làm được. Bộ luật chặn trước khi gửi Claude, lời dặn Claude cũng cấm trả lời kể cả khi bị nài nỉ. Câu tìm đường/thời tiết có chữ trùng ("sân bóng đá Mỹ Đình", "thủ đô Hà Nội") vẫn chạy bình thường. Thêm trả lời "chỉ số nóng bức là gì" và "nóng quá/say nắng nên làm gì". Sửa kèm 2 lỗi tìm đường: "bóng"/"chính"/"anh" bị đọc thành giờ (4g, 9h, 1h) và "Mỹ Đình" bị cắt còn "Mỹ" (docs_archive/BAO_CAO_KIEM_THU_LUONG.md mục 7, lần 14), 09/12/2026.
 - [x] Nguyên tắc cho trợ lý: không làm gì chỉ vì nghe thấy tên một nơi, chưa rõ ý thì hỏi lại. Chỉ nói tên nơi ("chợ Bến Thành") hoặc hỏi chung ("Đà Lạt thế nào") → hỏi "tìm đường hay xem thời tiết"; kể dự định ("mình đi/định đi chợ Bến Thành") → hỏi có muốn tìm đường không; "mai/tối nay mình đi Vũng Tàu" → hỏi thêm giờ đi, trả lời "có" mà chưa nói giờ thì hỏi giờ, không coi là đi ngay; cảm thán ("Đà Lạt lạnh lắm", "trời nóng quá") → hỏi có muốn xem thời tiết không; kể chuyện đã qua ("hôm qua mình đi chợ Bến Thành") → không làm gì. App nhớ nơi đang hỏi, lượt sau chỉ cần nói "tìm đường", "thời tiết", "có" hay "không". Có Claude thì câu chưa rõ ý được hỏi lại luôn, Claude đoán tìm đường/thời tiết mà câu không có chữ nào nói ý đó cũng bị bỏ; lời dặn Claude có thêm nguyên tắc này. Sửa kèm: "trạm xe buýt" bị hiểu là trạm đo (mở bản đồ) (docs_archive/BAO_CAO_KIEM_THU_LUONG.md lần 15), 09/12/2026.
@@ -124,24 +150,24 @@ Cập nhật: 10/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF
 - [x] Xóa tuổi / năm sinh.
 - [x] Xóa đăng nhập, đăng ký, quên mật khẩu (OTP Gmail) của người dùng app. Chỉ giữ đăng nhập quản trị `/admin`.
 - [x] **8 trạm ảo `ESP32_11`..`ESP32_18` rải lộn xộn quanh trạm thật, cách 450 m – 1,2 km** (`backend/virtual_devices.py`):
-  - Đi theo vị trí GPS của trạm thật. Khi trạm thật đang bật, nhiệt độ và độ ẩm bám theo trạm thật, lệch ±0,6 °C và ±2,5 %. Khi trạm thật tắt thì lấy Open-Meteo tại vị trí từng trạm, cache 10 phút. UV và mưa lấy của trạm thật nếu cảm biến hoạt động, không thì lấy Open-Meteo. Gửi bản tin giống firmware, đủ khối phần cứng.
-  - Hiện trên app/web như trạm thật, kể cả cảnh báo trực tiếp. Không gửi Telegram/Zalo và không được dùng khi huấn luyện LSTM.
+  - Đi theo vị trí GPS của trạm thật. Khi trạm thật đang bật, nhiệt độ và độ ẩm bám theo trạm thật, lệch ±0,6 °C và ±2,5 %. ~~Khi trạm thật tắt thì lấy Open-Meteo tại vị trí từng trạm, cache 10 phút.~~ Từ 11/12: trạm thật tắt thì trạm mô phỏng dừng gửi. Mưa lấy của trạm thật. Gửi bản tin giống firmware, đủ khối phần cứng.
+  - ~~Hiện trên app/web như trạm thật, kể cả cảnh báo trực tiếp.~~ Từ 10–11/12: luôn ghi "Trạm mô phỏng", không vào danh sách cảnh báo, chuông, cảnh báo trực tiếp. Không gửi Telegram/Zalo và không được dùng khi huấn luyện LSTM.
   - Chạy cùng Flask khi có `VIRTUAL_DEVICES=1` (đã bật trong `backend/.env`), hoặc chạy riêng bằng `python tool/virtual_devices.py`.
   - 8 trạm `VIRTUAL_01..08` đời đầu đã được ẩn, vẫn giữ lịch sử; `--purge` xóa hẳn.
   - 12 test trong `backend/test_virtual_devices.py`; tổng cộng 108 test backend đều qua.
   - [x] Kiểm thử nghiệm thu 03/12: 28 tình huống tự động (`backend/test_virtual_acceptance.py`) và 16 kiểm tra thật đều đạt, xem [docs_archive/KIEM_THU_THIET_BI_AO.md](docs_archive/KIEM_THU_THIET_BI_AO.md). Đã sửa 6 lỗi: trạm ảo nhảy khi có nhiều trạm thật; `.env` sai làm Flask không khởi động hoặc ghi MySQL liên tục; `VIRTUAL_AROUND` là trạm ảo; chạy trùng Flask và tool bị ghi trùng (giờ dùng khóa MySQL `GET_LOCK`); MySQL tắt thì log lặp lỗi. Tổng 136 test backend đều qua.
   - [x] Claude tự nghiệm thu 05/12 phần kiểm được qua API/tool: 9 trạm, khoảng cách 435 m – 1,2 km, nhiệt lệch ≤ 0,7 °C, tool không ghi trùng, trang quản trị mặc định chọn trạm thật.
   - [ ] Người dùng tự kiểm 3 mục còn lại ở mục 6 của `docs_archive/KIEM_THU_THIET_BI_AO.md`: xem bản đồ bằng mắt, tắt ESP32 thật 2–3 phút, Telegram/Zalo.
-- [x] **Website đã có tìm đường** (khung "Tìm đường tránh nóng/mưa" dưới bản đồ, `public.html`). Đã thử với trạm ảo: ra 2 tuyến, 100 % đoạn đường dùng nhiệt từ ESP32, giao diện tối hiển thị đúng.
+- [x] ~~**Website đã có tìm đường**~~ *(Đã bỏ: tìm đường chỉ còn trên app Flutter; `rain_routes.js` xóa 10/12.)* (khung "Tìm đường tránh nóng/mưa" dưới bản đồ, `public.html`). Đã thử với trạm ảo: ra 2 tuyến, 100 % đoạn đường dùng nhiệt từ ESP32, giao diện tối hiển thị đúng.
 - [x] **Số đo UV, mưa, bụi của ESP32 đã được dùng thật:**
   - Lưu vào `sensor_logs` qua 3 cột mới `uv_index`, `rain_detected`, `dust_ug_m3`; MySQL tự thêm cột khi khởi động.
   - Linh kiện báo lỗi (`hw.*.ok = false`) thì không lưu số đo của nó.
   - Lịch sử web, trang quản trị và file CSV có thêm cột UV, Mưa, Bụi.
-  - `/api/environment` ưu tiên UV và mưa của trạm ESP32 gần nhất: trạm trong bán kính 2 km, số đo không quá 10 phút. Không có trạm thì dùng Open-Meteo, và kết quả trả về ghi rõ nguồn.
+  - `/api/environment` ưu tiên UV và mưa của trạm ESP32 gần nhất: trạm trong bán kính 2 km, số đo không quá 10 phút. ~~Không có trạm thì dùng Open-Meteo~~ (đã gỡ: không có trạm thì không có số), kết quả trả về ghi rõ nguồn (`esp32`/`simulated`/`none`).
   - App: chi tiết trạm có ô UV / Mưa / Bụi tại trạm. Thẻ Thời tiết ghi "UV tại trạm", "Mưa tại trạm" khi dùng số đo ESP32.
 - [x] Bật bù dữ liệu thiếu cho dự báo (`FORECAST_IMPUTATION=1` trong `backend/.env`).
 - [x] Nhãn trạm trên bản đồ app chỉ còn mã thiết bị và nhiệt độ. Web công khai bỏ popup cảnh báo ở góc phải.
-- [x] Vùng nhiệt trên bản đồ (web và app) không còn chồng lên nhau. Bán kính mỗi vùng tối đa 450 m nhưng không quá nửa khoảng cách tới trạm gần nhất, nên mỗi chỗ chỉ mang màu của trạm gần nó nhất. Điểm đang xem thời tiết Open-Meteo chỉ vẽ vòng nét đứt, không tô màu đè lên.
+- [x] Vùng nhiệt trên bản đồ (web và app) không còn chồng lên nhau. Bán kính mỗi vùng tối đa 450 m nhưng không quá nửa khoảng cách tới trạm gần nhất, nên mỗi chỗ chỉ mang màu của trạm gần nó nhất. Điểm đang xem thời tiết (không phải trạm) chỉ vẽ vòng nét đứt, không tô màu đè lên.
 - [x] Bỏ hẳn thanh/popup cảnh báo nổi ở cả app (SnackBar "△ Cảnh báo nóng · …  Xem") và web (trang công khai lẫn trang quản trị); cảnh báo chỉ hiện trong tab/mục Cảnh báo và số trên chuông. Tiếng bíp và thông báo trình duyệt trên web (chỉ khi người dùng bật) tối đa 10 phút một lần; mức cảnh báo tăng lên thì báo ngay.
 - [x] Tab Cài đặt trong app bỏ tiêu đề "Cài đặt & Tài khoản" và dòng mô tả.
 - [x] Trang quản trị, mục Lịch sử & CSV: có ô chọn thiết bị. Mặc định chọn thiết bị thật (không phải trạm ảo); `/api/devices` có thêm cờ `is_virtual`.
@@ -160,7 +186,7 @@ Cập nhật: 10/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF
 - [x] Khi mở app (sau hộp xin quyền vị trí), app hỏi "Nhận cảnh báo qua Zalo hoặc Telegram?" một lần. Chọn kênh thì app đưa mã 6 số; người dùng gửi mã cho bot (Telegram: bấm "Mở Telegram" rồi Bắt đầu) là kết nối xong. Tab Cài đặt có thẻ "Cảnh báo qua Zalo / Telegram" để kết nối, tắt, gửi tin thử. Máy chủ gửi cảnh báo nóng bức/UV/bụi tới mọi người đã kết nối (`backend/notify_links.py`, `lib/widgets/notify_consent.dart`), 07/12/2026.
 - [x] **Tạo bot và điền mã bí mật** (09/12/2026: Telegram `@heatwatch_canhbao_bot` "HeatWatch Cảnh báo", Zalo "Bot HeatWatch"; mã đã điền vào `backend/.env`, thêm `ZALO_BOT_NAME=Bot HeatWatch` để app ghi đúng tên bot cần tìm; `ZALO_BOT_LINK` để trống vì chưa có đường dẫn mở chat riêng kiểm chứng được). Ghi chú cũ: bot Telegram bằng @BotFather → `TELEGRAM_BOT_TOKEN`; Zalo Bot ở https://bot.zaloplatforms.com → `ZALO_BOT_TOKEN`, thêm `ZALO_BOT_LINK` (đường dẫn mở chat với bot) nếu có. Điền vào `backend/.env` rồi khởi động lại Flask. Chưa có mã thì app không hỏi. Kiểm tra mã bằng `python tool/check_notify_bots.py` (gọi getMe, không in mã; thêm `--kenh telegram --gui <chat_id>` để gửi tin thử). 09/12: đã đối chiếu phần Zalo với tài liệu bot.zaloplatforms.com (getMe, getUpdates trả một object, lỗi 408, sendMessage ≤ 2000 ký tự): khớp; lưu ý getUpdates không chạy khi bot đã đặt webhook.
 - [x] Thử kết nối thật trên máy tính 09/12: gửi mã 6 số cho cả 2 bot → bot trả lời "Đã kết nối HeatWatch"; `/api/notify/test` gửi tin thử tới Telegram và Zalo đều nhận được. Telegram và Zalo của chủ máy đang liên kết sẵn (gửi "dừng" để ngừng).
-- [ ] Kết nối từ app trên điện thoại và chờ một cảnh báo thật (HI ≥ 38 °C hoặc PM2.5 ≥ 55,5 tại trạm thật). Phần Zalo viết theo tài liệu API Zalo Bot (getUpdates trả từng tin, lỗi 408 = chưa có tin) nhưng chưa thử với bot thật.
+- [ ] Kết nối từ app trên điện thoại và chờ một cảnh báo thật (HI ≥ 41 °C theo thang NOAA, hoặc hạ `ALERT_HEAT_INDEX` khi demo; bụi chưa hiệu chuẩn nên không gửi cảnh báo bụi). Phần Zalo viết theo tài liệu API Zalo Bot (getUpdates trả từng tin, lỗi 408 = chưa có tin) nhưng chưa thử với bot thật.
 - [ ] **Mô hình LSTM mới ở mức khá (R² 0,61).** Cần thêm dữ liệu đo thật rồi huấn luyện lại.
 - [x] Đã đặt lịch Windows **HeatWatch Auto Finetune** (Chủ nhật 21:00, chạy bù khi máy bật lại) qua `tool/auto_finetune_task.cmd`; nhật ký `backend/ml/auto_finetune.log`. Thêm chốt: chỉ thay mô hình khi RMSE mới thấp hơn (đã thử: mô hình kém hơn bị bỏ, mô hình cũ giữ nguyên); thiếu dữ liệu thì bỏ qua êm.
 - [ ] **ESP32 chưa có đoạn dữ liệu liên tục đủ 17 giờ** trong MySQL (4.657 bản ghi từ 29/10 nhưng bị gián đoạn), nên chưa huấn luyện lại bằng dữ liệu thật được. Cần để trạm chạy liên tục.
@@ -177,10 +203,10 @@ Chi tiết trong [docs_archive/BAO_CAO_KIEM_THU_LUONG.md](docs_archive/BAO_CAO_K
 - [x] Hỏi trạm trả lời luôn: nóng nhất, mát nhất, chỉ số nóng bức hiện tại (trạm gần nhất, kèm mức an toàn/cảnh báo/nguy hiểm; app gửi thêm khoảng cách tới trạm).
 - [x] "tuyến này dài bao nhiêu"; từ chối nghe nhạc ("phát nhạc", "play some music") đúng ngôn ngữ người nói.
 - [x] Không lấy được GPS: trợ lý hỏi "Bạn đang ở đâu?", nhớ nơi đến và giờ đi, người dùng nói tên nơi là tìm đường tiếp (`awaiting = "origin"`).
-- [x] Open-Meteo chậm: máy chủ thử lại một lần khi quá giờ (`HTTP_ATTEMPTS`), app chờ tới 30 giây.
+- [x] Open-Meteo chậm: máy chủ thử lại một lần khi quá giờ (`HTTP_ATTEMPTS`), app chờ tới 30 giây. *(Open-Meteo đã gỡ; cơ chế thử lại vẫn dùng cho Valhalla/tìm địa chỉ.)*
 - [x] Đổi nơi xem thời tiết thì bỏ ngay số liệu môi trường của nơi cũ.
-- [x] Thẻ "HIỆN TẠI" chỉ dùng số trạm đang kết nối; trạm mất kết nối thì dùng Open-Meteo, chỉ còn số cũ thì ghi "Số đo cũ" kèm ngày giờ.
-- [x] Lệnh "thời tiết ở …" đọc luôn nhiệt độ, độ ẩm, chỉ số nóng bức, khả năng mưa và lời khuyên.
+- [x] Thẻ "HIỆN TẠI" chỉ dùng số trạm đang kết nối; trạm mất kết nối thì ~~dùng Open-Meteo~~ dùng số của máy chủ (trạm trong 3 km), chỉ còn số cũ thì ghi "Số đo cũ" kèm ngày giờ.
+- [x] Lệnh "thời tiết ở …" đọc luôn nhiệt độ, độ ẩm, chỉ số nóng bức, mưa tại trạm (11/12: không còn "khả năng mưa") và lời khuyên.
 - [x] Chừa chỗ dưới trang cho nút trợ lý nổi, không che thẻ tuyến đường.
 - [ ] Thử lại các luồng trên trên Chrome thật (lúc sửa xong, tiện ích Claude in Chrome chưa kết nối). Thử cả micro và câu gọi "Xin chào trợ lý AI".
 
@@ -210,6 +236,7 @@ Chi tiết trong [docs_archive/BAO_CAO_KIEM_THU_LUONG.md](docs_archive/BAO_CAO_K
 - [x] Đã commit các thay đổi ngày 05/12/2026 (`643e1ed`).
 
 ## Thứ tự ưu tiên đề xuất
+0. (11/12) Xem lại thay đổi Nhóm 1 + Nhóm 2 rồi commit; khởi động lại Flask, Ctrl+F5; nạp firmware mới (thang NOAA); build lại APK.
 1. Khởi động lại Flask để chạy code mới (bỏ UV mức sàn, hỗ trợ tài khoản MQTT).
 2. Commit các thay đổi ngày 05/12 (trưa).
 3. Cài APK mới lên điện thoại, cho phép thông báo, thử thông báo khi đóng app.

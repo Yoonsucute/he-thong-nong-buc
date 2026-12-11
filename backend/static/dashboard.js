@@ -111,12 +111,29 @@
       position.status === "current" && Number.isInteger(device.satellites) ? ` · ${device.satellites} vệ tinh` : "";
     return `${position.status === "last_known" ? "Vị trí gần nhất · " : ""}${description}${fix} · ${timeText(position.updatedAt)}`;
   }
+  // Thang NOAA do máy chủ gửi (backend/heat_levels.py → window.HEATWATCH_SCALE); không đặt ngưỡng ở đây.
+  const HEAT_SCALE = window.HEATWATCH_SCALE || { levels: [], alert_min: Infinity, source: "" };
+  const HEAT_CSS = { safe: "normal", caution: "caution", extreme_caution: "caution", danger: "danger", extreme_danger: "danger" };
+  const HEAT_ICON = { safe: "✓", caution: "△", extreme_caution: "△", danger: "⚠", extreme_danger: "⚠" };
+  const HEAT_COLOR = { normal: "#14b8a6", caution: "#f59e0b", danger: "#ef4444", neutral: "#64748b" };
+  function heatBand(heat) {
+    if (heat === null || !HEAT_SCALE.levels.length) return null;
+    let band = HEAT_SCALE.levels[0];
+    for (const item of HEAT_SCALE.levels) if (item.from !== null && heat >= item.from) band = item;
+    return band;
+  }
   function warning(value) {
     const heat = numeric(value?.heat_index);
-    const level = ["normal", "caution", "danger"].includes(value?.warning_level)
-      ? value.warning_level : heat === null ? "neutral" : heat >= 38 ? "danger" : heat >= 32 ? "caution" : "normal";
-    return { level, label: ({ normal: "✓ An toàn", caution: "△ Cảnh báo nóng", danger: "⚠ Cực kỳ nguy hiểm", neutral: "Chưa có dữ liệu" })[level] };
+    const band = HEAT_SCALE.levels.find((item) => item.code === value?.warning_level) || heatBand(heat);
+    if (!band) return { level: "neutral", code: "unknown", label: "Chưa có dữ liệu" };
+    return { level: HEAT_CSS[band.code], code: band.code, label: `${HEAT_ICON[band.code]} ${band.label}` };
   }
+  // Từ mức "Rất thận trọng": tính là cảnh báo (tab Cảnh báo, chuông, đếm trạm nóng).
+  function isHeatAlert(value) {
+    const heat = numeric(value?.heat_index);
+    return heat !== null && heat >= HEAT_SCALE.alert_min;
+  }
+  function heatColor(heat) { return HEAT_COLOR[warning({ heat_index: heat }).level]; }
   function badge(label, level) { return node("span", `badge-status ${level}`, label); }
   function message(id, text, error = false) {
     const target = $(id);
@@ -400,7 +417,7 @@
     const active = state.devices.filter((device) => device.enabled);
     $("total-devices").textContent = String(active.length);
     $("online-count").textContent = `${active.filter((device) => device.is_online).length} đang kết nối${publicView ? "" : ` · ${state.devices.length - active.length} đã tắt`}`;
-    const warnings = active.filter((device) => device.latest && warning(device.latest).level !== "normal" && warning(device.latest).level !== "neutral").length;
+    const warnings = active.filter((device) => device.latest && isHeatAlert(device.latest)).length;
     $("warning-count").textContent = String(warnings);
     const navAlert = $("nav-alert-count");
     if (navAlert) {
@@ -524,11 +541,17 @@
     $("station-list").replaceChildren(...(cards.length ? cards : [node("p", "section-message", query ? "Không tìm thấy trạm. Thử tên hoặc mã khác." : "Chưa có điểm đo. Thiết bị sẽ tự xuất hiện khi gửi dữ liệu.")]));
   }
 
+  // Thanh phổ 3 đoạn (2fr · 1.2fr · 1fr): dưới mức cảnh báo, từ mức cảnh báo
+  // đến mức Nguy hiểm, từ Nguy hiểm trở lên. Mốc lấy từ thang NOAA của máy chủ.
   function heatSpectrumPercent(heat) {
     if (heat === null) return null;
-    if (heat <= 32) return Math.max(2, Math.min(47.6, ((heat - 20) / 12) * 47.6));
-    if (heat <= 38) return 47.6 + ((heat - 32) / 6) * 28.6;
-    return Math.min(98, 76.2 + ((heat - 38) / 6) * 23.8);
+    const alertFrom = HEAT_SCALE.alert_min;
+    const dangerFrom = HEAT_SCALE.levels.find((item) => item.code === "danger")?.from;
+    if (!Number.isFinite(alertFrom) || !Number.isFinite(dangerFrom)) return null;
+    const low = alertFrom - 12, high = dangerFrom + (dangerFrom - alertFrom);
+    if (heat <= alertFrom) return Math.max(2, Math.min(47.6, ((heat - low) / (alertFrom - low)) * 47.6));
+    if (heat <= dangerFrom) return 47.6 + ((heat - alertFrom) / (dangerFrom - alertFrom)) * 28.6;
+    return Math.min(98, 76.2 + ((heat - dangerFrom) / (high - dangerFrom)) * 23.8);
   }
 
   function renderReading(device) {
@@ -636,7 +659,7 @@
       const heatLevel = warning(device.latest).level;
       if (state.showThermal && state.thermalLayer) {
         // Mỗi vùng thuộc đúng 1 trạm (trạm gần nhất), không chồng lên vùng khác nên màu không bị pha.
-        const thermalColor = heatLevel === "danger" ? "#ef4444" : heatLevel === "caution" ? "#f59e0b" : heatLevel === "normal" ? "#14b8a6" : "#64748b";
+        const thermalColor = HEAT_COLOR[heatLevel] || HEAT_COLOR.neutral;
         const radius = zoneRadius[index];
         // Vùng của trạm mô phỏng: viền nét đứt, tô nhạt, để không lẫn với số đo thật.
         const simulated = Boolean(device.is_virtual);
@@ -683,9 +706,9 @@
       }
     });
     if (state.showThermal && state.thermalLayer && state.activeThermalPoint) {
-      // Điểm đang xem thời tiết (Open-Meteo): chỉ vẽ vòng nét đứt, không tô màu đè lên vùng của trạm đo.
+      // Điểm đang xem thời tiết: chỉ vẽ vòng nét đứt, không tô màu đè lên vùng của trạm đo.
       const { lat, lon, heatIndex } = state.activeThermalPoint;
-      const thermalColor = heatIndex >= 38 ? "#ef4444" : heatIndex >= 32 ? "#f59e0b" : "#14b8a6";
+      const thermalColor = heatColor(heatIndex);
       L.circle([lat, lon], {
         radius: 150, color: thermalColor, fill: false,
         weight: 2, opacity: 0.85, dashArray: "6 6", interactive: false,
@@ -747,7 +770,10 @@
       const area = chart.chartArea;
       if (!yScale || !area) return;
       const ctx = chart.ctx;
-      for (const [val, color, label] of [[32, "rgba(217,119,6,0.55)", "32°C Cảnh báo"], [38, "rgba(220,38,38,0.55)", "38°C Nguy hiểm"]]) {
+      const lines = HEAT_SCALE.levels.filter((band) => band.from !== null && band.from >= HEAT_SCALE.alert_min)
+        .map((band) => [band.from, HEAT_CSS[band.code] === "danger" ? "rgba(220,38,38,0.55)" : "rgba(217,119,6,0.55)",
+          `${band.from}°C ${band.label}`]);
+      for (const [val, color, label] of lines) {
         if (val < yScale.min || val > yScale.max) continue;
         const y = yScale.getPixelForValue(val);
         ctx.save();
@@ -1021,7 +1047,7 @@
     if ($("forecast-chart")?.parentElement) $("forecast-chart").parentElement.hidden = !window.Chart;
     if (window.Chart) {
       const values = hours.map((hour) => numeric(hour.heat_index));
-      const pointColors = values.map((v) => v >= 38 ? "#dc2626" : v >= 32 ? "#d97706" : "#0ea5a4");
+      const pointColors = values.map((v) => heatColor(v));
       const options = chartOptions();
       options.plugins.legend.display = false;
       options.scales.y.suggestedMin = Math.floor(Math.min(...values, 28) - 1);
@@ -1061,12 +1087,16 @@
     if (isNew) heading.append(node("span", "alert-new-tag", "MỚI"));
     const stationLabel = readingStation(reading);
     detail.append(heading, node("p", "", `${stationLabel} · Chỉ số nóng bức ${measure(reading.heat_index, " °C")} · Nhiệt độ ${measure(reading.temperature, " °C")} · Độ ẩm ${measure(reading.humidity, " %")}`));
-    item.append(node("span", "alert-symbol", level.level === "danger" ? "⚠" : "△"), detail, node("time", "alert-time", timeText(reading.created_at)));
+    // Máy chủ gộp bản tin liên tiếp thành một đợt: hiện khoảng thời gian và số bản tin.
+    const when = reading.started_at && reading.ended_at
+      ? `${timeText(reading.started_at, true)} – ${timeText(reading.ended_at)} · ${reading.readings ?? 1} bản tin · chỉ số cao nhất`
+      : timeText(reading.created_at);
+    item.append(node("span", "alert-symbol", level.level === "danger" ? "⚠" : "△"), detail, node("time", "alert-time", when));
     return item;
   }
   function renderAlerts(readings, newKeys = new Set()) {
     state.alerts = Array.isArray(readings) ? readings.slice(0, 50) : [];
-    message("alert-message", state.alerts.length ? `${state.alerts.length} bản đo cảnh báo gần nhất. Tự động cập nhật theo thời gian thực.` : "Không có bản đo vượt ngưỡng tại điểm đo này.");
+    message("alert-message", state.alerts.length ? `${state.alerts.length} đợt nóng gần nhất (bản tin liên tiếp được gộp). Tự động cập nhật theo thời gian thực.` : "Không có bản đo vượt ngưỡng tại điểm đo này.");
     $("alert-list").replaceChildren(...state.alerts.map((reading) => buildAlertItem(reading, newKeys.has(alertKey(reading)))));
   }
   function setAlertLiveStatus(mode, text) {
@@ -1114,10 +1144,23 @@
   }
   function handleRealtimeAlert(reading) {
     if (!reading || numeric(reading.heat_index) === null) return;
+    // Trạm mô phỏng không phải số đo thật: bỏ qua, trừ khi người dùng đang xem đúng trạm đó (khớp /api/alerts).
+    if (isSimulated(reading.device_id) && reading.device_id !== state.selectedId) return;
     const key = alertKey(reading);
     if (!state.selectedId || reading.device_id === state.selectedId) {
-      const merged = [reading, ...state.alerts.filter((item) => alertKey(item) !== key)].slice(0, 50);
-      renderAlerts(merged, new Set([key]));
+      // Bản tin mới thuộc đợt đang diễn ra (cùng trạm, cách ≤ 30 phút) thì gộp vào đợt đó.
+      const head = state.alerts[0];
+      const gap = head ? parseTime(reading.created_at) - parseTime(head.ended_at || head.created_at) : NaN;
+      let episode;
+      if (head && head.device_id === reading.device_id && gap >= 0 && gap <= 30 * 60 * 1000) {
+        const higher = numeric(reading.heat_index) > numeric(head.heat_index);
+        episode = { ...(higher ? reading : head), started_at: head.started_at || head.created_at,
+          ended_at: reading.created_at, created_at: reading.created_at, readings: (head.readings ?? 1) + 1 };
+      } else {
+        episode = { ...reading, started_at: reading.created_at, ended_at: reading.created_at, readings: 1 };
+      }
+      const rest = episode.readings > 1 ? state.alerts.slice(1) : state.alerts.filter((item) => alertKey(item) !== key);
+      renderAlerts([episode, ...rest].slice(0, 50), new Set([alertKey(episode)]));
     }
     const navBadge = $("nav-alert-count");
     if (navBadge) {

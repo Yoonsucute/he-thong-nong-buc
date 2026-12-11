@@ -2,10 +2,12 @@ import 'package:latlong2/latlong.dart';
 
 import 'sensor.dart';
 
+/// Mức nóng bức của đoạn đường: low < 32 °C, moderate 32–41 (Rất thận
+/// trọng), high từ 41 (Nguy hiểm trở lên), theo thang NOAA của máy chủ.
 enum RouteRisk {
   low('Thấp'),
-  moderate('Cảnh báo'),
-  high('Cao'),
+  moderate('Rất thận trọng'),
+  high('Nguy hiểm'),
   unknown('Chưa đủ dữ liệu');
 
   const RouteRisk(this.label);
@@ -16,8 +18,9 @@ enum RouteRisk {
 
 enum RouteHeatSource {
   esp32('esp32', 'Trạm đo (SHT31)'),
+  // Trạm mô phỏng: chỉ để thử, không phải số đo cảm biến thật.
+  simulated('simulated', 'Trạm mô phỏng'),
   lstm('lstm', 'Dự báo LSTM'),
-  openMeteo('open_meteo', 'Dự báo khu vực'),
   unknown('unknown', 'Chưa có nguồn');
 
   const RouteHeatSource(this.key, this.label);
@@ -37,7 +40,6 @@ class RouteSegment {
       heatIndex = number(data['heat_index']),
       temperature = number(data['temperature']),
       humidity = number(data['humidity']),
-      probability = number(data['probability_percent']),
       stationName = data['station_name'] as String?,
       stationDistanceKm = number(data['station_distance_km']);
 
@@ -45,11 +47,7 @@ class RouteSegment {
   final RouteRisk risk;
   final RouteHeatSource source;
   final DateTime? passedAt, measuredAt;
-  final double? heatIndex,
-      temperature,
-      humidity,
-      probability,
-      stationDistanceKm;
+  final double? heatIndex, temperature, humidity, stationDistanceKm;
   final String? stationName;
 }
 
@@ -100,12 +98,9 @@ class RainRoute {
     : id = data['id'] as String,
       distanceKm = (data['distance_km'] as num).toDouble(),
       durationSeconds = (data['duration_seconds'] as num).toDouble(),
-      weatherComplete = data['weather_complete'] == true,
       heatComplete = data['heat_complete'] == true,
       heatRisk = RouteRisk.fromJson(data['heat_risk']),
       peakHeat = number(data['max_heat_index']),
-      peakRain = number(data['max_rain_probability']),
-      rainCoverage = number(data['weather_coverage_percent']),
       heatCoverage = number(data['heat_coverage_percent']),
       heatSources = {
         for (final source in RouteHeatSource.values)
@@ -122,18 +117,30 @@ class RainRoute {
       steps = [
         for (final raw in data['steps'] is List ? data['steps'] as List : [])
           ?RouteStep.tryParse(raw),
+      ],
+      rainNotes = [
+        for (final raw
+            in data['rain_notices'] is List
+                ? data['rain_notices'] as List
+                : const [])
+          if (raw is Map && raw['text'] is String) raw['text'] as String,
       ];
   final String id;
   final double distanceKm, durationSeconds;
-  final bool weatherComplete, heatComplete;
+  final bool heatComplete;
   final RouteRisk heatRisk;
-  final double? peakHeat, peakRain, rainCoverage, heatCoverage;
+  final double? peakHeat, heatCoverage;
   final Map<RouteHeatSource, double?> heatSources;
   final List<LatLng> geometry;
   final List<RouteSegment> segments;
 
   /// Bước rẽ theo thứ tự; rỗng nếu máy chủ cũ chưa gửi.
   final List<RouteStep> steps;
+
+  /// Trạm đo THẬT gần tuyến đang ghi nhận có mưa ("Trạm 01 gần tuyến đang ghi
+  /// nhận có mưa (đo lúc 15:00)."). Chỉ để thông báo; HeatWatch không dự báo
+  /// mưa và không xếp hạng tuyến theo mưa.
+  final List<String> rainNotes;
 }
 
 class RainPlan {

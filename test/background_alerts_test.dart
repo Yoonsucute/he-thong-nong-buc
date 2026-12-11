@@ -36,7 +36,7 @@ void main() {
       stations: stations,
       now: now,
     );
-    expect(decision.level, 2);
+    expect(decision.level, 3); // 44,9 °C: Nguy hiểm (NOAA)
     expect(decision.notice!.title, 'Nóng bức nguy hiểm');
     expect(
       decision.notice!.body,
@@ -93,7 +93,7 @@ void main() {
       lastAlertAt: now.subtract(const Duration(minutes: 30)),
       english: true,
     );
-    expect(decision.notice!.title, 'Heat caution');
+    expect(decision.notice!.title, 'Heat: extreme caution'); // 34 °C (NOAA)
     expect(decision.notice!.body, 'Trạm Phú Hòa: heat index 34.0 °C');
   });
 

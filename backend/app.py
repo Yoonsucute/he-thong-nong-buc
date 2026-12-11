@@ -17,6 +17,7 @@ try:
     from .admin_auth import admin_required, init_admin_auth
     from .alerts_notifier import dispatch_alert_async, dust_calibrated, health_advisory
     from .env_file import load_env_file
+    from . import heat_levels
     from .notify_links import bp as notify_api, start_bots as start_notify_bots
     from .rain_routes import http_json, init_rain_routes
     from .virtual_devices import is_virtual
@@ -28,6 +29,7 @@ except ImportError:
     from admin_auth import admin_required, init_admin_auth
     from alerts_notifier import dispatch_alert_async, dust_calibrated, health_advisory
     from env_file import load_env_file
+    import heat_levels
     from notify_links import bp as notify_api, start_bots as start_notify_bots
     from rain_routes import http_json, init_rain_routes
     from virtual_devices import is_virtual
@@ -37,11 +39,11 @@ except ImportError:
 load_env_file()
 try:
     from .ml.ml_service import calculate_heat_index, run_lstm_forecast, ForecastUnavailable
-    from .ml.real_data import status_report as real_data_status_report
+    from .ml.real_data import real_device_filter, status_report as real_data_status_report
     from .virtual_devices import LEGACY_PREFIX, VIRTUAL_IDS
 except ImportError:
     from ml.ml_service import calculate_heat_index, run_lstm_forecast, ForecastUnavailable
-    from ml.real_data import status_report as real_data_status_report
+    from ml.real_data import real_device_filter, status_report as real_data_status_report
     from virtual_devices import LEGACY_PREFIX, VIRTUAL_IDS
 
 app = Flask(__name__, instance_path=str(Path(__file__).resolve().parent / "instance"))
@@ -249,11 +251,9 @@ def gps_json(values):
             "satellites": satellites if type(satellites) is int else None}
 
 def warning_for(value):
-    if value >= 38:
-        return "danger", "CỰC KỲ NGUY HIỂM"
-    if value >= 32:
-        return "caution", "CẢNH BÁO NÓNG"
-    return "normal", "AN TOÀN"
+    """Mức cảnh báo theo thang NOAA trong heat_levels.py: (mã, nhãn viết hoa)."""
+    level = heat_levels.level_for(value)
+    return level["code"], level["label"].upper()
 
 def reading_json(row):
     result = {key: float(value) if isinstance(value, Decimal) else value for key, value in row.items()}
@@ -319,6 +319,15 @@ def filter_arguments():
     if "start" in times and "end" in times and times["start"] > times["end"]:
         raise ApiError("Thời gian bắt đầu phải trước thời gian kết thúc.")
     return (" WHERE " + " AND ".join(conditions) if conditions else ""), parameters
+
+@app.context_processor
+def inject_heat_scale():
+    # Web đọc thang NOAA từ đây (window.HEATWATCH_SCALE), không tự đặt ngưỡng.
+    return {"heat_scale": heat_levels.scale_json()}
+
+@app.get("/api/heat-levels")
+def heat_level_scale():
+    return jsonify(heat_levels.scale_json() | {"push_min": heat_levels.push_threshold()})
 
 @app.get("/")
 def website():
@@ -613,16 +622,63 @@ def get_history():
         rows = cursor.fetchall()
     return jsonify([reading_json(row) for row in reversed(rows)])
 
+# Tab Cảnh báo/chuông/thông báo nền: từ mức "Rất thận trọng" (heat_levels.ALERT_LIST_MIN).
+ALERT_LIST_HEAT_INDEX = heat_levels.ALERT_LIST_MIN
+# Hai bản tin vượt ngưỡng của cùng một trạm cách nhau không quá 30 phút thuộc cùng một đợt nóng.
+ALERT_EPISODE_GAP = timedelta(minutes=30)
+ALERT_SCAN_ROWS = 5000
+
+
+def alert_episodes(readings, limit):
+    """Gộp bản tin vượt ngưỡng (mới nhất trước) thành từng đợt của mỗi trạm.
+
+    Mỗi đợt giữ dạng một bản đo (để app/web cũ vẫn đọc được) lấy từ bản tin có chỉ số cao nhất,
+    thêm started_at/ended_at/readings; created_at là thời điểm mới nhất của đợt.
+    """
+    episodes, current = [], {}
+    for reading in readings:
+        at = local_datetime(reading["created_at"])
+        episode = current.get(reading["device_id"])
+        if episode and at is not None and episode["_start"] - at <= ALERT_EPISODE_GAP:
+            episode["_start"] = at
+            episode["readings"] += 1
+            if reading["heat_index"] > episode["peak"]["heat_index"]:
+                episode["peak"] = reading
+            continue
+        episode = {"_start": at, "_end": at, "readings": 1, "peak": reading}
+        current[reading["device_id"]] = episode
+        episodes.append(episode)
+    result = []
+    for episode in episodes[:limit]:
+        ended = iso_datetime(episode["_end"])
+        result.append({**episode["peak"], "peak_at": episode["peak"]["created_at"], "created_at": ended,
+                       "started_at": iso_datetime(episode["_start"]), "ended_at": ended,
+                       "readings": episode["readings"]})
+    return result
+
+
 @app.get("/api/alerts")
 def alerts():
+    """Các đợt nóng (chỉ số từ mức "Rất thận trọng", 32 °C), mới nhất trước.
+
+    Mặc định bỏ trạm mô phỏng để chúng không làm ngập danh sách; thêm include_simulated=1 để lấy cả,
+    hoặc chỉ định device_id (xem cảnh báo của đúng một trạm).
+    """
     where, parameters = filter_arguments()
-    where += (" AND " if where else " WHERE ")+"(heat_index >= 32 OR heat_index IS NULL)"
+    where += (" AND " if where else " WHERE ")+"(heat_index >= %s OR heat_index IS NULL)"
+    parameters = list(parameters) + [ALERT_LIST_HEAT_INDEX]
+    if not request.args.get("device_id") and request.args.get("include_simulated") != "1":
+        real_where, real_params = real_device_filter(VIRTUAL_IDS, LEGACY_PREFIX)
+        where += " AND " + real_where
+        parameters += list(real_params)
     limit = request_limit()
     with database() as connection, connection.cursor() as cursor:
-        cursor.execute("SELECT * FROM sensor_logs"+where+" ORDER BY created_at DESC,id DESC LIMIT %s", parameters+[limit])
+        cursor.execute("SELECT * FROM sensor_logs"+where+" ORDER BY created_at DESC,id DESC LIMIT %s",
+                       parameters+[min(ALERT_SCAN_ROWS, limit * 50)])
         rows = cursor.fetchall()
     readings = [reading_json(row) for row in rows]
-    return jsonify([row for row in readings if row["heat_index"] is not None and row["heat_index"] >= 32])
+    hot = [row for row in readings if row["heat_index"] is not None and row["heat_index"] >= ALERT_LIST_HEAT_INDEX]
+    return jsonify(alert_episodes(hot, limit))
 
 
 @app.get("/api/alerts/stream")
@@ -681,14 +737,19 @@ def forecast_model_metadata():
             "Mô hình hiện tại được huấn luyện bằng dữ liệu mô phỏng; cần đánh giá bằng dữ liệu thực tế.",
         )
     overall = (report.get("metrics") or {}).get("overall") or {}
-    source_label = "dữ liệu lịch sử CSV" if report.get("source") == "csv" else "dữ liệu cảm biến MySQL"
-    mae = overall.get("mae")
-    rmse = overall.get("rmse")
-    r2 = overall.get("r2")
-    if all(isinstance(v, (int, float)) for v in (mae, rmse, r2)):
-        note = f"Mô hình LSTM đã huấn luyện bằng {source_label} (MAE {mae:.2f} °C · RMSE {rmse:.2f} °C · R² {r2:.2f})."
+    mae, rmse, r2 = overall.get("mae"), overall.get("rmse"), overall.get("r2")
+    scores = (f"MAE {mae:.2f} °C · RMSE {rmse:.2f} °C · R² {r2:.2f}"
+              if all(isinstance(v, (int, float)) for v in (mae, rmse, r2)) else "")
+    if report.get("source") == "mysql":
+        # train_model.py đọc MySQL đã bỏ trạm mô phỏng: chỉ số đo trên số đo cảm biến thật.
+        note = "Mô hình LSTM huấn luyện và đánh giá trên số đo cảm biến thật (MySQL)"
+        note += f" ({scores})." if scores else "."
     else:
-        note = f"Mô hình LSTM đã huấn luyện bằng {source_label}."
+        # Tệp CSV đi kèm (phu_hoa_tdm_45d.csv) là Open-Meteo + dao động mô phỏng, xem README.
+        note = ("Mô hình LSTM huấn luyện nền trên dữ liệu khí tượng dài hạn, tinh chỉnh trên dữ liệu mô phỏng "
+                "(Open-Meteo + dao động giả lập)")
+        note += (f"; {scores} đo trên dữ liệu mô phỏng, chưa kiểm chứng trên cảm biến thật." if scores
+                 else "; chưa kiểm chứng trên cảm biến thật.")
     return "trained", note
 
 
@@ -988,7 +1049,7 @@ def on_message(client, userdata, msg):
                     "dust_ug_m3": dust_ug_m3,
                     "created_at": received_at_db,
                 })
-                if hi >= 32:
+                if hi >= ALERT_LIST_HEAT_INDEX:
                     alert_event = reading_event
             connection.commit()
             if alert_event is not None:
@@ -1000,7 +1061,7 @@ def on_message(client, userdata, msg):
                     "received_at": received_at.isoformat(timespec="seconds"),
                 })
             if reading_event is not None and not is_virtual(device_id):
-                # không gửi Telegram/Zalo cho trạm ảo; tự kiểm tra ngưỡng HI>=38 / Bụi>=55.5 bên trong.
+                # không gửi Telegram/Zalo cho trạm ảo; tự kiểm tra ngưỡng (heat_levels.push_threshold) bên trong.
                 dispatch_alert_async(device_id, reading_event)
             app.logger.info("MQTT saved device=%s location=%s pending=%s received_at=%s",
                             device_id, source, pending, received_at.isoformat())

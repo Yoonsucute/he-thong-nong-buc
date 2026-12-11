@@ -314,8 +314,8 @@ class AppStrings {
       : 'Speech service unreachable, retrying shortly.';
   String get wakeRetry => isVi ? 'Thử lại' : 'Retry';
   String get assistantRole => isVi
-      ? 'Tìm đường tránh mưa, dẫn đường, xem thời tiết'
-      : 'Rain-safe routes, navigation and weather';
+      ? 'Tìm đường tránh nóng, dẫn đường, xem thời tiết'
+      : 'Cooler routes, navigation and weather';
 
   /// Câu chào khi mở trợ lý, theo buổi trong ngày.
   String assistantGreeting(DateTime now) {
@@ -351,8 +351,8 @@ class AppStrings {
       : 'Speaking… tap the mic to interrupt';
   String get voiceListening => isVi ? 'Đang nghe…' : 'Listening…';
   String get voiceHint => isVi
-      ? 'Ví dụ: "Tìm đường tránh mưa đến chợ Bến Thành", "Thời tiết ở Đà Lạt", "Mở cảnh báo".'
-      : 'Try: "Find a rain-free route to Ben Thanh Market", "Weather in Da Lat", "Open alerts".';
+      ? 'Ví dụ: "Tìm đường tránh nóng đến chợ Bến Thành", "Thời tiết ở Đà Lạt", "Mở cảnh báo".'
+      : 'Try: "Find a cooler route to Ben Thanh Market", "Weather in Da Lat", "Open alerts".';
   String get voiceThinking => isVi ? 'Đang hiểu câu nói…' : 'Understanding…';
   String get voiceTypeHint => isVi ? 'Hoặc gõ lệnh…' : 'Or type a command…';
   String get voiceSend => isVi ? 'Gửi' : 'Send';
@@ -419,20 +419,23 @@ class AppStrings {
         : '${navDistance(meters)} · $minutes min left';
   }
 
-  String navRainAhead(double percent) => isVi
-      ? 'Mưa phía trước ${percent.round()}%'
-      : 'Rain ahead ${percent.round()}%';
+  /// Trạm đo thật gần tuyến đang ghi nhận mưa (không phải dự báo).
+  String get navRainNoticeShort =>
+      isVi ? 'Trạm gần tuyến báo mưa' : 'Station near route reports rain';
+
+  /// Câu báo mưa của trạm thật gần tuyến (máy chủ viết tiếng Việt).
+  String _rainNotesText(RainRoute route) {
+    if (route.rainNotes.isEmpty) return '';
+    return isVi
+        ? ' ${route.rainNotes.join(' ')}'
+        : ' A real station near the route is reporting rain.';
+  }
 
   /// Tóm tắt tuyến vừa tìm và hỏi có bắt đầu dẫn đường không.
   String navAskStart(RainRoute route) {
     final km = route.distanceKm.toStringAsFixed(1);
     final minutes = (route.durationSeconds / 60).round().clamp(1, 100000);
-    final rain = route.peakRain;
-    final rainText = rain == null
-        ? ''
-        : isVi
-        ? ' Khả năng mưa cao nhất ${rain.round()}%.'
-        : ' Highest chance of rain ${rain.round()}%.';
+    final rainText = _rainNotesText(route);
     return isVi
         ? 'Tìm được tuyến ${km.replaceAll('.', ',')} km, khoảng $minutes phút.$rainText Bạn muốn bắt đầu dẫn đường không?'
         : 'Found a $km km route, about $minutes minutes.$rainText Start navigation?';
@@ -445,12 +448,7 @@ class AppStrings {
     final at =
         '${departure.hour.toString().padLeft(2, '0')}:'
         '${departure.minute.toString().padLeft(2, '0')}';
-    final rain = route.peakRain;
-    final rainText = rain == null
-        ? ''
-        : isVi
-        ? ' Lúc đó khả năng mưa cao nhất ${rain.round()}%.'
-        : ' Highest chance of rain then ${rain.round()}%.';
+    final rainText = _rainNotesText(route);
     return isVi
         ? 'Tìm được tuyến khởi hành lúc $at: ${km.replaceAll('.', ',')} km, khoảng $minutes phút.$rainText Đến giờ bạn nói "bắt đầu dẫn đường" nhé.'
         : 'Found a route leaving at $at: $km km, about $minutes minutes.$rainText Say "start navigation" when it is time.';
@@ -550,11 +548,14 @@ class AppStrings {
       : 'Showing the most recent saved reading.';
   String get viewDetails => isVi ? 'Xem chi tiết' : 'View Details';
 
+  /// Nhãn mức theo thang NOAA / National Weather Service.
   String warningLabel(int level) => isVi
       ? warningText(level)
       : switch (level) {
-          2 => 'Extreme Danger',
-          1 => 'Heat Advisory',
+          4 => 'Extreme Danger',
+          3 => 'Danger',
+          2 => 'Extreme Caution',
+          1 => 'Caution',
           0 => 'Safe',
           _ => 'No data',
         };
@@ -625,23 +626,39 @@ class AppStrings {
   // Alerts tab
   String get alertLogTitle => isVi ? 'Nhật ký cảnh báo' : 'Alert Log';
   String get alertLogSubtitle => isVi
-      ? 'Tối đa 100 lần đo mới nhất vượt ngưỡng cấu hình'
-      : 'Up to 100 latest readings above thresholds';
+      ? 'Các đợt nóng gần nhất của trạm thật (không gồm trạm mô phỏng)'
+      : 'Latest heat episodes of real stations (simulated ones excluded)';
+  String alertEpisodeSpan(String start, String end, int count) => isVi
+      ? '$start – $end · $count bản tin · chỉ số cao nhất'
+      : '$start – $end · $count readings · peak index';
   String get alertLoadErrorTitle =>
       isVi ? 'Không tải được cảnh báo' : 'Failed to Load Alerts';
   String get noAlertsTitle =>
       isVi ? 'Chưa ghi nhận cảnh báo' : 'No Alerts Recorded';
-  String get noAlertsMessage => isVi
-      ? 'Các lần đo có chỉ số nóng bức từ 32 °C sẽ xuất hiện tại đây.'
-      : 'Readings with Heat Index ≥ 32 °C will appear here.';
+  String get noAlertsMessage {
+    final from = kHeatLevelThresholds[kAlertLevel - 1].round();
+    return isVi
+        ? 'Các lần đo của trạm thật có chỉ số nóng bức từ $from °C (Rất thận trọng) sẽ xuất hiện tại đây.'
+        : 'Real-station readings with Heat Index ≥ $from °C (Extreme Caution) will appear here.';
+  }
+
   String get cachedAlertsNotice => isVi
       ? 'Đang hiển thị cảnh báo từ lần đồng bộ trước.'
       : 'Showing alerts from the previous sync.';
-  String get thresholdScaleSafe => isVi ? '< 32°C An toàn' : '< 32°C Safe';
-  String get thresholdScaleCaution =>
-      isVi ? '32–38°C Cảnh báo' : '32–38°C Advisory';
-  String get thresholdScaleDanger =>
-      isVi ? '≥ 38°C Nguy hiểm' : '≥ 38°C Danger';
+
+  /// "32–41°C Rất thận trọng"; ngưỡng lấy từ kHeatLevelThresholds (NOAA).
+  String thresholdScaleItem(int level) {
+    const t = kHeatLevelThresholds;
+    final label = warningLabel(level);
+    if (level <= 0) return '< ${t.first.round()}°C $label';
+    if (level >= t.length) return '≥ ${t.last.round()}°C $label';
+    return '${t[level - 1].round()}–${t[level].round()}°C $label';
+  }
+
+  String get thresholdScaleSafe => thresholdScaleItem(0);
+  String get thresholdScaleSource => isVi
+      ? 'Thang NOAA / National Weather Service'
+      : 'NOAA / National Weather Service scale';
 
   // Station detail screen
   String get refreshStationTooltip =>
@@ -698,9 +715,17 @@ class AppStrings {
   String get historyEmptyMessage => isVi
       ? 'Chọn khoảng thời gian khác hoặc chờ thiết bị gửi dữ liệu.'
       : 'Try another timeframe or wait for the device to send data.';
-  String get thresholdFootnote => isVi
-      ? 'Ngưỡng cảnh báo theo cấu hình đồ án: từ 32 °C cảnh báo nóng; từ 38 °C cực kỳ nguy hiểm.'
-      : 'Thresholds: ≥ 32 °C Heat Advisory; ≥ 38 °C Extreme Danger.';
+
+  /// Chú thích thang mức nóng bức, sinh từ [kHeatLevelThresholds] (NOAA).
+  String get thresholdFootnote {
+    final items = [
+      for (var i = 0; i < kHeatLevelThresholds.length; i++)
+        '${isVi ? 'từ' : '≥'} ${kHeatLevelThresholds[i].round()} °C '
+            '${warningLabel(i + 1)}',
+    ].join('; ');
+    return '$thresholdScaleSource: $items.';
+  }
+
   String get tableTime => isVi ? 'Thời gian' : 'Time';
   String get tableTemp => isVi ? 'Nhiệt độ' : 'Temp';
   String get tableHumidity => isVi ? 'Độ ẩm' : 'Humidity';
@@ -742,9 +767,13 @@ class AppStrings {
   String staleReadingAt(String stationName, String when) => isVi
       ? 'Trạm $stationName mất kết nối · số đo lúc $when'
       : 'Station $stationName offline · measured $when';
-  String get rainChance => isVi ? 'Khả năng mưa' : 'Rain chance';
-  String rainChanceUntil(String time) =>
-      isVi ? 'Khả năng mưa đến $time' : 'Rain chance until $time';
+  // Cảm biến mưa của trạm chỉ báo có/không mưa (HeatWatch không dự báo mưa).
+  String get stationRainLabel => isVi ? 'Mưa tại trạm' : 'Station rain';
+  String stationRainValue(bool? raining) => switch (raining) {
+    true => isVi ? 'Có mưa' : 'Raining',
+    false => isVi ? 'Không mưa' : 'No rain',
+    null => '—',
+  };
   String weatherUpdatedAt(String time) => isVi
       ? 'Cập nhật $time · Giờ tại vị trí xem'
       : 'Updated $time · Local time';
@@ -761,10 +790,9 @@ class AppStrings {
       ? 'Chưa có điểm đo để xem dự báo.'
       : 'Select a station to view forecast.';
 
-  // Rain & heat route planner
-  String get routePlannerTitle => isVi
-      ? 'Tìm đường tránh nóng bức và hạn chế mưa'
-      : 'Cool & Low-Rain Route Finder';
+  // Tìm đường tránh nóng (xếp hạng chỉ theo chỉ số nóng bức)
+  String get routePlannerTitle =>
+      isVi ? 'Tìm đường tránh nóng' : 'Cooler Route Finder';
   String get routePlannerSubtitle => isVi
       ? 'Điểm đi thủ công hoặc vị trí của tôi'
       : 'Manual origin or my current location';
@@ -796,8 +824,8 @@ class AppStrings {
   String get selectDepartureFirst =>
       isVi ? 'Chọn ngày giờ khởi hành trước.' : 'Please select departure time.';
   String get searchingRoutesMsg => isVi
-      ? 'Đang tìm tuyến và đánh giá nóng bức, mưa…'
-      : 'Finding routes and evaluating heat & rain…';
+      ? 'Đang tìm tuyến và đánh giá nóng bức…'
+      : 'Finding routes and evaluating heat…';
   String get singleRouteOnly => isVi
       ? 'Chỉ tìm được một tuyến phù hợp.'
       : 'Only one suitable route was found.';
@@ -807,10 +835,22 @@ class AppStrings {
       isVi ? 'Tuyến phù hợp nhất' : 'Best Recommended';
   String get routeShortest => isVi ? 'Tuyến ngắn nhất' : 'Shortest Route';
   String get routeLowestRisk =>
-      isVi ? 'Tuyến ít nguy cơ nóng bức và mưa' : 'Lowest Heat & Rain Risk';
+      isVi ? 'Tuyến ít nóng bức nhất' : 'Lowest Heat Exposure';
   String get routeUnavailable => isVi
-      ? 'Chưa đủ dữ liệu nóng bức và mưa để xếp hạng'
-      : 'Insufficient heat and rain data to rank';
+      ? 'Chưa đủ dữ liệu nóng bức để xếp hạng'
+      : 'Insufficient heat data to rank';
+
+  /// Vì sao tuyến chưa được xếp hạng: chỉ [percent]% thời gian đi có số đo
+  /// hoặc dự báo của trạm trong 2 km.
+  String routeUnrankedReason(double? percent) {
+    final share = (percent ?? 0).round();
+    return isVi
+        ? 'Chỉ $share% thời gian đi có số đo hoặc dự báo của trạm trong bán kính 2 km; phần còn lại nằm ngoài phạm vi trạm nên chưa xếp hạng được.'
+        : 'Only $share% of the trip has station readings or forecasts within 2 km; the rest is outside station range, so routes are not ranked.';
+  }
+
+  String get rainNoticeTitle =>
+      isVi ? 'Trạm đo gần tuyến báo mưa' : 'Station near route reports rain';
   String get sameAsRecommended =>
       isVi ? 'Trùng với tuyến phù hợp nhất' : 'Same as recommended route';
   String get viewOnMap => isVi ? 'Xem trên bản đồ' : 'Show on map';
@@ -822,18 +862,18 @@ class AppStrings {
       ? 'Nguồn dữ liệu từng đoạn của tuyến đang chọn'
       : 'Segment Data Sources for Selected Route';
   String get routeLegendColorNote => isVi
-      ? 'Màu đoạn đường: xanh nguy cơ thấp, cam cảnh báo, đỏ nguy cơ cao, xám thiếu dữ liệu. Màu lấy mức cao hơn giữa nóng bức và mưa.'
-      : 'Segment colors: green low risk, amber caution, red high risk, gray missing data. Color reflects the higher risk of heat or rain.';
+      ? 'Màu đoạn đường theo chỉ số nóng bức (thang NOAA): xanh dưới 32 °C, cam 32–41 °C (rất thận trọng), đỏ từ 41 °C (nguy hiểm), xám thiếu dữ liệu.'
+      : 'Segment colors by heat index (NOAA scale): green below 32 °C, amber 32–41 °C (extreme caution), red from 41 °C (danger), gray missing data.';
   String get routeLegendSourceNote => isVi
-      ? 'Nguồn chỉ số nóng bức: nét liền trạm đo (SHT31), nét chấm dự báo LSTM. Tuyến đường từ Valhalla/OpenStreetMap.'
-      : 'Heat sources: solid station (SHT31), dotted LSTM forecast. Routing by Valhalla/OSM.';
+      ? 'Nguồn chỉ số nóng bức: nét liền trạm đo thật (SHT31), nét chấm dự báo LSTM hoặc trạm mô phỏng. Tuyến đường từ Valhalla/OpenStreetMap.'
+      : 'Heat sources: solid real station (SHT31), dotted LSTM forecast or simulated station. Routing by Valhalla/OSM.';
 
   String routeRiskLabel(RouteRisk risk) => isVi
       ? risk.label
       : switch (risk) {
           RouteRisk.low => 'Low',
-          RouteRisk.moderate => 'Caution',
-          RouteRisk.high => 'High',
+          RouteRisk.moderate => 'Extreme caution',
+          RouteRisk.high => 'Danger',
           RouteRisk.unknown => 'Insufficient data',
         };
 
@@ -842,7 +882,7 @@ class AppStrings {
       : switch (source) {
           RouteHeatSource.esp32 => 'Station (SHT31)',
           RouteHeatSource.lstm => 'LSTM Forecast',
-          RouteHeatSource.openMeteo => 'Regional Forecast',
+          RouteHeatSource.simulated => 'Simulated station',
           RouteHeatSource.unknown => 'No source',
         };
 }

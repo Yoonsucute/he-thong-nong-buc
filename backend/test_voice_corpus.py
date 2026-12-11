@@ -4,6 +4,7 @@ Chạy: python -m unittest backend.test_voice_corpus
 Mỗi câu kiểm tra thao tác và các trường quan trọng; câu trả lời luôn phải có chữ.
 """
 import json
+from pathlib import Path
 import unittest
 from unittest import mock
 from datetime import datetime
@@ -256,8 +257,9 @@ CASES = [
 STATION_CASES = [
     # Gọi trạm theo số ("trạm 12"), không đọc mã mạch "ESP32_12".
     # ESP32_12, ESP32_13 là trạm mô phỏng: luôn đọc kèm chữ "mô phỏng".
-    ("trạm nào nóng nhất", "trạm mô phỏng 12"),
-    ("chỗ nào nóng nhất", "trạm mô phỏng 12"),
+    # Trạm mô phỏng 12 nóng hơn nhưng không phải số đo thật: ưu tiên trạm thật.
+    ("trạm nào nóng nhất", "trạm 01"),
+    ("chỗ nào nóng nhất", "trạm 01"),
     ("trạm nào mát nhất", "trạm 01"),
     ("có bao nhiêu trạm đang hoạt động", "2"),
     ("mấy trạm đang kết nối", "2"),
@@ -331,7 +333,7 @@ IN_SCOPE = [
     ("weather in Tokyo", W, {"place": "Tokyo"}),
     ("trạm nào nóng nhất", A, {}),
     ("mở cảnh báo", T, {"tab": "alerts"}),
-    ("chỉ số nóng bức là gì", A, {"reply": "Dưới 32 độ là an toàn"}),
+    ("chỉ số nóng bức là gì", A, {"reply": "dưới 27 độ an toàn"}),
     ("chi so nong buc la gi", A, {"reply": "mức nóng cơ thể cảm thấy"}),
     ("what is the heat index", A, {"reply": "how hot it feels"}),
     ("nóng quá thì nên làm gì", A, {"reply": "uống nước"}),
@@ -605,7 +607,7 @@ class VoiceCorpusTests(unittest.TestCase):
 
     def test_english_station_answers_use_station_numbers(self):
         hot = va.parse_rules("which station is hottest", STATIONS)
-        self.assertIn("Simulated station 12", hot["reply"])
+        self.assertIn("Station 01", hot["reply"])
         self.assertNotIn("ESP32", hot["reply"])
 
     def test_claude_gets_station_names_and_is_told_not_to_read_codes(self):
@@ -692,6 +694,85 @@ class VoiceCorpusTests(unittest.TestCase):
         self.assertIn("30.3°C", english["reply"])
         vietnamese = va.parse_rules("trạm nào nóng nhất", context)
         self.assertIn("30,3 độ", vietnamese["reply"])
+
+    def test_hottest_and_coolest_prefer_real_stations(self):
+        hot = va.parse_rules("trạm nào nóng nhất", STATIONS)["reply"]
+        self.assertIn("trạm 01", hot)
+        self.assertNotIn("mô phỏng", hot)
+        only_simulated = {"stations": [{"id": "ESP32_12", "online": True, "heat_index": 42.5},
+                                       {"id": "ESP32_14", "online": True, "heat_index": 36.0}]}
+        for text, needle in (("trạm nào nóng nhất", "trạm mô phỏng 12"), ("trạm nào mát nhất", "trạm mô phỏng 14")):
+            with self.subTest(text=text):
+                reply = va.parse_rules(text, only_simulated)["reply"]
+                self.assertIn(needle, reply)
+                self.assertIn("không phải số đo thật", reply)
+        english = va.parse_rules("which station is hottest", only_simulated)["reply"]
+        self.assertIn("not a real measurement", english)
+
+    def test_heat_level_words_follow_the_noaa_scale(self):
+        for heat, words in ((26.0, "an toàn"), (29.0, "mức thận trọng"), (35.0, "mức rất thận trọng"),
+                            (45.0, "mức nguy hiểm"), (55.0, "mức cực kỳ nguy hiểm")):
+            with self.subTest(heat=heat):
+                context = {"stations": [{"id": "ESP32_01", "online": True, "heat_index": heat, "distance_km": 0.3}]}
+                self.assertIn(words, va.parse_rules("chỉ số nóng bức bây giờ", context)["reply"])
+
+    def test_heat_index_explanation_uses_noaa_scale(self):
+        reply = va.parse_rules("chỉ số nóng bức là gì")["reply"]
+        self.assertIn("NOAA", reply)
+        self.assertIn("dưới 27 độ an toàn", reply)
+        self.assertIn("41 đến 54 nguy hiểm", reply)
+        self.assertNotIn("38", reply)
+
+    def test_route_wording_is_about_heat_never_rain_forecast(self):
+        now = NOON
+        go = va.parse_rules("tìm đường đến chợ Lớn", now=now)["reply"]
+        self.assertIn("tránh nóng", go)
+        far = va.parse_rules("tìm đường đến chợ Lớn lúc 10 giờ tối", now=now)["reply"]
+        self.assertIn("chỉ số nóng bức", far)
+        for text in (go, far, va.SYSTEM_PROMPT):
+            self.assertNotIn("tránh mưa", text)
+            self.assertNotIn("dự báo mưa", text)
+            self.assertNotIn("dự báo được mưa", text)
+        # Thời tiết nơi xa: không hứa "5 giờ tới" vì nơi đó có thể không có trạm đo.
+        tomorrow = va.parse_rules("ngày mai Đà Lạt có mưa không", now=now)["reply"]
+        self.assertNotIn("hiện tại và 5 giờ tới", tomorrow)
+        self.assertIn("trạm đo", tomorrow)
+        source = Path(va.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("Đang tìm đường tránh mưa", source)
+        self.assertNotIn("dự báo được mưa", source)
+
+    def test_clock_with_part_of_day_after_gio(self):
+        """A1: "sáng/trưa/chiều/tối" sau "giờ" phải được hiểu, không bị bỏ qua."""
+        def at(hour, minute=0):
+            return datetime(2026, 12, 7, hour, minute, tzinfo=va.VIETNAM_TZ)
+
+        too_far = [  # quá 5 giờ tới: hỏi lại giờ đi, vẫn nhớ nơi đến
+            (at(14), "tìm đường đến chợ Lớn lúc 7 giờ sáng"),   # 07:00 mai, không phải 19:00
+            (at(9), "tìm đường đến chợ Lớn lúc 10 giờ tối"),    # 22:00, không phải 10:00
+            (at(3), "tìm đường đến chợ Lớn lúc 4 giờ chiều"),   # 16:00, không phải 04:00
+        ]
+        for now, text in too_far:
+            r = va.parse_rules(text, now=now)
+            self.assertEqual((r["action"], r["awaiting"], r["destination"]), (A, "departure", "chợ Lớn"), text)
+        in_range = [
+            (at(5), "tìm đường đến chợ Lớn lúc 7h sáng", 120),
+            (at(13, 10), "tìm đường đến chợ Lớn lúc 3 giờ rưỡi chiều", 140),
+            (at(17), "tìm đường đến chợ Lớn lúc 7 giờ kém 15 tối", 105),
+            (at(5), "tim duong den cho Lon luc 7 gio sang", 120),
+            (at(5), "find a route to Ben Thanh market at 7 am", 120),
+        ]
+        for now, text, minutes in in_range:
+            r = va.parse_rules(text, now=now)
+            self.assertEqual((r["action"], r["depart_minutes"]), (R, minutes), text)
+
+    def test_route_tomorrow_without_hour_asks_departure(self):
+        """A2: "ngày mai"/"sáng mai" không kèm giờ: chỉ dự báo 5 giờ tới nên hỏi giờ đi, giữ nơi đến."""
+        for text in ("tìm đường đến chợ Lớn ngày mai", "tìm đường đến chợ Lớn sáng mai",
+                     "tim duong den cho Lon ngay mai", "find a route to Ben Thanh market tomorrow"):
+            r = va.parse_rules(text, now=NOON)
+            self.assertEqual((r["action"], r["awaiting"]), (A, "departure"), text)
+            self.assertIn(r["destination"], ("chợ Lớn", "cho Lon", "Ben Thanh market"), text)
+            self.assertRegex(r["reply"], r"5 giờ|5 hours", text)
 
     def test_found_in_user_flow_test(self):
         """Các câu sai khi thử luồng người dùng ngày 07/12 (docs_archive/BAO_CAO_KIEM_THU_LUONG.md)."""

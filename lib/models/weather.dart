@@ -52,18 +52,23 @@ class CurrentWeather {
       time = (json['time'] as String).substring(11, 16),
       temperature = number(json['temperature']),
       humidity = number(json['humidity']),
-      rainProbability = number(json['rain_probability']),
+      rainDetected = json['rain_detected'] is bool
+          ? json['rain_detected'] as bool
+          : null,
       icon = json['icon'] as String,
-      description = json['description'] as String,
-      rainUntil = (json['rain_until'] as String?)?.substring(11, 16);
+      description = json['description'] as String;
 
   final String rawTime, time, icon, description;
   final DateTime? timestamp;
-  final String? rainUntil;
-  final double? temperature, humidity, rainProbability;
+  final double? temperature, humidity;
 
-  String get hourKey =>
-      rawTime.length >= 13 ? rawTime.substring(0, 13) : (timestamp != null ? hourKeyOf(timestamp!) : '');
+  /// Cảm biến mưa của trạm: có mưa / không mưa; null khi trạm không báo.
+  /// HeatWatch không dự báo mưa nên không có "khả năng mưa".
+  final bool? rainDetected;
+
+  String get hourKey => rawTime.length >= 13
+      ? rawTime.substring(0, 13)
+      : (timestamp != null ? hourKeyOf(timestamp!) : '');
 }
 
 double? computeHeatIndex(double? tempC, double? humidity) {
@@ -88,6 +93,7 @@ double? computeHeatIndex(double? tempC, double? humidity) {
 class LocalWeather {
   LocalWeather.fromJson(Map<String, dynamic> json)
     : source = json['source'] as String? ?? 'ESP32',
+      simulated = json['simulated'] == true,
       current = CurrentWeather.fromJson(
         json['current'] as Map<String, dynamic>,
       ),
@@ -102,6 +108,9 @@ class LocalWeather {
 
   /// Nguồn số đo (mặc định trạm cảm biến ESP32).
   final String source;
+
+  /// Máy chủ chỉ có trạm mô phỏng gần đó: số liệu không phải cảm biến thật.
+  final bool simulated;
   final CurrentWeather current;
   final List<CurrentWeather> hourly;
 }

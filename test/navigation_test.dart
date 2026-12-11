@@ -35,11 +35,15 @@ RainRoute route({
   'id': 'route-1',
   'distance_km': 1.2,
   'duration_seconds': 360,
-  'weather_complete': true,
   'heat_complete': true,
   'heat_risk': 'high',
-  'max_heat_index': 40,
-  'max_rain_probability': 70,
+  'max_heat_index': 43,
+  'rain_notices': [
+    {
+      'station_id': 'ESP32_01',
+      'text': 'Trạm 01 gần tuyến đang ghi nhận có mưa (đo lúc 10:05).',
+    },
+  ],
   'heat_source_percent': {'esp32': 100},
   'geometry': [
     for (var i = 0; i <= 6; i++)
@@ -53,19 +57,8 @@ RainRoute route({
   'segments':
       segments ??
       [
-        {
-          'start_index': 0,
-          'end_index': 6,
-          'risk': 'low',
-          'probability_percent': 20,
-        },
-        {
-          'start_index': 6,
-          'end_index': 12,
-          'risk': 'high',
-          'probability_percent': 70,
-          'heat_index': 40,
-        },
+        {'start_index': 0, 'end_index': 6, 'risk': 'low'},
+        {'start_index': 6, 'end_index': 12, 'risk': 'high', 'heat_index': 43},
       ],
   'steps':
       steps ??
@@ -91,14 +84,21 @@ void main() {
     expect(said, contains('Bắt đầu dẫn đường đến chợ Bến Thành'));
     expect(said, contains('1,2 km'));
     expect(said, contains('Xuất phát theo Lê Lợi'));
-    expect(said, contains('600 mét phía trước có khả năng mưa 70%'));
-    expect(said, contains('nóng bức cao, chỉ số 40 độ'));
+    // Chỉ báo nóng bức mức Nguy hiểm (NOAA); không còn "khả năng mưa %".
+    expect(
+      said,
+      contains('600 mét phía trước nóng bức nguy hiểm, chỉ số 43 độ'),
+    );
+    expect(said, isNot(contains('khả năng mưa')));
     expect(first.nextStep?.text, 'Rẽ phải vào Hàm Nghi');
     expect(first.toNextM, closeTo(600, 5));
     expect(first.remainingM, closeTo(1200, 5));
-    expect(first.rainAhead, 70);
-    expect(first.heatAhead, 40);
-    // Không nhắc lại mưa ở lần sau.
+    expect(
+      first.rainNote,
+      'Trạm 01 gần tuyến đang ghi nhận có mưa (đo lúc 10:05).',
+    );
+    expect(first.heatAhead, 43);
+    // Không nhắc lại ở lần sau.
     expect(nav.update(fix(50)).announcements, isEmpty);
   });
 
@@ -269,7 +269,7 @@ void main() {
     final first = nav.update(fix(0));
     expect(first.announcements.single, startsWith('Bắt đầu dẫn đường'));
     expect(first.nextStep, isNull);
-    expect(first.rainAhead, isNull);
+    expect(first.heatAhead, isNull);
     expect(nav.update(fix(700)).remainingM, closeTo(500, 5));
     expect(nav.update(fix(1195)).arrived, isTrue);
   });

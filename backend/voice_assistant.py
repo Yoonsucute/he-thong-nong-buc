@@ -1,7 +1,7 @@
 """Trợ lý giọng nói: đổi một câu nói tiếng Việt thành một thao tác của app.
 
 App gửi câu đã nhận dạng tới POST /api/assistant; máy chủ trả về một thao tác
-(tìm đường tránh mưa, xem thời tiết một nơi, mở tab, định vị) kèm câu trả lời
+(tìm đường tránh nóng, xem thời tiết một nơi, mở tab, định vị) kèm câu trả lời
 ngắn để app đọc lên. Có khóa Claude API thì dùng Claude để hiểu câu nói tự do
 và trả lời câu hỏi; không có khóa hoặc Claude lỗi thì dùng bộ luật tiếng Việt
 bên dưới nên tính năng vẫn chạy.
@@ -25,9 +25,11 @@ except ImportError:  # SDK chưa cài: chỉ dùng bộ luật.
     anthropic = None
 try:
     from .assistant_examples import EXAMPLE_TIME, EXAMPLES
+    from . import heat_levels
     from .station_names import is_simulated, station_label, station_number
 except ImportError:
     from assistant_examples import EXAMPLE_TIME, EXAMPLES
+    import heat_levels
     from station_names import is_simulated, station_label, station_number
 
 bp = Blueprint("voice_assistant", __name__)
@@ -56,11 +58,11 @@ DEFAULT_MODEL = "claude-opus-5-5"
 FALLBACK_MODELS = ("claude-opus-5-5", "claude-opus-5", "claude-fable-5-1", "claude-fable-5-2", "claude-sonnet-5-5")
 
 SYSTEM_PROMPT = """Bạn là trợ lý giọng nói của HeatWatch, app theo dõi nóng bức ở Việt Nam \
-(trạm đo nhiệt độ, độ ẩm, chỉ số nóng bức, mưa, bụi mịn; bản đồ trạm; tìm đường tránh mưa và nắng nóng).
+(trạm đo nhiệt độ, độ ẩm, chỉ số nóng bức, mưa, bụi mịn; bản đồ trạm; tìm đường tránh nóng).
 Người dùng nói một câu; bạn chọn đúng MỘT thao tác để app tự làm, và viết một câu trả lời ngắn để app đọc lên.
 
 Thao tác (trường "action"):
-- "rain_route": tìm đường tránh mưa/nóng. "destination" = nơi đến, giữ nguyên tên địa điểm người dùng nói \
+- "rain_route": tìm đường tránh nóng (xếp hạng tuyến theo chỉ số nóng bức). "destination" = nơi đến, giữ nguyên tên địa điểm người dùng nói \
 (thêm tỉnh/thành nếu họ nói). "origin" = nơi đi; để "" nếu là vị trí hiện tại ("từ đây", "từ chỗ tôi", hoặc không nói). \
 "depart_minutes" = số phút từ bây giờ đến giờ khởi hành người dùng nói ("lúc 3 giờ chiều", "15h30", "30 phút nữa", \
 "1 tiếng rưỡi nữa"), tính theo "gio_hien_tai" trong ngữ cảnh; 0 nếu đi ngay hoặc không nói giờ. App tự chọn giờ \
@@ -76,9 +78,10 @@ không bịa số đo. Gọi trạm bằng "ten" trong "tram_do" (ví dụ "tr�
 app tìm lại đường từ vị trí hiện tại.
 
 Ngữ cảnh app có thể có:
-- "nav": đang dẫn đường (nơi đến, km và phút còn lại, bước rẽ tiếp theo và còn bao nhiêu mét, khả năng mưa và \
-chỉ số nóng phía trước, có đang lệch tuyến không). Trả lời câu hỏi "còn bao xa", "rẽ đâu", "phía trước có mưa không" \
-bằng đúng các số này.
+- "nav": đang dẫn đường (nơi đến, km và phút còn lại, bước rẽ tiếp theo và còn bao nhiêu mét, chỉ số nóng phía \
+trước, "rain_note" = câu báo trạm đo THẬT gần tuyến đang ghi nhận có mưa nếu có, có đang lệch tuyến không). Trả lời \
+"còn bao xa", "rẽ đâu", "phía trước có mưa không" bằng đúng các số và câu này. HeatWatch không dự đoán mưa: không có \
+"rain_note" thì nói chưa có trạm đo thật gần tuyến báo mưa, không đoán khả năng mưa.
 - "route": tuyến đã tìm nhưng chưa dẫn đường.
 - "awaiting": câu bạn vừa hỏi người dùng. "destination" = bạn vừa hỏi nơi đến, nên câu trả lời là tên nơi đến \
 (chọn "rain_route"). "confirm_nav" = bạn vừa hỏi có bắt đầu dẫn đường không: đồng ý thì "nav_start", từ chối thì "answer". \
@@ -107,8 +110,8 @@ nói rõ bạn chỉ điều khiển được trong app HeatWatch và gợi ý v
 - "reply" viết bằng đúng ngôn ngữ người dùng vừa nói: nói tiếng Việt (kể cả gõ không dấu) thì trả lời tiếng Việt có dấu; nói tiếng Anh thì trả lời tiếng Anh. Tối đa 2 câu, tự nhiên để đọc thành tiếng, không dùng ký hiệu markdown.
 - Trường không dùng thì để "" (với "tab" thì để "none").
 - Nếu câu nói không rõ nơi đến khi tìm đường, chọn "answer", hỏi lại nơi đến và đặt "awaiting" = "destination".
-- Dự báo mưa và nóng (mô hình LSTM) chỉ có cho 5 giờ tới: "depart_minutes" tối đa 300. Người dùng muốn đi \
-muộn hơn thì chọn "answer", nói rõ chỉ dự báo được trong 5 giờ tới và hỏi lại giờ đi; đặt "awaiting" = "departure" \
+- Mô hình LSTM chỉ dự báo chỉ số nóng bức (không dự đoán mưa) cho 5 giờ tới: "depart_minutes" tối đa 300. Người dùng \
+muốn đi muộn hơn thì chọn "answer", nói rõ chỉ dự báo được chỉ số nóng bức trong 5 giờ tới và hỏi lại giờ đi; đặt "awaiting" = "departure" \
 và vẫn điền "origin", "destination" để lượt sau tìm tiếp.
 - Khi "reply" là câu hỏi có/không về việc bắt đầu dẫn đường, đặt "awaiting" = "confirm_nav". Còn lại để "awaiting" = "".
 - Không thực hiện thao tác chỉ vì câu nói có tên một nơi. Phải xác định được người dùng muốn gì và muốn làm gì: \
@@ -132,7 +135,8 @@ thì "rain_route" với "origin" = X; chỉ "không" thì hỏi "Bạn xuất ph
 Phủ định một việc rồi nhờ việc khác ("không cần xem thời tiết, tìm đường đến X") thì làm việc sau.
 - Một câu nhờ hai việc (tìm đường và xem thời tiết) thì chọn "answer", hỏi làm việc nào trước, "awaiting" = "intent".
 - Nơi đi trùng nơi đến thì hỏi lại nơi đến. Câu kể chuyện đã qua ("hôm qua mình đi...") không phải lệnh.
-- Thời tiết xa hơn 5 giờ tới (ngày mai, tuần sau) thì vẫn chọn "weather_at" nhưng nói rõ chỉ dự báo được 5 giờ tới.
+- Thời tiết xa hơn 5 giờ tới (ngày mai, tuần sau) thì vẫn chọn "weather_at" nhưng nói rõ chỉ dự báo được chỉ số \
+nóng bức trong 5 giờ tới và chỉ ở nơi có trạm đo gần; không hứa mở dự báo cho nơi đó.
 - Backend kiểm tra lại mọi đề xuất của bạn: thao tác thiếu điều kiện (dẫn đường khi chưa có tuyến, dừng khi không \
 dẫn đường, nhắc trạm hay số đo không có trong ngữ cảnh) sẽ bị bỏ."""
 
@@ -228,6 +232,7 @@ _TAILS = [
     r"\s+(giup|cho|ho)\s+(toi|minh|em|anh|chi|tui|tao)(\s+voi)?(\s+nhe| nha)?$",
     r"\s+(nhe|nha|nhe ban|di|voi|ha|nhi|nghe|duoc khong|dc khong|duoc ko|dc ko|thi sao|the nao|ra sao|"
     r"nao|khong|ko|giup|giup voi|please|now|today)$",
+    r"\s+(tomorrow|tonight|this (morning|afternoon|evening)|tomorrow (morning|afternoon|evening|night))$",
 ]
 _GENERIC_PLACES = re.compile(
     r"^(ve\s+)?(nha|nha rieng|truong|truong hoc|lop|cong ty|co quan|cho lam|noi lam|noi lam viec|que|que nha|lam|hoc|"
@@ -303,13 +308,26 @@ def _num(value, english=False):
     return text if english else text.replace(".", ",")
 
 
+_HEAT_WORDS = {
+    "safe": ("safe", "mức an toàn"),
+    "caution": ("caution level, drink enough water", "mức thận trọng, nhớ uống đủ nước"),
+    "extreme_caution": ("extreme caution level, drink plenty of water and rest in the shade",
+                        "mức rất thận trọng, uống đủ nước và nghỉ chỗ mát"),
+    "danger": ("danger level, avoid going out at midday", "mức nguy hiểm, hạn chế ra ngoài buổi trưa"),
+    "extreme_danger": ("extreme danger level, stay indoors in a cool place",
+                       "mức cực kỳ nguy hiểm, ở trong nhà nơi mát"),
+}
+
+
 def _heat_level(heat_index, english):
-    """Mức nóng bức như app: dưới 32 an toàn, 32–38 cảnh báo, từ 38 nguy hiểm."""
-    if heat_index >= 38:
-        return _say("dangerous, avoid going out at midday", "mức nguy hiểm, hạn chế ra ngoài buổi trưa", english)
-    if heat_index >= 32:
-        return _say("advisory level, drink plenty of water", "mức cảnh báo, nhớ uống đủ nước", english)
-    return _say("safe", "mức an toàn", english)
+    """Mức nóng bức theo thang NOAA (heat_levels.py), giống app và web."""
+    en, vi = _HEAT_WORDS[heat_levels.level_for(heat_index)["code"]]
+    return _say(en, vi, english)
+
+
+def _alerting(heat_index):
+    """Từ mức "Rất thận trọng" (32 °C) thì nhắc uống nước, như tab Cảnh báo."""
+    return heat_index >= heat_levels.ALERT_LIST_MIN
 
 
 # Số đo trạm cũ hơn mức này thì báo là số đo cũ.
@@ -447,6 +465,11 @@ def _station_answer(plain, context, english):
     if not ranked:
         return _action("answer", _say("No station has a heat index reading yet.",
                                       "Chưa trạm nào có chỉ số nóng bức.", english))
+    # Trạm thật luôn được ưu tiên; chỉ khi không có trạm thật nào mới dùng trạm mô phỏng và nói rõ.
+    real = [s for s in ranked if not is_simulated(s["id"])]
+    ranked = real or ranked
+    simulated_note = "" if real else _say(" This is a simulated station, not a real measurement.",
+                                          " Đây là trạm mô phỏng, không phải số đo thật.", english)
     if current and not (hottest or coolest):
         near = [s for s in ranked if _is_number(s.get("distance_km"))]
         st = min(near, key=lambda s: s["distance_km"]) if near else ranked[0]
@@ -457,20 +480,20 @@ def _station_answer(plain, context, english):
             f"{station_label(str(st['id'])[:40], True)}{where}: heat index {_num(st['heat_index'], True)}°C, "
             f"{level}.",
             f"{station_label(str(st['id'])[:40])}{where}: chỉ số nóng bức {_num(st['heat_index'])} độ, {level}.",
-            english))
+            english) + simulated_note)
     if coolest:
         low = min(ranked, key=lambda s: s["heat_index"])
         return _action("answer", _say(
             f"The coolest is {station_label(str(low['id'])[:40], True)}, "
             f"heat index {_num(low['heat_index'], True)}°C.",
             f"Mát nhất là {_lower_first(station_label(str(low['id'])[:40]))}, "
-            f"chỉ số nóng bức {_num(low['heat_index'])} độ.", english))
+            f"chỉ số nóng bức {_num(low['heat_index'])} độ.", english) + simulated_note)
     top = max(ranked, key=lambda s: s["heat_index"])
     return _action("answer", _say(
         f"The hottest is {station_label(str(top['id'])[:40], True)}, "
         f"heat index {_num(top['heat_index'], True)}°C.",
         f"Nóng nhất là {_lower_first(station_label(str(top['id'])[:40]))}, "
-        f"chỉ số nóng bức {_num(top['heat_index'])} độ.", english) + _freshness(top, english))
+        f"chỉ số nóng bức {_num(top['heat_index'])} độ.", english) + simulated_note + _freshness(top, english))
 
 
 _ROUTE_INTENT = [
@@ -562,8 +585,10 @@ def _clock_minutes(plain, original, english, now):
         for found in re.finditer(
                 # "h"/"g" viết tắt chỉ tính ngay sau chữ số ("15h", "3 g"): "bóng" không phải "bốn g",
                 # "chính" không phải "chín h", "anh" không phải "an h".
-                rf"(?<![\w.,/])(?P<h>{_NUM})\s*(?:(?:gio|(?<=\d)[hg]|(?<=\d\s)[hg]|:)(?![a-z])\s*(?:(?P<half>ruoi)\b|kem\s*(?P<kem>{_NUM})"
-                rf"(?:\s*phut)?|(?P<m>\d{{1,2}}|{_NUM})(?:\s*phut)?)?|(?P<half2>ruoi)\b)"
+                # Khoảng trắng trước phút nằm TRONG nhóm phút tùy chọn: để ngoài thì "7 giờ sáng" mất dấu cách
+                # trước "sáng" và nhóm buổi (?:\s+(?P<p>...)) không bao giờ khớp.
+                rf"(?<![\w.,/])(?P<h>{_NUM})\s*(?:(?:gio|(?<=\d)[hg]|(?<=\d\s)[hg]|:)(?![a-z])(?:\s*(?:(?P<half>ruoi)\b|kem\s*(?P<kem>{_NUM})"
+                rf"(?:\s*phut)?|(?P<m>\d{{1,2}}|{_NUM})(?:\s*phut)?))?|(?P<half2>ruoi)\b)"
                 rf"(?:\s+(?P<p>sang|trua|chieu|toi|dem))?(?:\s+(?P<d>nay|mai|hom nay|ngay mai))?", plain):
             if re.match(r"\s*(?:nua|sau)\b", plain[found.end():]):
                 continue  # "3 giờ nữa" là giờ tương đối, đã xét ở trên
@@ -643,20 +668,20 @@ def _trip(origin, destination, english, depart, now):
     if depart > MAX_DEPART_MINUTES:
         limit = (now + timedelta(minutes=MAX_DEPART_MINUTES)).strftime("%H:%M")
         return _action("answer", _say(
-            f"I can only forecast rain and heat for the next 5 hours, until about {limit}. "
+            f"I can only forecast the heat index for the next 5 hours, until about {limit}. "
             "What time within that do you want to leave, or leave now?",
-            f"Mình chỉ dự báo được mưa và nắng nóng trong 5 giờ tới, tức là đến khoảng {limit}. "
+            f"Mình chỉ dự báo được chỉ số nóng bức trong 5 giờ tới, tức là đến khoảng {limit}. "
             "Bạn muốn đi lúc mấy giờ trong khoảng đó, hay đi ngay?", english),
             origin=origin, destination=destination, awaiting="departure")
     if depart <= 2:
         return _action("rain_route", _say(
-            f"Finding a rain-free route from {start} to {destination}.",
-            f"Đang tìm đường tránh mưa từ {start} đến {destination}.", english),
+            f"Finding a cooler route from {start} to {destination}.",
+            f"Đang tìm đường tránh nóng từ {start} đến {destination}.", english),
             origin=origin, destination=destination)
     at = (now + timedelta(minutes=depart)).strftime("%H:%M")
     return _action("rain_route", _say(
-        f"Finding a rain-free route from {start} to {destination}, leaving at {at}.",
-        f"Đang tìm đường tránh mưa từ {start} đến {destination}, khởi hành lúc {at}.", english),
+        f"Finding a cooler route from {start} to {destination}, leaving at {at}.",
+        f"Đang tìm đường tránh nóng từ {start} đến {destination}, khởi hành lúc {at}.", english),
         origin=origin, destination=destination, depart_minutes=depart)
 
 
@@ -730,10 +755,13 @@ def _route(original, plain, english, now, depart=None, ref=None):
                 english), awaiting="destination")
         return _action("answer", _say(
             "Where do you want to go? For example: find a route to Ben Thanh Market.",
-            "Bạn muốn đi đến đâu? Ví dụ: tìm đường tránh mưa đến chợ Bến Thành.", english),
+            "Bạn muốn đi đến đâu? Ví dụ: tìm đường tránh nóng đến chợ Bến Thành.", english),
             awaiting="destination")
     if depart is None:
         depart = _depart_minutes(original, plain, english, now)
+        if depart is None and _FAR_FUTURE.search(plain):
+            # "ngày mai"/"sáng mai" không kèm giờ: ngoài 5 giờ dự báo, hỏi lại giờ đi (NGHIEP_VU 3.4).
+            depart = MAX_DEPART_MINUTES + 1
     return _trip(origin, destination, english, depart, now)
 
 
@@ -963,9 +991,11 @@ def _next_step_reply(nav, english):
                 f"Còn {_distance_words(meters / 1000, False)} nữa, {_lower_first(step)}.", english)
 
 
-def _rain_reply(source, key_rain, key_heat, ahead, english, heat_only=False):
-    """Trả lời mưa/nóng trên đường bằng số liệu tuyến app gửi; không bịa số."""
-    rain = _finite(source, key_rain)
+def _rain_reply(source, key_heat, ahead, english, heat_only=False):
+    """Trả lời mưa/nóng trên đường bằng số liệu tuyến app gửi; không bịa số.
+
+    HeatWatch không dự đoán mưa: chỉ đọc "rain_note" (trạm đo THẬT gần tuyến đang ghi nhận có mưa).
+    """
     heat = _finite(source, key_heat)
     where_vi = "Phía trước" if ahead else "Trên tuyến đã chọn"
     where_en = "Ahead" if ahead else "On the chosen route"
@@ -974,24 +1004,16 @@ def _rain_reply(source, key_rain, key_heat, ahead, english, heat_only=False):
             return _say(f"{where_en}, I don't have heat readings yet.",
                         f"{where_vi} mình chưa có số đo nóng bức.", english)
         advice = _say(" Drink water and avoid long stops in the sun.",
-                      " Nhớ uống nước, tránh dừng lâu dưới nắng.", english) if heat >= 32 else ""
+                      " Nhớ uống nước, tránh dừng lâu dưới nắng.", english) if _alerting(heat) else ""
         return _say(f"{where_en} the heat index reaches about {heat:.0f}°C.",
                     f"{where_vi} chỉ số nóng bức cao nhất khoảng {heat:.0f} độ.", english) + advice
-    if rain is None:
-        text = _say(f"{where_en}, I don't have a rain forecast yet.",
-                    f"{where_vi} mình chưa có dự báo mưa.", english)
-    elif rain >= 50:
-        text = _say(f"{where_en} the chance of rain reaches {rain:.0f}%. Bring a raincoat.",
-                    f"{where_vi} có đoạn khả năng mưa tới {rain:.0f}%. Nhớ mang áo mưa nhé.", english)
-    elif rain >= 30:
-        text = _say(f"{where_en} it may rain, about {rain:.0f}% chance.",
-                    f"{where_vi} có thể có mưa, khả năng khoảng {rain:.0f}%.", english)
-    elif rain >= 10:
-        text = _say(f"{where_en} the chance of rain is low, about {rain:.0f}%.",
-                    f"{where_vi} khả năng mưa thấp, khoảng {rain:.0f}%.", english)
+    note = _ctx_text(source, "rain_note") if isinstance(source.get("rain_note"), str) else ""
+    if note:
+        text = note if not english else "A real station near the route is reporting rain."
     else:
-        text = _say(f"{where_en} there is almost no rain.", f"{where_vi} gần như không có mưa.", english)
-    if heat is not None and heat >= 32:
+        text = _say("No real station near the route is reporting rain. HeatWatch does not forecast rain.",
+                    "Chưa có trạm đo thật gần tuyến báo mưa.", english)
+    if heat is not None and _alerting(heat):
         text += _say(f" Heat index up to {heat:.0f}°C, drink water.",
                      f" Chỉ số nóng bức cao nhất khoảng {heat:.0f} độ, nhớ uống nước.", english)
     return text
@@ -1137,8 +1159,8 @@ def _dialog(original, plain, english, ctx):
         heat_only = bool(re.search(r"\b(nang|nong|hot|heat)\b", plain)) and not re.search(
             r"\b(mua|rain|raining|thoi tiet|weather)\b", plain)
         if nav:
-            return _action("answer", _rain_reply(nav, "rain_ahead", "heat_ahead", True, english, heat_only))
-        return _action("answer", _rain_reply(route, "peak_rain", "peak_heat", False, english, heat_only))
+            return _action("answer", _rain_reply(nav, "heat_ahead", True, english, heat_only))
+        return _action("answer", _rain_reply(route, "peak_heat", False, english, heat_only))
     return None
 
 
@@ -1172,8 +1194,10 @@ def _weather_reply(original, plain, place, english, now):
     depart = _depart_minutes(original, plain, english, now)
     if _FAR_FUTURE.search(plain) or (depart is not None and depart > MAX_DEPART_MINUTES):
         return _action("weather_at", _say(
-            f"I can only forecast the next 5 hours, so here is {topic_en} {where_en} now and for the next 5 hours.",
-            f"Mình chỉ dự báo được trong 5 giờ tới, nên mình mở {topic_vi} {where_vi} hiện tại và 5 giờ tới.",
+            f"I can only forecast the heat index for the next 5 hours, and only near a measuring station. "
+            f"Checking {topic_en} {where_en} now.",
+            f"Mình chỉ dự báo được chỉ số nóng bức trong 5 giờ tới và chỉ ở nơi có trạm đo gần. "
+            f"Mình xem {topic_vi} {where_vi} hiện tại.",
             english), place=place)
     return _action("weather_at", _say(f"Checking {topic_en} {where_en}.",
                                       f"Đang xem {topic_vi} {where_vi}.", english), place=place)
@@ -1191,15 +1215,15 @@ def _weather_action(place, english):
 # xem thời tiết thì hỏi lại, không tự đoán.
 def _ask_intent(place, english):
     return _action("answer", _say(
-        f"Do you want a rain-free route to {place}, or the weather there?",
+        f"Do you want a cooler route to {place}, or the weather there?",
         f"Bạn muốn mình tìm đường đến {place} hay xem thời tiết ở {place}?", english),
         destination=place, awaiting="intent")
 
 
 def _ask_route(place, english, depart=0):
     return _action("answer", _say(
-        f"Do you want me to find a rain-free route to {place}?",
-        f"Bạn có muốn mình tìm đường tránh mưa đến {place} không?", english),
+        f"Do you want me to find a cooler route to {place}?",
+        f"Bạn có muốn mình tìm đường tránh nóng đến {place} không?", english),
         destination=place, depart_minutes=depart, awaiting="confirm_route")
 
 
@@ -1452,9 +1476,9 @@ def _off_topic(plain, english):
         return None
     return _action("answer", _say(
         "Sorry, that's outside what I can help with. I only help with weather, heat, rain, "
-        "the stations and rain-free routes in HeatWatch.",
+        "the stations and cooler routes in HeatWatch.",
         "Xin lỗi, câu này nằm ngoài phạm vi của mình. Mình chỉ giúp về thời tiết, nóng bức, mưa, "
-        "trạm đo và tìm đường tránh mưa trong app HeatWatch.", english))
+        "trạm đo và tìm đường tránh nóng trong app HeatWatch.", english))
 
 
 # Câu hỏi trong phạm vi mà bộ luật trả lời luôn: chỉ số nóng bức là gì, trời nóng nên làm gì.
@@ -1469,11 +1493,13 @@ _HEAT_TIPS = re.compile(
 
 def _heat_answers(plain, english):
     if _WHAT_IS_HEAT_INDEX.search(plain):
+        a, b, c, d = (f"{t:g}" for t in heat_levels.THRESHOLDS)
         return _action("answer", _say(
-            "The heat index is how hot it feels once humidity is counted. "
-            "Below 32°C is safe, 32 to 38°C needs care, and 38°C or more is dangerous.",
-            "Chỉ số nóng bức là mức nóng cơ thể cảm thấy khi tính cả độ ẩm. "
-            "Dưới 32 độ là an toàn, từ 32 đến 38 độ cần cẩn thận, từ 38 độ trở lên là nguy hiểm.", english))
+            "The heat index is how hot it feels once humidity is counted. On the NOAA scale: below "
+            f"{a}°C safe, {a} to {b} caution, {b} to {c} extreme caution, {c} to {d} danger, {d}°C or more extreme danger.",
+            "Chỉ số nóng bức là mức nóng cơ thể cảm thấy khi tính cả độ ẩm. Theo thang NOAA: dưới "
+            f"{a} độ an toàn, {a} đến {b} thận trọng, {b} đến {c} rất thận trọng, {c} đến {d} nguy hiểm, "
+            f"từ {d} độ cực kỳ nguy hiểm.", english))
     if _HEAT_TIPS.search(plain):
         return _action("answer", _say(
             "Drink water often, avoid the sun from 10 am to 3 pm, wear light clothes and rest in the shade. "
@@ -1489,9 +1515,9 @@ def _outside_app(plain, english):
         return None
     return _action("answer", _say(
         "I can only control the HeatWatch app, not other apps or your phone. "
-        "I can find a rain-free route, check the weather, open alerts or locate you.",
+        "I can find a cooler route, check the weather, open alerts or locate you.",
         "Mình chỉ điều khiển được trong app HeatWatch, không mở app khác hay chỉnh điện thoại được. "
-        "Mình có thể tìm đường tránh mưa, xem thời tiết, mở cảnh báo hoặc định vị bạn.", english))
+        "Mình có thể tìm đường tránh nóng, xem thời tiết, mở cảnh báo hoặc định vị bạn.", english))
 
 
 # Câu phủ định: "không cần tìm đường", "đừng mở bản đồ", "chưa muốn đi" → không làm gì.
@@ -1601,7 +1627,7 @@ def parse_rules(text, context=None, now=None):
         return _action("answer", _say("You're welcome!", "Không có gì, bạn cần gì cứ nói nhé.", english))
     help_text = _say(
         "You can say: find a route to Ben Thanh Market, weather in Da Lat, open alerts, or where am I.",
-        "Bạn có thể nói: tìm đường tránh mưa đến chợ Bến Thành, thời tiết ở Đà Lạt, "
+        "Bạn có thể nói: tìm đường tránh nóng đến chợ Bến Thành, thời tiết ở Đà Lạt, "
         "mở cảnh báo, hoặc tôi đang ở đâu.", english)
     if re.fullmatch(r"(xin chao|chao|chao ban|chao em|chao tro ly|hello|hi|hey|good (morning|afternoon|evening))"
                     r"( ban| em| nhe| nha)?", plain):
@@ -1684,8 +1710,8 @@ def parse_rules(text, context=None, now=None):
                               r"sang nay|trua nay|cuoi tuan|tuan sau|lat nua|ti nua|chut nua)$", plain)
             if plan["when"] or later:  # "mai", "tối nay": chưa biết giờ đi, hỏi luôn giờ
                 return _action("answer", _say(
-                    f"Do you want me to find a rain-free route to {place}? If so, what time will you leave?",
-                    f"Bạn có muốn mình tìm đường tránh mưa đến {place} không? Nếu có, bạn định đi lúc mấy giờ?",
+                    f"Do you want me to find a cooler route to {place}? If so, what time will you leave?",
+                    f"Bạn có muốn mình tìm đường tránh nóng đến {place} không? Nếu có, bạn định đi lúc mấy giờ?",
                     english), destination=place, awaiting="plan_time")
             return _ask_route(place, english)
     place = _bare_place(original, plain)
@@ -1751,9 +1777,9 @@ def _context_text(context, now=None):
         safe["chuyen_cho"] = dialog["trip"]
     if dialog["last_place"]:
         safe["noi_vua_nhac"] = dialog["last_place"]
-    for key, fields in (("nav", ("destination", "remaining_km", "remaining_min", "next", "next_m", "rain_ahead",
+    for key, fields in (("nav", ("destination", "remaining_km", "remaining_min", "next", "next_m", "rain_note",
                                  "heat_ahead", "off_route")),
-                        ("route", ("destination", "distance_km", "duration_min", "peak_rain", "peak_heat"))):
+                        ("route", ("destination", "distance_km", "duration_min", "rain_note", "peak_heat"))):
         data = dialog[key]
         if data:
             safe[key] = {

@@ -21,7 +21,8 @@
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"></script>
   <link rel="stylesheet" href="{{ url_for('static', filename='admin.css', v='ui-v32') }}">
-  <script defer src="{{ url_for('static', filename='dashboard.js', v='ui-v32') }}"></script>
+  <script>window.HEATWATCH_SCALE = {{ heat_scale|tojson }};</script>
+  <script defer src="{{ url_for('static', filename='dashboard.js', v='ui-v35') }}"></script>
 </head>
 <body class="admin-view theme-dark" data-active-tab="overview">
   <a class="skip-link" href="#main">Đến nội dung chính</a>
@@ -164,7 +165,7 @@
       </section>
 
       <section id="alerts" data-admin-panel="alerts" class="page-section">
-        <div class="section-title"><div><div class="eyebrow">THEO DÕI TRỰC TIẾP</div><h2>Danh sách cảnh báo</h2><p>Các bản đo vượt ngưỡng tại điểm đo đang chọn, tự động cập nhật trực tiếp qua SSE.</p></div><span class="threshold-note">Cảnh báo từ 32°C · Nguy hiểm từ 38°C</span></div>
+        <div class="section-title"><div><div class="eyebrow">THEO DÕI TRỰC TIẾP</div><h2>Danh sách cảnh báo</h2><p>Các bản đo vượt ngưỡng tại điểm đo đang chọn, tự động cập nhật trực tiếp qua SSE.</p></div><span class="threshold-note">{% for band in heat_scale.levels if band["from"] and band["from"] >= heat_scale.alert_min %}{{ band.label }} từ {{ band["from"]|round|int }}°C{% if not loop.last %} · {% endif %}{% endfor %}<br>Thang {{ heat_scale.source }}</span></div>
         <article class="panel">
           <div class="alert-live-bar">
             <span id="alert-live-status" class="alert-live-pill connecting" role="status"><i class="live-pulse-dot" aria-hidden="true"></i><span>Đang kết nối cảnh báo trực tiếp…</span></span>

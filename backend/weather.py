@@ -8,6 +8,7 @@ try:
     from .alerts_notifier import classify_pm25, dust_calibrated, health_advisory
     from .station_names import display_name as station_display_name
     from .ml.ml_service import calculate_heat_index
+    from .virtual_devices import is_virtual
 except ImportError:
     from rain_routes import RouteError, coordinate, distance, number, route_error
     from alerts_notifier import classify_pm25, dust_calibrated, health_advisory
@@ -16,7 +17,8 @@ except ImportError:
 
 weather_api = Blueprint("weather", __name__)
 weather_api.register_error_handler(RouteError, route_error)
-SENSOR_RADIUS_KM = 5.0
+# Bán kính lấy số đo trạm cho một vị trí; app dùng cùng số (kWeatherStationRadiusMeters).
+SENSOR_RADIUS_KM = 3.0
 SENSOR_MAX_AGE_SECONDS = 3600
 
 
@@ -28,7 +30,11 @@ def optional_number(value, minimum, maximum):
 
 
 def nearby_station_reading(latitude, longitude, max_radius_km=SENSOR_RADIUS_KM):
-    """Tìm trạm đo ESP32 đang hoạt động gần nhất và trả về số đo thực tế từ cảm biến."""
+    """Trạm đang hoạt động gần nhất trong bán kính; trạm THẬT luôn được ưu tiên hơn trạm mô phỏng.
+
+    Chỉ khi trong bán kính không có trạm thật nào mới dùng trạm mô phỏng, và kết quả có
+    "simulated": True để app/web/trợ lý nói rõ "theo trạm mô phỏng".
+    """
     loaders = current_app.extensions.get("route_heat")
     if not loaders:
         return None
@@ -52,8 +58,10 @@ def nearby_station_reading(latitude, longitude, max_radius_km=SENSOR_RADIUS_KM):
         if measured.tzinfo is None or not 0 <= (now - measured).total_seconds() <= SENSOR_MAX_AGE_SECONDS:
             continue
         km = distance((latitude, longitude), (lat, lon))
-        if km <= max_radius_km and (best is None or km < best["distance_km"]):
+        simulated = bool(is_virtual(station["device_id"]))
+        if km <= max_radius_km and (best is None or (simulated, km) < (best["simulated"], best["distance_km"])):
             best = {
+                "simulated": simulated,
                 "station_id": station["device_id"],
                 "station_name": station_display_name(station.get("name"), station["device_id"]),
                 "distance_km": round(km, 2),
@@ -73,6 +81,7 @@ def nearby_sensor(latitude, longitude):
     if not station or (station.get("rain_detected") is None and station.get("dust_ug_m3") is None):
         return None
     return {
+        "simulated": station["simulated"],
         "station_id": station["station_id"],
         "station_name": station["station_name"],
         "distance_km": station["distance_km"],
@@ -88,18 +97,23 @@ def weather():
     latitude, longitude = coordinate(request.args.get("point", ""))
     station = nearby_station_reading(latitude, longitude)
     if not station:
-        raise RouteError("Chưa có trạm đo IoT đang hoạt động gần vị trí này.", 503, "weather_unavailable")
+        raise RouteError(f"Chưa có trạm đo đang hoạt động trong bán kính {SENSOR_RADIUS_KM:g} km quanh vị trí này.",
+                         503, "weather_unavailable", radius_km=SENSOR_RADIUS_KM)
     rain = station.get("rain_detected")
+    where = f"theo trạm mô phỏng ({station['station_name']})" if station["simulated"] else f"Đo tại {station['station_name']}"
     current = {
         "time": station["measured_at"],
         "temperature": station["temperature"],
         "humidity": station["humidity"],
-        "rain_probability": None,
+        # Cảm biến mưa chỉ cho biết có mưa hay không tại trạm: không có "khả năng mưa".
+        "rain_detected": rain,
         "rain_mm": None,
         "icon": "rain" if rain else "clear",
-        "description": "Trạm ghi nhận có mưa" if rain else f"Đo tại {station['station_name']}",
+        "description": (f"Có mưa, {where}" if station["simulated"] else "Trạm ghi nhận có mưa") if rain else where,
     }
-    payload = {"source": "ESP32", "current": current}
+    payload = {"source": "simulated" if station["simulated"] else "ESP32", "simulated": station["simulated"],
+               "station_id": station["station_id"], "station_name": station["station_name"],
+               "distance_km": station["distance_km"], "current": current}
     if request.args.get("current_only") != "1":
         payload["hourly"] = []
     return jsonify(payload)
@@ -129,8 +143,11 @@ def environment():
         rain_probability=None,
         rain_detected=sensor_rain,
     )
+    simulated = bool(station and station["simulated"])
     return jsonify({
-        "source": "ESP32",
+        "source": "simulated" if simulated else "ESP32",
+        "simulated": simulated,
+        "station_id": station["station_id"] if station else None,
         "time": station["measured_at"] if station else None,
         "temperature": temp,
         "humidity": hum,
@@ -145,6 +162,6 @@ def environment():
         "us_aqi": None,
         "air_quality": classify_pm25(pm2_5),
         "advisory": advisory,
-        "rain_source": "esp32" if sensor_rain is not None else "none",
+        "rain_source": "none" if sensor_rain is None else "simulated" if sensor["simulated"] else "esp32",
         "sensor": sensor,
     })

@@ -247,7 +247,7 @@ class StoreTests(HubCase):
 
 
 class AlertDeliveryTests(HubCase):
-    def reading(self, hi=39.5):
+    def reading(self, hi=42.5):
         return {"heat_index": hi, "temperature": 35, "humidity": 70}
 
     def run_dispatch(self, device="ESP32_01", reading=None):

@@ -38,10 +38,15 @@ void main() {
   );
 
   test('classifies project warning boundaries consistently', () {
-    expect(warningLevel(31.9), 0);
-    expect(warningLevel(32), 1);
-    expect(warningLevel(37.9), 1);
-    expect(warningLevel(38), 2);
+    // Thang NOAA/National Weather Service: 27, 32, 41, 54 °C.
+    expect(warningLevel(26.9), 0);
+    expect(warningLevel(27), 1);
+    expect(warningLevel(31.9), 1);
+    expect(warningLevel(32), 2);
+    expect(warningLevel(40.9), 2);
+    expect(warningLevel(41), 3);
+    expect(warningLevel(53.9), 3);
+    expect(warningLevel(54), 4);
     expect(warningLevel(null), -1);
   });
 

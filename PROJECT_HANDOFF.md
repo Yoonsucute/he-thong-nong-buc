@@ -2,7 +2,7 @@
 
 Ngày lập: 10/12/2026. Người lập: Claude, sau khi đối chiếu toàn bộ 32 tệp `.md` với mã nguồn, MySQL và các tệp dữ liệu trong workspace.
 
-- Nhánh `tro-ly-giong-noi`. Giai đoạn 1 là commit `9d9c30b`; Giai đoạn 2 là commit `1d20e0b`.
+- Nhánh `tro-ly-giong-noi`. Giai đoạn 1 là commit `9d9c30b`; Giai đoạn 2 là commit `1d20e0b`. Nhóm 1 (A1–A6) và Nhóm 2 (B–E) xong ngày 11/12/2026, **chưa commit** (chờ người dùng xem).
 - Các tệp Neon tạo trong `backend/ml/` và thư mục `bao_ve_do_an/` **chưa được theo dõi trong git**.
 
 Từ nay, file này là tài liệu bàn giao chung. Những gì ghi ở đây đã được kiểm tra với code. Nếu một tài liệu cũ nói khác, hãy theo file này.
@@ -29,22 +29,25 @@ ESP32 + SHT31 (+ GPS ATGM336H, cảm biến mưa, bụi GP2Y1010) ── 4G A768
 
 ### 1.2. Tính năng chạy được, đã kiểm chứng bằng test tự động
 
-Kết quả test ngày 10/12/2026:
-- Backend: 316 test đều đạt.
-- Flutter: 246 test đạt, 2 test bỏ qua. `flutter analyze` không báo lỗi.
+Kết quả test ngày 11/12/2026 (sau Nhóm 1 + Nhóm 2, chưa commit):
+- Backend: 342 test đều đạt (10/12: 316).
+- Flutter: 259 test đạt, 2 test bỏ qua (10/12: 246). `flutter analyze` không báo lỗi.
 
 Các tính năng:
 - **Nhận dữ liệu qua MQTT và lưu vào MySQL.** Tọa độ lấy từ GPS, LBS hoặc vị trí cuối cùng đã biết. Trạm mới tự đăng ký vào bảng thiết bị.
 - **Website công khai và trang admin.**
   - Bản đồ trạm, vùng nhiệt, xem lịch sử và xuất CSV.
   - Trang admin cần đăng nhập và token CSRF. Khi xóa trạm, dữ liệu chỉ được **lưu trữ** (archive), không bị xóa khỏi MySQL.
-- **App Flutter** có 4 tab ở thanh dưới: **Thời tiết** (có dự báo 5 mốc +1h đến +5h), **Bản đồ** (có tìm và dẫn đường xe máy, tối đa 3 tuyến), **Cảnh báo**, **Cài đặt**. Phần dẫn đường theo GPS **chỉ có trên app**. *(Đã sửa theo C3 của Neon.)*
+- **App Flutter** có 4 tab ở thanh dưới: **Thời tiết** (có dự báo 5 mốc +1h đến +5h), **Bản đồ** (có **tìm đường tránh nóng** và dẫn đường xe máy, tối đa 3 tuyến), **Cảnh báo**, **Cài đặt**. Phần dẫn đường theo GPS **chỉ có trên app**. *(Đã sửa theo C3 của Neon.)*
 - **Dự báo LSTM** nhận 12 giờ chỉ số nóng bức (trung bình theo giờ, phải liên tục, không bù giờ thiếu) và trả về 5 giờ tiếp theo.
   - Biến `FORECAST_IMPUTATION=1` cho phép nội suy khoảng trống không quá 2 giờ; mặc định tắt.
   - Dữ liệu đã cũ hơn 2 giờ thì không dự báo.
-- **Cảnh báo Telegram/Zalo** gửi khi chỉ số nóng bức từ 38 °C trở lên. Cảnh báo theo bụi chỉ hoạt động khi bật `DUST_CALIBRATED=1`, mặc định là tắt.
+- **Thang mức nóng bức NOAA / National Weather Service**, một chỗ duy nhất `backend/heat_levels.py`, dùng chung cho máy chủ, web (`window.HEATWATCH_SCALE`), app (`kHeatLevelThresholds`, có test đối chiếu), trợ lý, Telegram/Zalo và firmware: dưới 27 °C An toàn; 27–32 Thận trọng; 32–41 Rất thận trọng; 41–54 Nguy hiểm; từ 54 Cực kỳ nguy hiểm. Tab Cảnh báo, chuông, thông báo nền tính từ 32 °C.
+- **Cảnh báo Telegram/Zalo** gửi tới mọi người đã kết nối khi chỉ số nóng bức từ **41 °C** (đổi bằng `ALERT_HEAT_INDEX` trong `.env`); tin ghi tên trạm, khu vực (tọa độ + Google Maps), giờ đo và nguồn thang. Cảnh báo theo bụi chỉ hoạt động khi bật `DUST_CALIBRATED=1`, mặc định là tắt.
+- **Tìm đường tránh nóng**: xếp hạng tuyến chỉ theo chỉ số nóng bức (đã bỏ trọng số mưa 40 %). HeatWatch **không dự báo mưa**; cảm biến mưa chỉ dùng để thông báo khi một trạm **thật** trong 2 km quanh tuyến đang ghi nhận mưa (kèm giờ đo). Tuyến chưa xếp hạng thì app nói rõ lý do và tỉ lệ thời gian đi có số liệu.
+- **Thời tiết** chỉ lấy từ trạm trong 3 km (app và máy chủ cùng bán kính), ưu tiên trạm thật; không có trạm thì trợ lý nói "Chưa có trạm đo gần <nơi>". Ô mưa là "Mưa tại trạm" (Có mưa / Không mưa), không có "khả năng mưa".
 - **Trợ lý giọng nói tiếng Việt/Anh** theo quy tắc trong `NGHIEP_VU_TRO_LY.md`, giới hạn 20 câu/phút. Phần Claude cloud chưa có khóa API nên chưa chạy thử thật.
-- **Trạm mô phỏng** luôn được gắn nhãn "Trạm mô phỏng NN" / "MÔ PHỎNG" trên web, app, bản đồ, dự báo và lời trợ lý (từ Giai đoạn 1).
+- **Trạm mô phỏng** luôn được gắn nhãn "Trạm mô phỏng NN" / "MÔ PHỎNG" trên web, app, bản đồ, dự báo và lời trợ lý (từ Giai đoạn 1). Từ 11/12: **dừng gửi khi trạm thật tắt** (không còn Open-Meteo hay hằng số 31 °C/70 %); không vào danh sách cảnh báo, chuông, cảnh báo trực tiếp (SSE web bỏ qua trừ khi đang xem đúng trạm đó), Telegram/Zalo, thông báo mưa trên tuyến; thời tiết và nguồn nhiệt trên tuyến dùng trạm mô phỏng thì gắn `simulated` và ghi rõ.
 
 **Những gì chưa kiểm chứng trên phần cứng hoặc điện thoại thật:** micro và câu gọi trợ lý, dẫn đường GPS, thông báo nền, nạp firmware mới. Chưa có buổi thử nào được ghi nhận, nên không được ghi là "đã kiểm thử".
 
@@ -104,8 +107,29 @@ Các tính năng:
 - Lưu trữ bằng `git mv` (vẫn giữ lịch sử) vào `docs_archive/`: `BAO_CAO_TINH_TRANG.md`, `BAO_CAO_KIEM_THU_LUONG.md`, `KIEM_THU_THIET_BI_AO.md`. Đã sửa các liên kết tới chúng trong `TIEN_DO_DU_AN.md`, `HUONG_DAN_CHAY.md`, và docstring của `backend/test_virtual_acceptance.py`, `backend/test_voice_corpus.py`.
 - Chuyển `../TONG_KET_KIEM_TRA_CODE_VA_TEST_THIET_BI.md` (ngoài repo) vào `../docs_archive/`.
 - `README.md`: thêm dòng dẫn tới `PROJECT_HANDOFF.md` ở đầu; sửa đoạn LSTM v2 ở cuối (do Neon viết, xem C4) để ghi `phu_hoa_tdm_45d.csv` là dữ liệu mô phỏng (N1) và nêu giới hạn N4.
-- `HUONG_DAN_CHAY.md` dòng 43–44: **giữ nguyên**. Hai chỗ nhắc Open-Meteo ở đây mô tả đúng trạm mô phỏng (dùng Open-Meteo khi trạm thật tắt), không phải lỗi.
+- `HUONG_DAN_CHAY.md` dòng 43–44: giữ nguyên ngày 10/12 vì khi đó đúng với code. **Đã sửa 11/12** sau khi trạm mô phỏng bỏ Open-Meteo (xem 2.6).
 - **Không động vào** `../ban_giao_heatwatch/` (phạm vi Neon). Việc xóa 4 bản sao trùng và lưu trữ 11 tệp bàn giao cũ là **T5 của Neon**.
+
+### 2.5. Nhóm 1 — sửa lỗi chương trình (10–11/12/2026, chưa commit)
+Mỗi lỗi có test tái hiện viết trước (FAIL) rồi mới sửa.
+- **A1** `backend/voice_assistant.py` (`_clock_minutes`): "sáng/trưa/chiều/tối/đêm" sau "giờ" không còn bị bỏ qua ("lúc 7 giờ sáng" lúc 14:00 → hỏi lại giờ); thêm "7h sáng", "3 giờ rưỡi chiều", "7 giờ kém 15 tối", gõ không dấu, "at 7 am". Test: `backend/test_voice_corpus.py`.
+- **A2** "tìm đường đến chợ Lớn ngày mai / sáng mai" không giờ → báo chỉ dự báo 5 giờ tới, hỏi giờ đi, giữ nơi đến.
+- **A3** `lib/screens/dashboard_screen.dart`: chuông chỉ đếm trạm thật đang nóng (≥ Rất thận trọng).
+- **A4** `backend/app.py` `/api/alerts`: mặc định bỏ trạm mô phỏng (`include_simulated=1`), gộp bản tin liên tiếp thành đợt (bắt đầu, kết thúc, cao nhất); tab Cảnh báo app và web hiển thị theo đợt.
+- **A5** `backend/app.py`: nhãn mô hình ghi "tinh chỉnh trên dữ liệu mô phỏng… chưa kiểm chứng trên cảm biến thật".
+- **A6** `backend/.env.example` (`FORECAST_IMPUTATION=0`, bỏ `OPEN_METEO_*`); xóa `backend/static/rain_routes.js`; `lib/services/api_service.dart` bỏ `fresh`, đổi `openMeteoTimeout` → `weatherTimeout`; dọn chú thích Open-Meteo trong `lib/`.
+
+### 2.6. Nhóm 2 — nghiệp vụ (11/12/2026, chưa commit)
+Theo trả lời Q1–Q4 của người dùng.
+- **B / Q1 — tìm đường tránh nóng:** `backend/rain_routes.py` (bỏ `weather_at`/`weather_times`, các trường xác suất mưa, `rain_score`; thêm `rain_notices`; lời giải thích chỉ theo nóng bức; cảnh báo "chưa xếp hạng" kèm tỉ lệ), `backend/route_heat.py` (`rain_notices`, nguồn `simulated`), `lib/models/rain_route.dart`, `lib/widgets/rain_route_panel.dart`, `lib/services/navigation.dart`, `lib/widgets/navigation_banner.dart`, `lib/l10n/app_strings.dart`, `backend/voice_assistant.py` (SYSTEM_PROMPT, lời đáp, ngữ cảnh `rain_note`), `backend/assistant_examples.py`, `NGHIEP_VU_TRO_LY.md`.
+- **Mưa trên tab Thời tiết / thẻ Môi trường:** `/api/weather` trả `current.rain_detected` thay `rain_probability`; app và web hiện "Mưa tại trạm" (Có mưa / Không mưa / —); thẻ Môi trường bỏ "Xác suất %" và "Trời khô ráo" đoán; câu đọc thời tiết nói "Trạm đang ghi nhận có mưa" thay "Khả năng mưa x %" (`backend/weather.py`, `lib/models/weather.dart`, `lib/widgets/weather_panel.dart`, `backend/static/weather.js`, `backend/templates/public.html`).
+- **C / Q2 — trạm mô phỏng:** `backend/virtual_devices.py` dừng khi trạm thật tắt, bỏ Open-Meteo và hằng số 31/70; `tool/virtual_devices.py` báo trạng thái tương ứng; `backend/weather.py` ưu tiên trạm thật, gắn `simulated`; trợ lý "nóng/mát nhất" ưu tiên trạm thật; `backend/static/dashboard.js` SSE bỏ qua trạm mô phỏng trừ khi đang xem.
+- **D — nơi không có trạm:** bán kính 3 km ở `lib/widgets/weather_panel.dart` và `backend/weather.py` (có test đối chiếu); trợ lý nói "Chưa có trạm đo gần <nơi>", bỏ câu "5 giờ tới"; câu mẫu Đà Lạt.
+- **E / Q3, Q4 — thang NOAA và Telegram/Zalo:** `backend/heat_levels.py` (mới), `GET /api/heat-levels`, `backend/app.py`, `backend/alerts_notifier.py` (ngưỡng 41 / `ALERT_HEAT_INDEX`, tin có tên trạm, khu vực, giờ đo), `backend/templates/*.html` (thang sinh từ máy chủ), `backend/static/dashboard.js` (màu, đường ngưỡng, thanh phổ theo thang), `lib/models/sensor.dart` (`kHeatLevelThresholds`), `lib/widgets/dashboard_widgets.dart` (5 màu), `lib/services/background_alerts.dart`, `lib/screens/station_detail_screen.dart`.
+- **Firmware:** `getWarning` trong `firmware/heatwatch_a7680/heatwatch_a7680.ino` theo thang NOAA (người dùng cho phép sửa riêng hàm này ở Q3; chưa biên dịch thử, chưa nạp).
+- **Test mới:** `backend/test_heat_levels.py`, `test/heat_scale_test.dart`; cập nhật các test cũ còn mong đợi thang 32/38, "khả năng mưa", tiêu đề "tránh mưa" và fixture dạng Open-Meteo.
+- **Tài liệu:** `README.md`, `TIEN_DO_DU_AN.md`, `NGHIEP_VU_TRO_LY.md`, `HUONG_DAN_CHAY.md`, `CLAUDE.md` (thêm `backend.test_heat_levels` vào lệnh test).
+- **Lưu ý trung thực:** nguồn nhiệt trên tuyến lấy trạm **gần nhất** trong 2 km; trạm đó có thể là trạm mô phỏng (đã ghi nguồn `simulated` và nhãn riêng, nhưng chưa xếp sau trạm thật). Bộ lọc SSE ở JS chưa có test tự động. Web có 3 màu cho 5 mức.
 
 ---
 
@@ -232,8 +256,8 @@ Về `README.md`: **đính chính theo C4.** Neon có thêm mục "Dữ liệu k
 | T3 | Khi đủ 152 cửa sổ: chạy `evaluate_real_station.py` cho v1 và v2, đưa kết quả thật vào README và slide | Cao | Chờ T2 |
 | T4 | Sửa các báo cáo v2 theo N1–N8 và N10 | Cao | |
 | T5 | Bỏ các bản sao trùng (N9), gộp `DINH_CHINH_TAI_LIEU_BAN_GIAO.md` vào tài liệu bàn giao | Thấp | Sau khi người dùng duyệt danh sách ở cuối file |
-| T6 | Giai đoạn 3a: câu giải thích tuyến đường ghi "mưa 40%" trong khi dữ liệu mưa là `unknown`; app cần nói rõ lý do tuyến không được xếp hạng và tỉ lệ tuyến có dữ liệu (L5) | Trung bình | |
-| T7 | Giai đoạn 3b: dọn chú thích Open-Meteo còn sót trong app (L6); nhãn "Đỉnh điểm" luôn tô vàng kể cả khi An toàn (L7); dòng `OPEN_METEO_*` thừa trong `.env.example` (L8); tệp `backend/static/rain_routes.js` không còn được tải | Trung bình | |
+| T6 | Giai đoạn 3a: câu giải thích tuyến đường ghi "mưa 40%" trong khi dữ liệu mưa là `unknown`; app cần nói rõ lý do tuyến không được xếp hạng và tỉ lệ tuyến có dữ liệu (L5) | Trung bình | **Xong** (Claude, 11/12, gộp vào B — xem 2.6) |
+| T7 | Giai đoạn 3b: dọn chú thích Open-Meteo còn sót trong app (L6); nhãn "Đỉnh điểm" luôn tô vàng kể cả khi An toàn (L7); dòng `OPEN_METEO_*` thừa trong `.env.example` (L8); tệp `backend/static/rain_routes.js` không còn được tải | Trung bình | **Xong** phần L6, L8, `rain_routes.js` (A6, 11/12). **Còn L7**: nhãn "Đỉnh điểm" (`forecast-peak-tag` trong `dashboard.js`) vẫn một màu cố định |
 | T8 | Giai đoạn 4: giới hạn tần suất cho `/api/tts` và `/api/notify/*`; hướng dẫn chạy bằng `waitress` | Trung bình | |
 | T9 | Broker MQTT riêng có xác thực, HTTPS, triển khai lên máy chủ, giới hạn CORS | Thấp | **Người dùng quyết định** |
 | T10 | APK: build lại; đổi `applicationId` khỏi `com.example`; ký bằng khóa release; tắt HTTP không mã hóa khi có HTTPS; địa chỉ API mặc định đang là `10.0.2.2` | Trung bình | Build thì Claude làm, khóa ký thì người dùng giữ |
@@ -241,10 +265,17 @@ Về `README.md`: **đính chính theo C4.** Neon có thêm mục "Dữ liệu k
 | T12 | Thử trên phần cứng và điện thoại thật: micro, câu gọi, dẫn đường GPS, thông báo nền, nạp firmware | Cao | **Người dùng làm**, ghi lại kết quả thật |
 | T13 | Merge `tro-ly-giong-noi` vào `main` | Thấp | **Người dùng quyết định** |
 | T14 | Xóa `SMTP_*` và `APP_ADMIN_*` khỏi `backend/.env`, thu hồi mật khẩu ứng dụng Gmail | Cao | **Người dùng làm** (bí mật) |
-| T15 | Ghi chú tài liệu: trạm mô phỏng vẫn dùng Open-Meteo khi chạy (giữ nguyên chức năng, chỉ sửa tài liệu) | Trung bình | Đi cùng T4 |
+| T15 | Ghi chú tài liệu: trạm mô phỏng vẫn dùng Open-Meteo khi chạy (giữ nguyên chức năng, chỉ sửa tài liệu) | Trung bình | **Không còn đúng**: từ 11/12 trạm mô phỏng không dùng Open-Meteo nữa (dừng khi trạm thật tắt). Neon chỉ cần sửa báo cáo v2 nếu có câu nói trạm mô phỏng dùng Open-Meteo |
 | T16 | Dọn các tệp `.md` cũ theo danh sách cuối file | Thấp | **Phần của Claude đã xong** (2.4). Phần trong `../ban_giao_heatwatch/` do Neon làm (T5). |
 | T17 | Nạp `backend/.env` (`load_env_file()`) trong `backend/ml/evaluate_real_station.py` trước khi kết nối MySQL (C1) và sửa mô tả 4 tab App ở Mục 1.2 (C3) | Trung bình | **Xong** (Claude, 10/12) |
 | T18 | Chốt chính sách git cho `backend/ml/datasets/` và `esp32_01_real_snapshot.csv` (N11): thêm `backend/ml/datasets/*.csv` vào `.gitignore` để tránh đưa tọa độ thật & 8,5 MB CSV lên repo | Trung bình | **Người dùng quyết định**; Claude cập nhật `.gitignore` |
+| T20 | Nhóm 1 (A1–A6) | Cao | **Xong** (Claude, 11/12, chưa commit) — xem 2.5 |
+| T21 | Nhóm 2: B (tránh nóng, thông báo mưa trạm thật), C (trạm mô phỏng), D (nơi không có trạm, bán kính 3 km), E (thang NOAA, Telegram/Zalo 41 °C) | Cao | **Xong** (Claude, 11/12, chưa commit) — xem 2.6 |
+| T22 | Commit Nhóm 1 + 2 | Cao | **Người dùng duyệt** trước |
+| T23 | Nạp firmware mới lên ESP32_01 (thang NOAA trên OLED; bỏ UV) | Cao | **Người dùng làm** |
+| T24 | Sửa slide bảo vệ theo danh sách 5.3 | Cao | **Neon** (`bao_ve_do_an/`) |
+| T25 | `tool/check_rain_routes_ui.py` kiểm tra khung tìm đường trên web đã bỏ: xóa hoặc lưu trữ | Thấp | **Người dùng quyết định**, Claude làm |
+| T26 | Tùy chọn: tuyến đường ưu tiên trạm thật trước trạm mô phỏng khi cả hai cùng trong 2 km; web 5 màu cho 5 mức | Thấp | Chờ người dùng quyết |
 | T19 | Đóng gói lại `../ban_giao_heatwatch/HeatWatch_Source_Handover.zip` sau khi hoàn tất T1, T4, T6, T7, T8 để bản ZIP phản ánh đúng code mới nhất (bản hiện tại đang ở `9a809d4`) | Thấp | Neon thực hiện sau khi các giai đoạn code ổn định |
 
 ### 5.2. Chia việc, tránh hai bên sửa trùng tệp
@@ -260,7 +291,20 @@ Về `README.md`: **đính chính theo C4.** Neon có thêm mục "Dữ liệu k
 
 > **Xác nhận từ Neon:** Đồng ý hoàn toàn với ranh giới thư mục/tệp ở bảng trên. Neon chỉ sửa trong phạm vi `backend/ml/{fetch_historical_era5_noaa.py, train_lstm_v2.py, datasets/, reports/, v2_era5_land/}`, `../ban_giao_heatwatch/` và `bao_ve_do_an/`; không đụng vào `README.md`, `backend/*.py` runtime, `lib/` hay `test/` để tránh xung đột với Claude.
 
-Các tệp không ai sửa nếu chưa thống nhất: `backend/ml/heat_index_lstm.keras`, `scaler.pkl` (mô hình đang chạy), `backend/ml/train_model.py`, `backend/ml/phu_hoa_tdm_45d.csv`, `firmware/`, cấu trúc bảng MySQL.
+Các tệp không ai sửa nếu chưa thống nhất: `backend/ml/heat_index_lstm.keras`, `scaler.pkl` (mô hình đang chạy), `backend/ml/train_model.py`, `backend/ml/phu_hoa_tdm_45d.csv`, `firmware/`, cấu trúc bảng MySQL. *(11/12: người dùng cho phép riêng việc sửa `getWarning` trong firmware theo thang NOAA; `HUONG_DAN_CHAY.md` do Claude sửa theo yêu cầu người dùng.)*
+
+### 5.3. Danh sách chỗ slide cần sửa (cho Neon, `bao_ve_do_an/`)
+
+Claude không mở hay sửa slide. Đây là các nội dung code đã đổi, slide phải khớp. Neon cần dò toàn bộ `Bao_Cao_Bao_Ve_Do_An.pptx`, ghi chú lời nói từng slide, `cong_cu/tao_slide.js` và các ảnh chụp màn hình:
+
+1. **Thang mức nóng bức:** thay mọi chỗ "32 °C cảnh báo / 38 °C cực kỳ nguy hiểm", "Mát mẻ / Nóng bức / Rất nóng" bằng thang **NOAA / National Weather Service**: dưới 27 °C An toàn; 27–32 Thận trọng; 32–41 Rất thận trọng; 41–54 Nguy hiểm; từ 54 Cực kỳ nguy hiểm. Ghi nguồn NOAA/NWS. Ngưỡng hành động: tab Cảnh báo/chuông/thông báo nền từ 32 °C; Telegram/Zalo từ 41 °C (`ALERT_HEAT_INDEX`). OLED trên firmware cũng theo thang này (sau khi nạp).
+2. **"Tìm đường tránh mưa" → "Tìm đường tránh nóng":** xếp hạng tuyến chỉ theo chỉ số nóng bức, không còn trọng số "nóng bức 60 % + mưa 40 %". Mưa chỉ là thông báo khi trạm thật trong 2 km quanh tuyến đang ghi nhận mưa.
+3. **LSTM không dự báo mưa:** chỉ dự báo chỉ số nóng bức 5 giờ tới. Bỏ mọi câu "dự báo mưa", "khả năng mưa", "xác suất mưa" (kể cả ảnh chụp app có ô "Khả năng mưa", cần chụp lại).
+4. **Trạm mô phỏng:** dừng gửi khi trạm thật tắt (không có số mới trong 2 phút); không còn lấy Open-Meteo hay số mặc định. Không vào cảnh báo/Telegram/Zalo/thông báo mưa trên tuyến; luôn ghi "Trạm mô phỏng NN".
+5. **Open-Meteo đã gỡ khỏi thời gian chạy** (thời tiết, tìm đường, trạm mô phỏng). Open-Meteo chỉ còn là nguồn **tạo tệp huấn luyện** `phu_hoa_tdm_45d.csv` (dữ liệu mô phỏng, xem 1.3).
+6. **Thời tiết một nơi:** chỉ có khi có trạm trong 3 km; không có thì "Chưa có trạm đo gần <nơi>". Không nói "xem thời tiết bất kỳ đâu".
+7. **Tìm đường chỉ có trên app Flutter**, không có trên website.
+8. **Số test:** backend 342, Flutter 259 (+2 bỏ qua) tại 11/12; cập nhật lại nếu slide có số test cũ.
 
 ---
 

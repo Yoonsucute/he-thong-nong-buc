@@ -16,8 +16,9 @@
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"></script>
   <link rel="stylesheet" href="{{ url_for('static', filename='user_location.css', v='ui-v16') }}">
   <script defer src="{{ url_for('static', filename='user_location.js', v='ui-v16') }}"></script>
-  <script defer src="{{ url_for('static', filename='weather.js', v='ui-v30') }}"></script>
-  <script defer src="{{ url_for('static', filename='dashboard.js', v='ui-v32') }}"></script>
+  <script>window.HEATWATCH_SCALE = {{ heat_scale|tojson }};</script>
+  <script defer src="{{ url_for('static', filename='weather.js', v='ui-v32') }}"></script>
+  <script defer src="{{ url_for('static', filename='dashboard.js', v='ui-v35') }}"></script>
 </head>
 <body class="public-view theme-dark" data-active-tab="weather">
   <a class="skip-link" href="#main">Đến nội dung chính</a>
@@ -89,9 +90,10 @@
               <i id="heat-scale-marker" class="heat-spectrum-dot" style="left:0%" hidden></i>
             </div>
             <div class="heat-spectrum-labels">
-              <span>&lt;32° Mát mẻ</span>
-              <span>32–38° Nóng bức</span>
-              <span>≥38° Rất nóng</span>
+              {% set lv = heat_scale.levels %}
+              <span>&lt;{{ lv[2].from|int }}° {{ lv[0].label }} · {{ lv[1].label }}</span>
+              <span>{{ lv[2].from|int }}–{{ lv[3].from|int }}° {{ lv[2].label }}</span>
+              <span>≥{{ lv[3].from|int }}° {{ lv[3].label }}+</span>
             </div>
           </div>
           <p class="heat-explanation">Nhiệt độ mà cơ thể thực tế cảm thấy ngoài trời</p>
@@ -172,7 +174,7 @@
           <p id="weather-description" class="weather-desc"></p>
           <dl class="weather-now-metrics">
             <div><dt>Độ ẩm</dt><dd id="weather-humidity"></dd></div>
-            <div><dt id="weather-rain-label">Khả năng mưa</dt><dd id="weather-rain"></dd></div>
+            <div><dt id="weather-rain-label">Mưa tại trạm</dt><dd id="weather-rain"></dd></div>
           </dl>
           <p class="weather-time" id="weather-time"></p>
         </article>
@@ -193,17 +195,18 @@
 
       <div class="weather-guide-strip" aria-label="Hướng dẫn mức nhiệt và lối tắt">
         <div class="guide-levels">
+          {% set lv = heat_scale.levels %}
           <div class="guide-level normal">
-            <strong>Dưới 32°C · Mát mẻ</strong>
-            <span>An toàn, thoải mái hoạt động ngoài trời</span>
+            <strong>Dưới {{ lv[2].from|int }}°C · {{ lv[0].label }} / {{ lv[1].label }}</strong>
+            <span>Hoạt động ngoài trời được, nhớ uống nước khi nắng</span>
           </div>
           <div class="guide-level caution">
-            <strong>32 – 38°C · Nóng bức</strong>
+            <strong>{{ lv[2].from|int }} – {{ lv[3].from|int }}°C · {{ lv[2].label }}</strong>
             <span>Nên uống đủ nước, tránh đứng lâu dưới nắng</span>
           </div>
           <div class="guide-level danger">
-            <strong>Từ 38°C · Rất nóng</strong>
-            <span>Hạn chế ra ngoài, tìm nơi râm mát ngay</span>
+            <strong>Từ {{ lv[3].from|int }}°C · {{ lv[3].label }}</strong>
+            <span>Hạn chế ra ngoài, tìm nơi râm mát ngay (từ {{ lv[4].from|int }}°C: {{ lv[4].label }})</span>
           </div>
         </div>
         <div class="guide-shortcuts">
@@ -309,9 +312,10 @@
         <h2 id="alerts-title">Cảnh báo nắng nóng</h2>
         <p>Tự động thông báo ngay khi nhiệt độ cảm nhận vượt mức an toàn.</p>
         <div class="heat-scale">
-          <span class="scale-normal">Dưới 32°C<small>Mát mẻ</small></span>
-          <span class="scale-caution">Từ 32°C<small>Nóng bức</small></span>
-          <span class="scale-danger">Từ 38°C<small>Rất nóng</small></span>
+          {% set lv = heat_scale.levels %}
+          <span class="scale-normal">Dưới {{ lv[2].from|int }}°C<small>{{ lv[0].label }} / {{ lv[1].label }}</small></span>
+          <span class="scale-caution">Từ {{ lv[2].from|int }}°C<small>{{ lv[2].label }}</small></span>
+          <span class="scale-danger">Từ {{ lv[3].from|int }}°C<small>{{ lv[3].label }}</small></span>
         </div>
         <p class="network-warning"><strong id="warning-count">—</strong> trạm đang có nhiệt độ vượt mức an toàn.</p>
       </div>
