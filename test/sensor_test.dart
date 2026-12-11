@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:he_thong_nong_buc/l10n/app_strings.dart';
 
 import 'package:he_thong_nong_buc/models/sensor.dart';
 
@@ -240,4 +241,29 @@ void main() {
       expect(row.createdAt!.toUtc(), DateTime.utc(2026, 10, 29, 3, 5));
     },
   );
+
+  test('simulated station never claims a GPS module or satellites', () {
+    // Trạm mô phỏng gửi location_source "gps" và số vệ tinh giả lập: không được
+    // hiện "GPS ATGM336H · 20 vệ tinh" như trạm có module GPS thật.
+    final station = Station.fromJson({
+      'device_id': 'ESP32_11',
+      'is_virtual': true,
+      'is_online': true,
+      'latitude': 10.98,
+      'longitude': 106.68,
+      'location_source': 'gps',
+      'satellites': 20,
+      'gps_valid': true,
+      'location_updated_at': DateTime.now().toIso8601String(),
+      'last_seen': DateTime.now().toIso8601String(),
+    });
+    expect(station.locationDescription, startsWith('Vị trí mô phỏng'));
+    expect(station.locationDescription, isNot(contains('GPS')));
+    expect(station.locationDescription, isNot(contains('vệ tinh')));
+    const en = AppStrings(AppLanguage.en);
+    final english = en.stationLocationDescription(station);
+    expect(english, startsWith('Simulated location'));
+    expect(english, isNot(contains('GPS')));
+    expect(english, isNot(contains('satellites')));
+  });
 }

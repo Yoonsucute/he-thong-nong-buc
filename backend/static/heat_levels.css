@@ -45,3 +45,13 @@ body.theme-dark .forecast-detail-badge[class*="lvl-"] {
 body.theme-dark .forecast-hour[class*="lvl-"] { background: color-mix(in srgb, var(--heat) 10%, transparent); }
 body.theme-dark .alert-item[class*="lvl-"] { background: color-mix(in srgb, var(--heat) 8%, transparent); }
 body.theme-dark .forecast-peak-tag[class*="lvl-"] { background: var(--heat); color: #fff; }
+
+/* Chú thích bản đồ: 5 mức sinh từ thang (public.html). */
+.legend-dot[class*="lvl-"] { background: var(--heat); }
+
+/* Ô giờ đỉnh: viền theo mức của giờ đó (L7), không còn luôn vàng. */
+.forecast-hour.is-peak[class*="lvl-"],
+body.theme-dark .forecast-hour.is-peak[class*="lvl-"] {
+  border-color: var(--heat);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--heat) 18%, transparent);
+}

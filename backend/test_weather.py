@@ -118,5 +118,40 @@ class WeatherApiTests(unittest.TestCase):
         self.assertIn("kWeatherStationRadiusMeters = 3000", app_source)
 
 
+class ScriptModeImportTests(unittest.TestCase):
+    """`python backend/app.py` dùng nhánh `except ImportError`: hai nhánh phải nhập cùng tên.
+
+    Lỗi thật 11/12/2026: weather.py thiếu `is_virtual` ở nhánh dự phòng nên /api/weather và
+    /api/environment trả 500 khi chạy Flask bằng script, trong khi test (chạy dạng gói) vẫn đạt.
+    """
+
+    def test_fallback_imports_match_package_imports(self):
+        import ast
+
+        root = Path(__file__).resolve().parent
+        problems = []
+        for path in sorted([*root.glob("*.py"), *(root / "ml").glob("*.py")]):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Try):
+                    continue
+                handlers = [h for h in node.handlers if isinstance(h.type, ast.Name) and h.type.id == "ImportError"]
+                if not handlers:
+                    continue
+
+                def names(body):
+                    return {
+                        alias.asname or alias.name.split(".")[0]
+                        for stmt in body if isinstance(stmt, (ast.Import, ast.ImportFrom))
+                        for alias in stmt.names
+                    }
+
+                primary = names(node.body)
+                fallback = set().union(*(names(h.body) for h in handlers))
+                if primary and fallback and primary != fallback:
+                    problems.append(f"{path.name}: {sorted(primary ^ fallback)}")
+        self.assertEqual(problems, [])
+
+
 if __name__ == "__main__":
     unittest.main()

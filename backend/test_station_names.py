@@ -2,7 +2,9 @@
 
 Chạy: python -m unittest backend.test_station_names
 """
+import re
 import unittest
+from pathlib import Path
 
 from .station_names import display_name, station_label, station_number
 
@@ -39,6 +41,41 @@ class StationNameTests(unittest.TestCase):
         # Chưa đặt tên (trùng mã, rỗng, hoặc là mã mạch): ghi số trạm.
         for name in ("ESP32_01", "esp32_01", "", None, "  "):
             self.assertEqual(display_name(name, "ESP32_01"), "Trạm 01", repr(name))
+
+
+class SimulatedStationWebTests(unittest.TestCase):
+    """Web (dashboard.js): trạm mô phỏng không được trông như trạm có phần cứng thật."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.js = (Path(__file__).resolve().parent / "static" / "dashboard.js").read_text(encoding="utf-8")
+
+    def function_body(self, name):
+        start = self.js.index(f"function {name}(")
+        return self.js[start:self.js.index("\n  }\n", start)]
+
+    def test_simulated_location_is_not_described_as_gps(self):
+        body = self.function_body("locationText")
+        self.assertRegex(body, r"is_virtual[^\n]*Vị trí mô phỏng")
+        guard = body.index("is_virtual")
+        self.assertLess(guard, body.index("ATGM336H"), "phải chặn trạm mô phỏng trước khi ghi GPS ATGM336H")
+
+    def test_simulated_station_has_no_hardware_health(self):
+        body = self.function_body("evaluateHardware")
+        self.assertIn("is_virtual", body[:400], "trạm mô phỏng phải thoát sớm, không chấm 6/6 phần cứng")
+        self.assertIn("không có phần cứng thật", body)
+        table = self.function_body("renderDeviceTable") if "function renderDeviceTable(" in self.js else self.js
+        self.assertRegex(table, r"is_virtual[^\n]*\n?[^\n]*Không có phần cứng")
+
+    def test_detail_dialog_ignores_simulated_hardware_report(self):
+        body = self.function_body("renderDeviceDetailDialog")
+        self.assertIn("const hw = device.is_virtual ? {} : (device.hardware || {});", body)
+        self.assertIn("Không có (trạm mô phỏng)", body)
+
+    def test_bell_and_warning_count_only_count_real_stations(self):
+        # Khớp danh sách cảnh báo (chỉ trạm thật) và chuông của app (A3).
+        body = self.function_body("renderDevices")
+        self.assertRegex(body, r"const warnings = active\.filter\(\(device\) => !device\.is_virtual && ")
 
 
 if __name__ == "__main__":

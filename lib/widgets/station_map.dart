@@ -466,15 +466,22 @@ class _StationMapState extends State<StationMap> {
                       maxZoom: 19,
                       onMapReady: () {
                         _ready = true;
-                        if (widget.routePlan != null) {
-                          _focusRoute();
-                        } else if (widget.focusPoint != null) {
-                          _focusSearch();
-                        } else if (widget.userPosition != null) {
-                          _focusUser();
-                        } else {
-                          _focus();
-                        }
+                        // Căn khung ở khung hình sau: dời bản đồ ngay trong
+                        // onMapReady (lúc lớp ảnh nền đang tải lượt đầu ở mức
+                        // 5) làm ô ảnh mức mới tải xong mà không được vẽ trên
+                        // bản web, nền đen tới khi người dùng chạm bản đồ.
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (!mounted) return;
+                          if (widget.routePlan != null) {
+                            _focusRoute();
+                          } else if (widget.focusPoint != null) {
+                            _focusSearch();
+                          } else if (widget.userPosition != null) {
+                            _focusUser();
+                          } else {
+                            _focus();
+                          }
+                        });
                       },
                       interactionOptions: const InteractionOptions(
                         flags: InteractiveFlag.all & ~InteractiveFlag.rotate,

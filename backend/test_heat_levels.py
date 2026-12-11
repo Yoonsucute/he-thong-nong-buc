@@ -115,6 +115,18 @@ class FiveColorsTests(unittest.TestCase):
             self.assertIn(selector, css)
         self.assertIn("var(--heat)", css)
 
+    def test_map_legend_lists_the_five_noaa_levels(self):
+        # Chú thích bản đồ trang công khai (public.html được index.html nhúng): không còn thang 3 mức cũ.
+        from .app import app
+        page = app.test_client().get("/").get_data(as_text=True)
+        for old in ("Mát mẻ", "Rất nóng"):
+            self.assertNotIn(old, page)
+        for level in hl.scale_json()["levels"]:
+            self.assertIn(f'legend-dot lvl-{level["code"]}', page)
+        css = (ROOT / "backend" / "static" / "heat_levels.css").read_text(encoding="utf-8")
+        self.assertIn(".legend-dot", css)
+        self.assertIn(".forecast-hour.is-peak", css)
+
     def test_dashboard_takes_colours_from_the_scale(self):
         script = (ROOT / "backend" / "static" / "dashboard.js").read_text(encoding="utf-8")
         # Không còn bảng 3 màu viết cứng cho mức nóng.

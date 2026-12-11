@@ -37,9 +37,11 @@ Cập nhật: 11/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF
 - [x] Web: cảnh báo trực tiếp (SSE) bỏ qua trạm mô phỏng, trừ khi đang xem đúng trạm đó.
 - [x] Firmware: `getWarning` trong `firmware/heatwatch_a7680/heatwatch_a7680.ino` đổi sang thang NOAA (chữ không dấu). Đã biên dịch thử 11/12 bằng `arduino-cli` đi kèm Arduino IDE (bo `esp32:esp32:esp32`, lõi ESP32 3.3.11): 27 % bộ nhớ chương trình, 7 % RAM. **Chưa nạp.**
 - [x] Test viết trước rồi mới sửa. Kết quả: backend 342 đạt (giai đoạn 1: 299), Flutter 259 đạt / 2 bỏ qua (giai đoạn 1: 246), `flutter analyze` sạch. Có thêm `backend/test_heat_levels.py`, `test/heat_scale_test.dart`. Commit `3f5fceb`, đã push.
-- [ ] Nạp firmware mới lên ESP32_01 (thang NOAA trên OLED).
-- [ ] Khởi động lại Flask, mở web bằng Ctrl+F5 (tệp tĩnh `dashboard.js` lên `ui-v36`, thêm `heat_levels.css`); build lại APK.
-- [ ] Kiểm tra bằng mắt trên trình duyệt: cảnh báo trực tiếp của trạm mô phỏng không hiện khi không chọn trạm đó (bộ lọc SSE ở JS chưa có test tự động).
+- [x] **Nạp firmware mới lên ESP32_01** (11/12 09:37, `arduino-cli` của Arduino IDE, bo `esp32:esp32:esp32` – cổng COM12, chip CP210x, đúng bo IDE đã dùng trước đó; ghi xong, kiểm tra hash đạt). Sau khi nạp, trạm gửi lại đều 10 giây/lần qua 4G, có GPS, không còn UV. Chữ trên OLED chưa có ai nhìn tận mắt.
+- [x] Khởi động lại Flask (11/12, chạy nền từ phiên của Claude).
+- [x] **Build APK release** 11/12 09:42: `build/app/outputs/flutter-apk/app-release.apk` (57,5 MB). `flutter build apk` qua `tool/check_flutter.ps1 release-apk` lỗi Gradle "Cannot invoke File.exists() because parent is null"; build được bằng cách gán ổ ảo cho thư mục cha `Do_an_IoT` rồi chạy `android\gradlew.bat assembleRelease` trong `<ổ>:\he_thong_nong_buc\android`.
+- [ ] **Cài APK lên điện thoại:** máy tính không thấy điện thoại qua `adb` (chưa cắm USB / chưa bật gỡ lỗi USB). Người dùng chép `app-release.apk` sang điện thoại để cài, hoặc cắm cáp và bật gỡ lỗi USB rồi nhờ Claude cài.
+- [ ] Sửa `tool/check_flutter.ps1 release-apk` cho khỏi lỗi "parent is null" (chưa tìm ra nguyên nhân gốc).
 
 ### Sau Nhóm 1+2 (11/12/2026)
 - [x] T26a Tìm đường **ưu tiên trạm thật**: đoạn đường có cả trạm thật và trạm mô phỏng trong 2 km thì dùng trạm thật (số đo rồi LSTM), kể cả khi trạm mô phỏng gần hơn; chỉ dùng trạm mô phỏng khi không có trạm thật. Sửa kèm: dự báo LSTM chạy trên trạm mô phỏng trước đây ghi nguồn `lstm`, nay ghi `simulated` (`backend/route_heat.py`; 4 test mới trong `backend/test_rain_routes.py`).
@@ -48,8 +50,19 @@ Cập nhật: 11/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF
 - [x] T25 Xóa `tool/check_rain_routes_ui.py` (kiểm tra khung tìm đường trên web đã bỏ).
 - [x] Firmware biên dịch thử được (xem trên).
 - [x] Test: backend 349 đạt, Flutter 259 đạt / 2 bỏ qua, `flutter analyze` sạch.
-- [ ] Xem bằng mắt trên Chrome (sáng và tối): màu 5 mức, nhãn "Đỉnh điểm", cảnh báo trực tiếp của trạm mô phỏng bị ẩn. Phần JS/CSS chỉ có kiểm tra tĩnh (không có test chạy trình duyệt).
+- [x] **Xem web trên Chrome thật** (11/12, Playwright điều khiển Chrome, sáng và tối; ảnh chụp và số đo màu thực tế): ghim, huy hiệu, cảnh báo, ô dự báo, nhãn "Đỉnh điểm" (55 °C → đỏ sẫm `#9F1239`; toàn an toàn → xanh `#0D9488`) đúng màu thang. Cảnh báo trực tiếp: bản tin thử của trạm mô phỏng 12 bị ẩn khi không chọn trạm đó, hiện khi chọn; bản tin trạm 01 vẫn hiện. Dự báo và SSE thử chỉ thay trong trình duyệt (`page.route`), **không ghi gì vào MySQL**.
+- [x] Lần xem này tìm thêm 2 lỗi, đã sửa (test viết trước): chú thích bản đồ còn thang cũ "Mát mẻ / Nóng bức / Rất nóng" → nay 5 mức sinh từ thang; viền ô giờ đỉnh luôn vàng → theo mức. Đính chính: trang công khai `/` **có** dùng `public.html` (được `index.html` nhúng), không phải tệp bỏ.
+- [ ] Ở vị trí mặc định (trung tâm TP.HCM) không có trạm trong 3 km nên trang ghi "Chưa tải được thông tin thời tiết. Đang hiển thị số đo gần nhất." — đúng hành vi nhưng câu chữ nên nói rõ "chưa có trạm đo gần vị trí này".
 - [ ] `backend/.env` trên máy vẫn đặt `FORECAST_IMPUTATION=1` (code mặc định 0): người dùng tự đổi nếu muốn tắt nội suy.
+
+### Kiểm tra toàn bộ trên Chrome: web công khai, admin, app bản web (11/12/2026, chưa commit)
+- [x] **Lỗi 500 ở `/api/weather` và `/api/environment`** khi chạy `python backend/app.py`: `backend/weather.py` thiếu `is_virtual` ở nhánh nhập dự phòng (`except ImportError`), nên ô thời tiết web/app không tải được. Test chạy dạng gói nên không thấy. Thêm test quét mọi module backend: hai nhánh nhập phải cùng tên (`backend/test_weather.py`, `ScriptModeImportTests`).
+- [x] **Bản đồ app (bản web) nền đen khi mới mở tab**: ô ảnh mức phóng đúng đã tải nhưng không được vẽ tới khi chạm bản đồ, do bản đồ nhảy từ mức 5 lên 16 ngay trong `onMapReady`. Sửa: căn khung ở khung hình sau (`lib/widgets/station_map.dart`). Không viết được test widget (test không vẽ ảnh thật); kiểm chứng bằng Chrome trước/sau.
+- [x] **Chuông và "Điểm đang cảnh báo" trên web đếm cả trạm mô phỏng** (9) trong khi danh sách cảnh báo chỉ có trạm thật → nay chỉ đếm trạm thật, khớp app (A3).
+- [x] **Trạm mô phỏng trông như có phần cứng thật**: web ghi "GPS ATGM336H · 20 vệ tinh", "6/6 phần cứng ổn", thời gian chạy và RAM giả lập; app ghi "GPS ATGM336H". Nay ghi "Vị trí mô phỏng", "Không có phần cứng (mô phỏng)"; hộp Chi tiết không hiện gói chẩn đoán giả lập. Chỉ sửa hiển thị, không đổi dữ liệu ghi MySQL (`backend/static/dashboard.js` `ui-v37`, `lib/models/sensor.dart`, `lib/l10n/app_strings.dart`; test trong `backend/test_station_names.py`, `test/sensor_test.dart`).
+- [x] Admin kiểm tra bằng một Flask tạm cổng 5001 (tài khoản tạm chỉ trong tiến trình, tắt MQTT, trạm mô phỏng và bot Telegram/Zalo; không sửa `.env`), chỉ xem 5 mục, không thêm/sửa/xóa thiết bị. Đã tắt sau khi xong.
+- [x] Test: backend 355 đạt, Flutter 260 đạt / 2 bỏ qua, `flutter analyze` sạch.
+- [ ] Thẻ chỉ số LSTM trên trang admin vẫn mang nhãn "Dữ liệu CSV" và "851 mẫu train" (lấy từ `metrics.json` của lần huấn luyện); câu chú thích bên dưới đã nói rõ chưa đo trên trạm thật. Có thể đổi nhãn thành "Dữ liệu mô phỏng" nếu muốn.
 
 ### Thiết bị ESP32 (`firmware/`)
 - [x] Đo nhiệt độ, độ ẩm bằng SHT31; tính chỉ số nóng bức (HI) ngay trên mạch.

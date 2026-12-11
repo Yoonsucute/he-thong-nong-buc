@@ -139,6 +139,19 @@ Theo trả lời Q1–Q4 của người dùng.
 - **T25** xóa `tool/check_rain_routes_ui.py`.
 - Firmware biên dịch thử được (xem 2.6). Test: backend 349, Flutter 259 (+2 bỏ qua), analyze sạch.
 
+### 2.8. Triển khai và kiểm tra thật (11/12/2026)
+- **Nạp firmware** lên ESP32_01 qua COM12 (CP210x), bo `esp32:esp32:esp32` (đúng bo Arduino IDE đã dùng ở cổng này): ghi và kiểm tra hash đạt; trạm gửi lại đều 10 giây/lần, có GPS. Chữ trên OLED chưa ai nhìn tận mắt.
+- **Xem web trên Chrome thật** (Playwright, sáng/tối, đo màu thực tế + ảnh chụp): 5 màu, nhãn "Đỉnh điểm", SSE bỏ trạm mô phỏng đều đúng. Dự báo/SSE thử chỉ thay trong trình duyệt, không ghi MySQL. Tìm và sửa thêm: chú thích bản đồ còn 3 mức cũ (nay 5 mức từ thang), viền ô giờ đỉnh luôn vàng. Test mới trong `backend/test_heat_levels.py` (backend 350).
+- **Đính chính:** `public.html` là trang công khai đang chạy (được `index.html` nhúng khi không phải admin).
+- **APK release** build được bằng `gradlew assembleRelease` (`tool/check_flutter.ps1 release-apk` lỗi "parent is null"); **chưa cài** vì adb không thấy điện thoại.
+- Lưu ý: 11/12 09:45 trạm thật đo HI 42,9 °C (mức Nguy hiểm), vượt ngưỡng Telegram/Zalo 41 °C.
+
+### 2.9. Kiểm tra toàn bộ trên Chrome — web, admin, app bản web (11/12/2026, chưa commit)
+- Sửa lỗi 500 `/api/weather`, `/api/environment` khi chạy Flask bằng script (`backend/weather.py` thiếu nhập `is_virtual` ở nhánh dự phòng); test mới quét mọi module (`backend/test_weather.py`).
+- Sửa nền bản đồ app đen khi mới mở tab (`lib/widgets/station_map.dart`: căn khung ở khung hình sau `onMapReady`).
+- Web: chuông và "Điểm đang cảnh báo" chỉ đếm trạm thật; trạm mô phỏng ghi "Vị trí mô phỏng", "Không có phần cứng (mô phỏng)", hộp Chi tiết bỏ gói chẩn đoán giả lập (`backend/static/dashboard.js`). App: "Vị trí mô phỏng" / "Simulated location" (`lib/models/sensor.dart`, `lib/l10n/app_strings.dart`). Test: `backend/test_station_names.py`, `test/sensor_test.dart`.
+- Admin kiểm tra qua Flask tạm cổng 5001 (tài khoản tạm, tắt MQTT/trạm mô phỏng/bot), chỉ xem. Test: backend 355, Flutter 260 / 2 bỏ qua, analyze sạch.
+
 ---
 
 ## Mục 3 — Phần việc Neon (Gemini) đã làm
@@ -280,11 +293,14 @@ Về `README.md`: **đính chính theo C4.** Neon có thêm mục "Dữ liệu k
 | T20 | Nhóm 1 (A1–A6) | Cao | **Xong** (Claude, 11/12, chưa commit) — xem 2.5 |
 | T21 | Nhóm 2: B (tránh nóng, thông báo mưa trạm thật), C (trạm mô phỏng), D (nơi không có trạm, bán kính 3 km), E (thang NOAA, Telegram/Zalo 41 °C) | Cao | **Xong** (Claude, 11/12, chưa commit) — xem 2.6 |
 | T22 | Commit Nhóm 1 + 2 | Cao | **Người dùng duyệt** trước |
-| T23 | Nạp firmware mới lên ESP32_01 (thang NOAA trên OLED; bỏ UV) | Cao | **Người dùng làm** |
+| T23 | Nạp firmware mới lên ESP32_01 (thang NOAA trên OLED; bỏ UV) | Cao | **Xong** (Claude nạp qua USB 11/12; người dùng nhìn OLED) |
 | T24 | Sửa slide bảo vệ theo danh sách 5.3 | Cao | **Neon** (`bao_ve_do_an/`) |
 | T25 | `tool/check_rain_routes_ui.py` kiểm tra khung tìm đường trên web đã bỏ: xóa hoặc lưu trữ | Thấp | **Xong** (xóa, 11/12) |
 | T26 | Tuyến đường ưu tiên trạm thật (a); web 5 màu cho 5 mức (b) | Thấp | **Xong** (11/12) — xem 2.7 |
-| T27 | Xem bằng mắt trên Chrome (sáng/tối): màu 5 mức, nhãn "Đỉnh điểm", SSE bỏ trạm mô phỏng | Trung bình | Người dùng hoặc Claude (khi có trình duyệt) |
+| T27 | Xem bằng mắt trên Chrome (sáng/tối): màu 5 mức, nhãn "Đỉnh điểm", SSE bỏ trạm mô phỏng | Trung bình | **Xong** (11/12, xem 2.8) |
+| T28 | Cài APK lên điện thoại; thử micro, câu gọi, dẫn đường GPS, thông báo nền | Cao | **Người dùng** (adb không thấy máy) |
+| T29 | Sửa `tool/check_flutter.ps1 release-apk` (lỗi Gradle "parent is null") | Thấp | Claude |
+| T30 | Câu "Chưa tải được thông tin thời tiết" khi không có trạm trong 3 km → nói rõ "chưa có trạm đo gần vị trí này" | Thấp | Claude |
 | T19 | Đóng gói lại `../ban_giao_heatwatch/HeatWatch_Source_Handover.zip` sau khi hoàn tất T1, T4, T6, T7, T8 để bản ZIP phản ánh đúng code mới nhất (bản hiện tại đang ở `9a809d4`) | Thấp | Neon thực hiện sau khi các giai đoạn code ổn định |
 
 ### 5.2. Chia việc, tránh hai bên sửa trùng tệp

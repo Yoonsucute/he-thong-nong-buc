@@ -106,6 +106,8 @@
   function locationText(device) {
     const position = trustedPosition(device);
     if (!position) return device?.gps_valid === false ? "Chưa bắt được GPS" : "Đang định vị";
+    // Trạm mô phỏng: tọa độ do máy chủ sinh quanh trạm thật, không có module GPS hay vệ tinh.
+    if (device?.is_virtual) return `Vị trí mô phỏng · ${timeText(position.updatedAt)}`;
     const description = ({ lbs: "Vị trí ước lượng qua mạng 4G", gnss: "Vị trí GPS/GNSS", gps: "GPS ATGM336H", manual: "Vị trí lắp đặt được nhập" })[position.source];
     const fix = device.gps_valid === false ? " · Chưa bắt được GPS" :
       position.status === "current" && Number.isInteger(device.satellites) ? ` · ${device.satellites} vệ tinh` : "";
@@ -191,6 +193,11 @@
   }
 
   function evaluateHardware(device) {
+    if (device?.is_virtual) {
+      // Trạm mô phỏng gửi gói chẩn đoán giả lập: không chấm "6/6 phần cứng ổn" như mạch thật.
+      return { hasHw: false, simulated: true, okCount: 0, errorCount: 0, warnCount: 0, totalCount: 0,
+        overallLevel: "neutral", overallLabel: "Trạm mô phỏng · không có phần cứng thật", components: [] };
+    }
     const hw = device?.hardware;
     const comp = hw?.components || {};
     const hasHw = Boolean(hw && typeof hw === "object");
@@ -336,6 +343,10 @@
     }
     const diag = evaluateHardware(device);
     strip.hidden = false;
+    if (diag.simulated) {
+      strip.replaceChildren(node("span", "hw-strip-label", "Trạm mô phỏng: không có phần cứng thật, số liệu do máy chủ sinh."));
+      return;
+    }
     const label = node("span", "hw-strip-label", `Phần cứng trạm (${diag.okCount}/${diag.totalCount} ổn):`);
     const chips = diag.components.map((item) => {
       const chip = node("button", `hw-chip ${item.status}`, `${item.short || item.name}: ${item.badge}`);
@@ -350,7 +361,8 @@
   function renderDeviceDetailDialog(device) {
     if (!device) return;
     const diag = evaluateHardware(device);
-    const hw = device.hardware || {};
+    // Trạm mô phỏng: gói chẩn đoán là giả lập, không hiện thời gian chạy hay RAM như mạch thật.
+    const hw = device.is_virtual ? {} : (device.hardware || {});
     $("detail-dialog-title").textContent = stationName(device);
     $("detail-dialog-id").textContent = `Mã thiết bị: ${device.device_id}${device.is_virtual ? " · Trạm mô phỏng" : " · Trạm đo thật"}`;
     const overall = $("detail-dialog-overall");
@@ -359,7 +371,7 @@
 
     const metaItems = [
       ["Kết nối", !device.enabled ? "Đã tạm ngưng" : device.is_online ? "● Đang trực tuyến" : "○ Mất kết nối"],
-      ["Báo cáo phần cứng", hw.reported_at ? `${timeText(hw.reported_at)} · ${relativeTime(hw.reported_at)}` : "Chưa có gói chẩn đoán"],
+      ["Báo cáo phần cứng", device.is_virtual ? "Không có (trạm mô phỏng)" : hw.reported_at ? `${timeText(hw.reported_at)} · ${relativeTime(hw.reported_at)}` : "Chưa có gói chẩn đoán"],
       ["Thời gian trạm chạy liên tục", formatUptime(hw.uptime_s)],
       ["RAM trống (Heap)", hw.free_heap != null ? `${Math.round(hw.free_heap / 1024)} KB` : "—"],
     ];
@@ -420,7 +432,8 @@
     const active = state.devices.filter((device) => device.enabled);
     $("total-devices").textContent = String(active.length);
     $("online-count").textContent = `${active.filter((device) => device.is_online).length} đang kết nối${publicView ? "" : ` · ${state.devices.length - active.length} đã tắt`}`;
-    const warnings = active.filter((device) => device.latest && isHeatAlert(device.latest)).length;
+    // Chỉ đếm trạm thật, khớp danh sách cảnh báo (bỏ trạm mô phỏng) và chuông của app.
+    const warnings = active.filter((device) => !device.is_virtual && device.latest && isHeatAlert(device.latest)).length;
     $("warning-count").textContent = String(warnings);
     const navAlert = $("nav-alert-count");
     if (navAlert) {
@@ -468,7 +481,9 @@
       const heat = node("td", "", measure(device.latest?.heat_index, " °C"));
       const status = node("td");
       status.append(badge(!device.enabled ? "Đã tắt" : device.is_online ? "Đang kết nối" : "Mất kết nối", !device.enabled || !device.is_online ? "neutral" : "normal"));
-      if (device.hardware) {
+      if (device.is_virtual) {
+        status.append(node("span", "device-id", "Không có phần cứng (mô phỏng)"));
+      } else if (device.hardware) {
         const hwDiag = evaluateHardware(device);
         status.append(node("span", "device-id", `${hwDiag.okCount}/${hwDiag.totalCount} phần cứng ổn`));
       }

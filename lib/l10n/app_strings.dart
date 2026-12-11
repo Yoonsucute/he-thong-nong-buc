@@ -572,6 +572,7 @@ class AppStrings {
 
   String stationLocationDescription(Station station) {
     if (isVi) return station.locationDescription;
+    if (station.isVirtual && station.hasLocation) return 'Simulated location';
     if (!station.hasLocation) {
       return station.gpsValid == false ? 'No GPS fix yet' : 'Locating';
     }

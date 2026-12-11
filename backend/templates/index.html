@@ -23,8 +23,8 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='admin.css', v='ui-v32') }}">
   <script>window.HEATWATCH_SCALE = {{ heat_scale|tojson }};</script>
   <style>{% for level in heat_scale.levels %}.lvl-{{ level.code }}{--heat:{{ level.color }}}{% endfor %}</style>
-  <link rel="stylesheet" href="{{ url_for('static', filename='heat_levels.css', v='ui-v1') }}">
-  <script defer src="{{ url_for('static', filename='dashboard.js', v='ui-v36') }}"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='heat_levels.css', v='ui-v2') }}">
+  <script defer src="{{ url_for('static', filename='dashboard.js', v='ui-v37') }}"></script>
 </head>
 <body class="admin-view theme-dark" data-active-tab="overview">
   <a class="skip-link" href="#main">Đến nội dung chính</a>

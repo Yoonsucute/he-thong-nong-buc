@@ -14,6 +14,7 @@ except ImportError:
     from alerts_notifier import classify_pm25, dust_calibrated, health_advisory
     from station_names import display_name as station_display_name
     from ml.ml_service import calculate_heat_index
+    from virtual_devices import is_virtual
 
 weather_api = Blueprint("weather", __name__)
 weather_api.register_error_handler(RouteError, route_error)

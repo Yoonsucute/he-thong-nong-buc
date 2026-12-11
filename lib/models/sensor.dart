@@ -233,6 +233,8 @@ class Station {
     if (!hasLocation) {
       return gpsValid == false ? 'Chưa bắt được GPS' : 'Đang định vị';
     }
+    // Trạm mô phỏng: tọa độ do máy chủ sinh, không có module GPS hay vệ tinh.
+    if (isVirtual) return 'Vị trí mô phỏng';
     final fix = gpsValid == false
         ? ' · Chưa bắt được GPS'
         : locationSource == 'gps' && !isLastKnown && satellites != null
