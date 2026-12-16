@@ -81,7 +81,7 @@ class WeatherPanelState extends State<WeatherPanel> {
   int _selectedForecastIndex = 0;
   LocalWeather? _data;
   String? _stationId, _loadedKey, _error;
-  String? _forecastStationId, _forecastError;
+  String? _forecastStationId, _forecastError, _forecastErrorCode;
   Forecast? _forecast;
   bool _forecastLoading = false;
   int _forecastRevision = 0;
@@ -460,6 +460,7 @@ class WeatherPanelState extends State<WeatherPanel> {
       _forecastStationId = id;
       _forecastLoading = id != null;
       _forecastError = null;
+      _forecastErrorCode = null;
       _forecast = null;
     });
     if (id == null) return;
@@ -475,6 +476,7 @@ class WeatherPanelState extends State<WeatherPanel> {
       if (mounted && revision == _forecastRevision) {
         setState(() {
           _forecastError = '$error';
+          _forecastErrorCode = error is ApiException ? error.code : null;
           _forecastLoading = false;
         });
       }
@@ -571,19 +573,44 @@ class WeatherPanelState extends State<WeatherPanel> {
             final searchBar = Row(
               children: [
                 Expanded(
-                  child: TextField(
-                    controller: _searchCtrl,
-                    textInputAction: TextInputAction.search,
-                    onSubmitted: (_) => _searchAddress(s),
-                    decoration: InputDecoration(
-                      hintText: s.isVi
-                          ? 'Nhập địa chỉ cần xem thời tiết...'
-                          : 'Search address for weather...',
-                      prefixIcon: const Icon(Icons.search, size: 20),
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 11,
+                  child: ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: _searchCtrl,
+                    builder: (context, value, _) => TextField(
+                      controller: _searchCtrl,
+                      textInputAction: TextInputAction.search,
+                      onSubmitted: (_) => _searchAddress(s),
+                      decoration: InputDecoration(
+                        hintText: s.isVi
+                            ? 'Nhập địa chỉ cần xem thời tiết...'
+                            : 'Search address for weather...',
+                        prefixIcon: const Icon(Icons.search, size: 20),
+                        suffixIcon: value.text.isEmpty
+                            ? null
+                            : IconButton(
+                                key: const ValueKey('weather-search-clear'),
+                                tooltip: s.isVi ? 'Xóa' : 'Clear',
+                                icon: const Icon(Icons.close, size: 18),
+                                onPressed: () {
+                                  _searchCtrl.clear();
+                                  final hadPlace = _selectedPlace != null;
+                                  setState(() {
+                                    _searchResults = const [];
+                                    _searchError = null;
+                                    if (hadPlace) _selectedPlace = null;
+                                  });
+                                  if (hadPlace) {
+                                    widget.onLocationCleared?.call();
+                                    unawaited(_load(force: true));
+                                    unawaited(_loadForecast(force: true));
+                                    unawaited(_loadEnvironment());
+                                  }
+                                },
+                              ),
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 11,
+                        ),
                       ),
                     ),
                   ),
@@ -816,13 +843,22 @@ class WeatherPanelState extends State<WeatherPanel> {
         else
           LayoutBuilder(
             builder: (context, constraints) {
+              final directSimulated =
+                  _selectedPlace == null &&
+                  _user == null &&
+                  (_station?.isVirtual ?? false);
               final current = _current(
                 hw,
                 s,
-                data?.current,
+                // Khi người dùng chọn đích danh trạm mô phỏng từ danh sách,
+                // không trộn mô tả/mưa của trạm thật từ /api/weather vào thẻ.
+                directSimulated ? null : data?.current,
                 shownReading,
                 locationLabel,
                 stale: espReading == null,
+                simulated:
+                    directSimulated ||
+                    (espReading == null && (data?.simulated ?? false)),
               );
               final hourly = _forecastCard(context, hw, s);
               if (constraints.maxWidth < 680) {
@@ -856,6 +892,7 @@ class WeatherPanelState extends State<WeatherPanel> {
     Reading? espReading,
     String locationLabel, {
     bool stale = false,
+    bool simulated = false,
   }) {
     final temp = espReading?.temperature ?? current?.temperature;
     final humidity = espReading?.humidity ?? current?.humidity;
@@ -863,9 +900,22 @@ class WeatherPanelState extends State<WeatherPanel> {
         espReading?.heatIndex ??
         computeHeatIndex(current?.temperature, current?.humidity);
     final oldReading = stale && espReading != null;
+    final rainDetected = current != null
+        ? current.rainDetected
+        : espReading?.rainDetected;
     final sky = skyNow(current, espReading, english: !s.isVi);
-    final iconCode = sky.icon;
-    final description = sky.description;
+    final hour = _now().hour;
+    final isNight = hour < 6 || hour >= 18;
+    final iconCode = current == null && espReading != null
+        ? (espReading.rainDetected == true ? 'rain' : 'clear')
+        : sky.icon;
+    final description = simulated && current == null
+        ? (espReading?.rainDetected == true
+              ? (s.isVi
+                    ? 'Có mưa · ${s.simulatedStationNote}'
+                    : 'Raining · ${s.simulatedStationNote}')
+              : s.simulatedStationNote)
+        : sky.description;
     final updatedText = oldReading
         ? s.staleReadingAt(
             _station?.name ?? '',
@@ -893,7 +943,11 @@ class WeatherPanelState extends State<WeatherPanel> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        (oldReading ? s.staleReadingLabel : s.currentLabel)
+                        (oldReading
+                                ? s.staleReadingLabel
+                                : simulated
+                                ? s.simulatedBadge
+                                : s.currentLabel)
                             .toUpperCase(),
                         key: const ValueKey('weather-current-label'),
                         style: TextStyle(
@@ -925,7 +979,7 @@ class WeatherPanelState extends State<WeatherPanel> {
                   child: Icon(
                     espReading != null && current == null
                         ? Icons.sensors
-                        : _weatherIcon(iconCode),
+                        : _weatherIcon(iconCode, isNight: isNight),
                     size: 32,
                     color: const Color(0xFFFDE68A),
                   ),
@@ -954,10 +1008,10 @@ class WeatherPanelState extends State<WeatherPanel> {
                 _weatherMetric(s.humidityLabel, measurement(humidity, '%')),
                 if (heatIndex != null)
                   _weatherMetric(s.heatIndexLabel, measurement(heatIndex)),
-                if (current != null)
+                if (current != null || rainDetected != null)
                   _weatherMetric(
                     s.stationRainLabel,
-                    s.stationRainValue(current.rainDetected),
+                    s.stationRainValue(rainDetected),
                   ),
               ],
             ),
@@ -1090,7 +1144,8 @@ class WeatherPanelState extends State<WeatherPanel> {
             ],
           ),
           const SizedBox(height: 12),
-          if (useLstm && (_forecast!.simulated || _station!.isVirtual)) ...[
+          if ((_station?.isVirtual ?? false) ||
+              (_forecast?.simulated ?? false)) ...[
             SimulatedNote(text: s.simulatedForecastNote),
             const SizedBox(height: 12),
           ],
@@ -1260,7 +1315,7 @@ class WeatherPanelState extends State<WeatherPanel> {
             ],
           ] else if (_forecastError != null)
             Text(
-              '${s.forecastUnavailableTitle}. $_forecastError',
+              '${s.forecastUnavailableTitle}. ${s.forecastErrorText(_forecastErrorCode, _forecastError!)}',
               style: TextStyle(color: hw.muted),
             )
           else
@@ -1669,9 +1724,11 @@ class WeatherPanelState extends State<WeatherPanel> {
     ),
   );
 
-  IconData _weatherIcon(String icon) => switch (icon) {
+  IconData _weatherIcon(String icon, {required bool isNight}) => switch (icon) {
+    'clear' when isNight => Icons.nightlight_outlined,
     'clear' => Icons.wb_sunny_outlined,
     'night' => Icons.nightlight_outlined,
+    'partly-cloudy' when isNight => Icons.nights_stay_outlined,
     'partly-cloudy' => Icons.wb_cloudy_outlined,
     'partly-cloudy-night' => Icons.nights_stay_outlined,
     'cloudy' => Icons.cloud_outlined,
@@ -1711,6 +1768,31 @@ class WeatherPanelState extends State<WeatherPanel> {
           ? 'Raining at the nearby station'
           : 'Đang mưa (trạm đo gần đó)',
     );
+  }
+  if (english && description.isNotEmpty) {
+    if (description == 'Trạm ghi nhận có mưa') {
+      return (icon: icon, description: 'Station reports rain');
+    }
+    if (description.startsWith('Đo tại ')) {
+      return (
+        icon: icon,
+        description: 'Measured at ${description.substring('Đo tại '.length)}',
+      );
+    }
+    if (description.startsWith('Có mưa, theo trạm mô phỏng ')) {
+      return (
+        icon: icon,
+        description:
+            'Raining, simulated station ${description.substring('Có mưa, theo trạm mô phỏng '.length)}',
+      );
+    }
+    if (description.startsWith('theo trạm mô phỏng ')) {
+      return (
+        icon: icon,
+        description:
+            'Simulated station ${description.substring('theo trạm mô phỏng '.length)}',
+      );
+    }
   }
   return (icon: icon, description: description);
 }

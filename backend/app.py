@@ -15,29 +15,35 @@ import pymysql
 try:
     from .cloud_voice import bp as voice_api, start_warm_up as start_voice_warm_up
     from . import accounts
+    from . import support
     from .admin_auth import admin_required, init_admin_auth
     from .alerts_notifier import dispatch_alert_async, dust_calibrated, health_advisory
     from .env_file import load_env_file
     from . import heat_levels
-    from .notify_links import bp as notify_api, start_bots as start_notify_bots
+    from .notify_links import bp as notify_api, init_admin_routes as init_notify_admin_routes, start_bots as start_notify_bots
     from .rain_routes import http_json, init_rain_routes
     from .virtual_devices import is_virtual
     from .station_names import display_name as station_display_name
     from .voice_assistant import bp as assistant_api
     from .weather import weather_api
+    from . import app_updates
+    from .live_transcription import init_live_transcription
 except ImportError:
     from cloud_voice import bp as voice_api, start_warm_up as start_voice_warm_up
     import accounts
+    import support
     from admin_auth import admin_required, init_admin_auth
     from alerts_notifier import dispatch_alert_async, dust_calibrated, health_advisory
     from env_file import load_env_file
     import heat_levels
-    from notify_links import bp as notify_api, start_bots as start_notify_bots
+    from notify_links import bp as notify_api, init_admin_routes as init_notify_admin_routes, start_bots as start_notify_bots
     from rain_routes import http_json, init_rain_routes
     from virtual_devices import is_virtual
     from station_names import display_name as station_display_name
     from voice_assistant import bp as assistant_api
     from weather import weather_api
+    import app_updates
+    from live_transcription import init_live_transcription
 load_env_file()
 try:
     from .ml.ml_service import calculate_heat_index, run_lstm_forecast, ForecastUnavailable
@@ -54,13 +60,29 @@ init_admin_auth(app)
 app.register_blueprint(weather_api)
 app.register_blueprint(assistant_api)
 app.register_blueprint(voice_api)
+init_live_transcription(app)
 app.register_blueprint(notify_api)
 # Tài khoản người dùng app (số điện thoại + mật khẩu); lưu MySQL, xem backend/accounts.py.
 app.register_blueprint(accounts.bp)
 accounts.init_admin_routes(app, admin_required)
+init_notify_admin_routes(app, admin_required)
+app.register_blueprint(support.bp)
+support.init_admin_routes(app, admin_required)
+app.register_blueprint(app_updates.bp)
+app_updates.init_admin_routes(app, admin_required)
 app.logger.setLevel(os.getenv("LOG_LEVEL", "INFO"))
 app.json.ensure_ascii = False
-CORS(app, resources={r"/api/*": {"origins": os.getenv("CORS_ORIGINS", "*").split(",")}})
+if os.getenv("TRUST_PROXY", "0").lower() in ("1", "true", "yes"):
+    from werkzeug.middleware.proxy_fix import ProxyFix
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
+_cors_origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()]
+_cors_wildcard = not _cors_origins or _cors_origins == ["*"]
+CORS(
+    app,
+    resources={r"/api/*": {"origins": "*" if _cors_wildcard else _cors_origins}},
+    supports_credentials=not _cors_wildcard,
+    allow_headers=["Content-Type", "Authorization", "X-CSRF-Token", "ngrok-skip-browser-warning"],
+)
 LOCAL_TZ = timezone(timedelta(hours=7))
 DB_CONFIG = {
     # Local Laragon uses 3307; the separate MySQL 8.0 service keeps 3306.
@@ -161,8 +183,9 @@ def ensure_schema(connection):
                 updated_at DATETIME NOT NULL
                 ) CHARACTER SET utf8mb4""")
             # Tài khoản người dùng app; bảng cũ app_users/app_sessions để nguyên, không dùng.
-            for statement in accounts.SCHEMA_SQL:
+            for statement in accounts.SCHEMA_SQL + support.SCHEMA_SQL:
                 cursor.execute(statement)
+            accounts.ensure_schema(cursor)
             # Add only missing columns, including on installations with old tables.
             cursor.execute("SHOW COLUMNS FROM devices LIKE 'location_pending'")
             if not cursor.fetchone():
@@ -181,6 +204,16 @@ def ensure_schema(connection):
                 for column, definition in metadata.items():
                     if column not in fields:
                         cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+            # Đảm bảo các chỉ mục đọc nhanh cho bảng sensor_logs (kể cả DB tạo trước đó).
+            cursor.execute("SHOW INDEX FROM sensor_logs")
+            existing_indexes = {row["Key_name"] for row in cursor.fetchall()}
+            for index_name, columns in (
+                ("idx_sensor_device_id", "(device_id, id)"),
+                ("idx_sensor_device_time", "(device_id, created_at, id)"),
+                ("idx_sensor_created_id", "(created_at, id)"),
+            ):
+                if index_name not in existing_indexes:
+                    cursor.execute(f"ALTER TABLE sensor_logs ADD INDEX {index_name} {columns}")
             cursor.execute("""INSERT IGNORE INTO devices (device_id, name, latitude, longitude, location_source, location_updated_at)
                 SELECT s.device_id, s.device_id, s.latitude, s.longitude,
                        COALESCE(s.location_source, 'unknown'), s.location_updated_at FROM sensor_logs s
@@ -209,6 +242,7 @@ def database():
         connection.close()
 
 accounts.set_store(accounts.MySQLAccountStore(database))
+support.set_store(support.MySQLSupportStore(database))
 
 def local_datetime(value):
     if value in (None, ""):

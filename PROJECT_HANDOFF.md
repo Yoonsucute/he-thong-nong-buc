@@ -155,7 +155,14 @@ Theo trả lời Q1–Q4 của người dùng.
 
 ---
 
-### 2.10. Tài khoản người dùng cho Telegram/Zalo (12/12/2026, chưa commit)
+### 2.11. Trợ lý nói chuyện tự nhiên với Gemini (13/12/2026, chưa commit)
+- `backend/voice_assistant.py`: luật giọng nói trong lời dặn; phiên chat (`chat_session`, mã `session` trong POST `/api/assistant`, giữ 10 lượt, 30 phút); câu mẫu hội thoại + lịch sử thành các lượt `contents` của Gemini; `temperature` 0.8 (`GEMINI_TEMPERATURE`); ghép `so_lieu_thoi_tiet` (trạm gần nhất, bụi kèm cờ chưa hiệu chuẩn) cho câu hỏi thời tiết; bộ luật: chào không kể tính năng, không chào lại, tạm biệt hợp thời tiết, câu ngoài chủ đề kéo về thời tiết/sức khỏe.
+- `backend/assistant_examples.py`: mảng `CHAT_EXAMPLES` (9 cặp). `backend/.env.example`: `GEMINI_TEMPERATURE`.
+- App: `lib/models/assistant.dart` (`sessionId`), `lib/services/api_service.dart` (gửi `session`), `lib/screens/dashboard_screen.dart`, `lib/l10n/app_strings.dart` (câu chào đúng mẫu).
+- Test: `backend/test_gemini_assistant.py` (+16), `test/voice_assistant_test.dart`. Backend 433 đạt; Flutter đạt; analyze sạch.
+- Lưu ý: phần tích hợp Gemini ban đầu (trước 13/12) không do Claude viết; Claude chỉ thêm phần trên.
+
+### 2.10. Tài khoản người dùng cho Telegram/Zalo (12/12/2026, commit `b6986f1`)
 - Máy chủ: `backend/accounts.py` (mới: chuẩn hóa số điện thoại VN, hash werkzeug, phiên token lưu hash SHA-256 hết hạn 30 ngày, chống dò 10 lần/15 phút theo số và IP, giới hạn đăng ký và xin mã, mã đặt lại 6 số 10 phút / 5 lần sai, API `/api/account/*` và `/api/admin/users*`); `backend/notify_links.py` (kết nối theo tài khoản trong bảng `user_notify_links`, mọi `/api/notify/*` cần token; bỏ mã máy `client`); `backend/app.py` (tạo bảng, gắn kho MySQL); `backend/admin_auth.py` (các POST tài khoản là API công khai dùng token, không dùng cookie nên không cần CSRF); `backend/voice_assistant.py`, `backend/assistant_examples.py` ("bật cảnh báo Zalo" khi chưa đăng nhập).
 - MySQL: bảng mới `user_accounts`, `user_sessions`, `user_notify_links` (tự tạo). Bảng cũ `app_users`, `app_sessions` không đụng tới. **Kết nối cũ theo mã máy bị tắt: 2 (1 Telegram + 1 Zalo, cùng một máy)**; `backend/instance/notify_subscribers.json` giữ nguyên, không còn đọc.
 - Web admin: mục **Người dùng** (`backend/templates/index.html`, `backend/static/dashboard.js` bản `ui-v38`, `backend/static/admin.css`).
@@ -163,6 +170,12 @@ Theo trả lời Q1–Q4 của người dùng.
 - Test: `backend/test_accounts.py` (mới), `backend/test_notify_links.py`, `backend/test_app.py`; `test/account_test.dart` (mới), `test/notify_test.dart`, `test/flutter_test_config.dart` (mới). Backend 399, Flutter 271 / 2 bỏ qua, analyze sạch.
 - Chrome: app bản web — đăng ký từ hộp hỏi lúc mở app rồi tự sang bước mã Telegram; đăng nhập máy khác, sai mật khẩu, đổi mật khẩu, tiếng Anh + sáng, xóa tài khoản. `/admin` → Người dùng qua Flask tạm cổng 5001: số che/Xem số, đặt lại mật khẩu, khóa/mở. Tài khoản thử đã xóa; ba bảng mới đang 0 dòng.
 - Chưa làm / giới hạn: mã đặt lại và bộ đếm chống dò nằm trong bộ nhớ (mất khi khởi động lại Flask); chưa thử bot thật gửi mã đặt lại; chưa thử trên điện thoại thật.
+### 2.11. Trợ lý dùng Gemini làm mô hình (12/12/2026, chưa commit)
+- `backend/voice_assistant.py`: thêm `ai_provider()` (`ASSISTANT_PROVIDER` = auto | gemini | claude | rules; auto ưu tiên Gemini khi có `GEMINI_API_KEY`), `parse_gemini()` gọi REST Gemini API bằng `urllib` (không thêm thư viện), khóa đi trong header `x-goog-api-key`, đầu ra JSON theo `OUTPUT_SCHEMA`, timeout 15 giây. Cùng `SYSTEM_PROMPT` + 78 câu mẫu và cùng `_enforce` như Claude: nghiệp vụ, quyền hạn y nguyên. Code Claude giữ nguyên. `/api/assistant/status` trả thêm `provider`. `interpret()` nhận thêm `now` (cho script đánh giá).
+- Lỗi 400/401/403/429/5xx, mất mạng, hết giờ, bị chặn an toàn, cắt giữa chừng, JSON hỏng, thao tác lạ → bộ luật. Nếu API chưa nhận kiểu khai báo schema `responseJsonSchema` (400 "Unknown name") thì thử `responseFormat` một lần rồi nhớ.
+- Test: `backend/test_gemini_assistant.py` (11 test, Gemini giả lập). Các bộ test gọi `interpret` có `setUpModule` xóa `GEMINI_API_KEY` để không bao giờ gọi Gemini thật dù `.env` có khóa. Backend 410 test: đạt hết trừ 1 test Piper cần gói `piper-tts` (môi trường chạy thử không cài; trên máy Windows có cài).
+- `tool/eval_assistant.py`: chạy Gemini THẬT trên 78 câu mẫu + 206 câu kiểm tra (giờ khởi hành, quá 5 giờ, câu tự do), nghỉ giữa các câu, gặp 429 chờ rồi thử lại. Bộ luật riêng (`--baseline`): 284/284 đúng.
+- **Chưa kiểm chứng với Gemini thật** (chưa có khóa). Tên mô hình mặc định `gemini-3.5-flash-lite` lấy theo trang ngừng hỗ trợ của Google (Gemini 2.0 đã tắt từ 01/06/2026).
 
 ## Mục 3 — Phần việc Neon (Gemini) đã làm
 
@@ -202,6 +215,20 @@ Theo trả lời Q1–Q4 của người dùng.
   - Chuyển 10 tài liệu bàn giao cũ và `DINH_CHINH_TAI_LIEU_BAN_GIAO.md` sang `../ban_giao_heatwatch/archive/`, xóa thư mục rỗng `docs/`.
   - Tạo `../ban_giao_heatwatch/README.md` chỉ rõ `PROJECT_HANDOFF.md` là nguồn chuẩn duy nhất và dẫn trực tiếp về 4 báo cáo gốc trong `backend/ml/reports/`.
 - **Kiểm tra ranh giới:** không chạm vào bất kỳ tệp nào thuộc phạm vi của Claude (`README.md`, `backend/*.py` runtime, `lib/`, `test/`, Mục 1/2/4.1/5 của tệp này).
+
+### 3.5. Tiếp nhận hoàn tất kiểm chứng Gemini thật & cập nhật slide bảo vệ T11 (12/12/2026, khi Claude hết hạn mức tuần)
+- **Cấu hình khóa & đánh giá Gemini thật (tiếp nối mục 2.11):**
+  - Sửa dòng `GEMINI_API_KEY` bị dán nhầm lệnh PowerShell trong `backend/.env` thành khóa Google AI Studio hợp lệ của người dùng (không commit `.env`).
+  - Xác minh kết nối live tới `generativelanguage.googleapis.com` (có sẵn `gemini-3.5-flash-lite` và `gemini-3.8-flash`).
+  - Chạy toàn bộ **410/410 test backend PASS** (18 bộ test, bao gồm `backend.test_gemini_assistant` và `piper-tts`, không gọi mạng thật).
+  - Chạy `python tool/eval_assistant.py --model gemini-3.5-flash-lite` trên đủ **284 câu**: **253/284 = 89,1 % đúng** (**78/78 = 100 %** trên toàn bộ 17 nhóm câu mẫu nghiệp vụ; `31/33` giờ khởi hành; `6/6` quá 5 giờ; `136/165` câu tự do; `gemini`: 249, `rules`: 35; 8 lần 429 tự thử lại thành công, 0 lỗi khác).
+- **Cập nhật bộ slide bảo vệ đồ án (T11 — `bao_ve_do_an/cong_cu/tao_slide.js` → `Bao_Cao_Bao_Ve_Do_An.pptx` & `.pdf`):**
+  - Đổi toàn bộ phần trợ lý AI từ Claude sang **Gemini API (`gemini-3.5-flash-lite`)** kèm kết quả đánh giá thật `253/284` (`78/78` mẫu), cập nhật câu gọi `«Xin chào trợ lý»`.
+  - Xóa bỏ mọi thông tin cũ/sai: bỏ Open-Meteo khỏi luồng vận hành & bù dữ liệu LSTM, đổi "tìm đường tránh mưa/nóng" thành **tìm đường tránh nóng** (chỉ tính phơi nhiễm nóng bức, bỏ trọng số mưa 40 %, đưa riêng lên App), đổi thang 3 mức `32/38 °C` thành **thang 5 mức NOAA** thống nhất (`backend/heat_levels.py`), cập nhật **MySQL 6 bảng** + **tài khoản SĐT cho Telegram/Zalo**, cập nhật nhãn bụi chưa hiệu chuẩn, làm rõ tập `phu_hoa_tdm_45d.csv` là mô phỏng + nghiên cứu v2 ERA5-Land tách biệt, cập nhật **410 test backend + 272 test Flutter**.
+  - Kiểm tra đo tràn chữ PowerPoint COM (`kiem_tra_tran_chu.ps1`): **0 lỗi**; xuất lại `Bao_Cao_Bao_Ve_Do_An.pdf` và 29 ảnh `xem_truoc_slide/slide_01..29.png`. Lưu ý: các ảnh chụp màn hình cũ (`anh/*.png` ngày 09/12) còn dòng chữ `Open-Meteo` trong ảnh, cần chụp lại sau khi bật Laragon + Flask + Flutter web.
+- **Kiểm thử trợ lý AI trực tiếp trên Chrome & vá triệt để 9 lỗi ẩn (12/12/2026):**
+  - Backend (`backend/voice_assistant.py`, `backend/assistant_examples.py`, `backend/test_gemini_assistant.py`): chặn chuỗi HTML entity hỏng (`_GARBLED_TEXT` fallback về `rules`), mở rộng `SYSTEM_PROMPT` + `_TAB_WORDS` + `_enforce` cho các mục Cài đặt (giao diện sáng/tối, ngôn ngữ, máy chủ, tài khoản), chống đổi sai ngôn ngữ khi câu tiếng Việt gõ thiếu ký tự, xóa slot `destination` khi `awaiting == "destination"`, xử lý ngay chuỗi chỉ ký hiệu/emoji bằng `rules` → **415/415 test backend PASS**.
+  - App Flutter (`lib/models/assistant.dart`, `lib/l10n/app_strings.dart`, `lib/widgets/voice_assistant.dart`, `lib/screens/dashboard_screen.dart`, `lib/services/voice_io.dart`, `lib/widgets/rain_route_panel.dart`, `test/voice_assistant_test.dart`): chặn `maxLength: 300` & gỡ lượt lỗi khỏi `context.history`, dịch chuẩn thông báo thiếu trạm đo sang tiếng Anh (`problemInEnglish`), xóa `confirm_nav` khi bấm `"Xóa tuyến"`, ưu tiên `/api/tts` trên Web cho cả `vi` và `en` (hết `SpeechSynthesisErrorEvent`), sửa lặp chữ `"Trạm Trạm 01"` và lệch làm tròn phút ETA → **277/277 test Flutter PASS (+2 bỏ qua)**, `flutter analyze` sạch, đã build lại `build/web` và kiểm chứng lại trên Chrome đạt **9/9 PASS**.
 
 ---
 
@@ -313,6 +340,8 @@ Về `README.md`: **đính chính theo C4.** Neon có thêm mục "Dữ liệu k
 | T30 | Câu "Chưa tải được thông tin thời tiết" khi không có trạm trong 3 km → nói rõ "chưa có trạm đo gần vị trí này" | Thấp | Claude |
 | T31 | Tài khoản người dùng (chỉ cho Telegram/Zalo): đăng ký, đăng nhập, quên mật khẩu, admin Người dùng | Cao | **Xong, chưa commit** (Claude, 12/12) — xem 2.10 |
 | T32 | Thử tài khoản trên điện thoại thật + bot thật gửi mã đặt lại mật khẩu | Trung bình | **Người dùng** |
+| T34 | Trợ lý dùng Gemini (gói miễn phí) thay Claude, cùng nghiệp vụ và `_enforce` | Cao | **Xong, chưa commit** (12/12) — xem 2.11 |
+| T35 | Lấy khóa Gemini, điền `.env`, chạy `tool/eval_assistant.py` với `gemini-3.5-flash-lite` và `gemini-3.8-flash`, đưa tỉ lệ đúng vào slide | Cao | **Người dùng** lấy khóa; chạy script |
 | T33 | Có xóa bảng cũ `app_users`, `app_sessions` và tệp `backend/instance/notify_subscribers.json` không | Thấp | **Người dùng** quyết định |
 | T19 | Đóng gói lại `../ban_giao_heatwatch/HeatWatch_Source_Handover.zip` sau khi hoàn tất T1, T4, T6, T7, T8 để bản ZIP phản ánh đúng code mới nhất (bản hiện tại đang ở `9a809d4`) | Thấp | Neon thực hiện sau khi các giai đoạn code ổn định |
 

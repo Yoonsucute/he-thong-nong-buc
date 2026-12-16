@@ -175,16 +175,51 @@ Trợ lý đọc mức theo thang này; câu "chỉ số nóng bức là gì" c�
 - Tối đa 2 câu, tự nhiên để đọc thành tiếng, không dùng ký hiệu.
 - Gọi trạm là "trạm 01", không đọc mã thiết bị "ESP32_01". Trạm ảo (ESP32_11..18) luôn gọi là "trạm mô phỏng 15",
   không bao giờ gọi như trạm thật; người dùng vẫn hỏi được bằng số ("trạm 15").
-- Không bịa số đo: chỉ nói số có trong ngữ cảnh app gửi.
+- Không bịa số đo: chỉ nói số có trong ngữ cảnh app gửi hoặc trong số liệu máy chủ ghép vào (dưới đây).
 
-## 4. Bộ luật và Claude chia việc thế nào
+### 3.6a. Nói chuyện tự nhiên (13/12/2026)
 
-Claude chỉ đề xuất, backend quyết định (`_enforce` trong `backend/voice_assistant.py`).
+- **Câu chào mở đầu** do app tự sinh theo giờ, không gọi máy chủ: "Chào buổi sáng/trưa/chiều/tối! Mình là trợ lý AI
+  HeatWatch. Hôm nay bạn cần mình giúp gì nào?" (`assistantGreeting` trong `lib/l10n/app_strings.dart`).
+- Xưng "mình", gọi "bạn"; 1–2 câu; hỏi đơn giản thì đáp đơn giản; không emoji, markdown, gạch đầu dòng (câu được đọc
+  thành tiếng).
+- Chào thì chào lại và hỏi cần gì, **không liệt kê tính năng**; chỉ kể việc làm được khi hỏi "bạn làm được gì",
+  "bạn là ai". Đã chào rồi (kể cả câu chào app tự hiện) thì không chào lại: "Mình đây, bạn cần mình giúp gì nào?".
+- Cảm ơn thì đáp ngắn; tạm biệt thì chúc một câu hợp thời tiết theo số đo trạm gần nhất (nóng: uống nước, tránh
+  nắng; có mưa: mang áo mưa).
+- Câu ngoài chủ đề: đáp lịch sự rồi kéo về thời tiết, sức khỏe khi trời nóng (vẫn không trả lời nội dung câu đó).
+- **Phiên chat:** app tạo mã phiên một lần cho mỗi cuộc trò chuyện (`AssistantConversation.sessionId`, đổi khi im
+  quá 5 phút) và gửi kèm mỗi câu (`"session"` trong POST `/api/assistant`). Máy chủ giữ 10 lượt gần nhất của phiên
+  (trong bộ nhớ, 30 phút không dùng thì bỏ) và gửi lại cho Gemini, nên trợ lý nhớ ngữ cảnh (ví dụ tên người dùng vừa
+  nói). Câu do bộ luật trả lời cũng được ghi vào phiên.
+- **Hội thoại mẫu dạy giọng:** `CHAT_EXAMPLES` trong `backend/assistant_examples.py` (9 cặp: chào, cảm ơn, tạm biệt,
+  than nóng, mệt, hỏi tính năng, hỏi là ai, ngoài chủ đề, "ok"), gửi cho Gemini thành các lượt chat có sẵn trước câu
+  thật. Thêm bớt tự do; test kiểm tra 6–10 cặp, mỗi câu đáp tối đa 2 câu, không emoji/markdown.
+- **Số liệu thời tiết:** câu hỏi về thời tiết, nóng, mưa, bụi (và câu tạm biệt) thì máy chủ ghép `so_lieu_thoi_tiet`
+  vào câu gửi Gemini: trạm gần vị trí người dùng trong 3 km (trạm thật trước, `weather.nearby_station_reading`), hoặc
+  trạm gần nhất trong danh sách app gửi khi không có vị trí. Có tên trạm, nguồn (thật/mô phỏng), giờ đo, nhiệt độ, độ
+  ẩm, chỉ số nóng bức, mức NOAA, mưa, bụi. Bụi kèm `bui_chua_hieu_chuan` (trừ khi `DUST_CALIBRATED=1`): chỉ nói số kèm
+  "chưa hiệu chuẩn", không kết luận không khí tốt/xấu. Không có trạm thì `khong_co_du_lieu`: nói thật là chưa có số.
+  Câu trả lời nhắc số hay trạm không có trong dữ liệu vẫn bị bỏ (dùng bộ luật).
+- `temperature` của Gemini: 0.8 (đổi bằng `GEMINI_TEMPERATURE` trong `backend/.env`). Backend vẫn kiểm tra lại mọi thao
+  tác mô hình đề xuất, nên nhiệt độ cao không làm app làm sai việc.
+- Câu cảm thán "nóng quá" vẫn theo quy tắc 3.1 (bộ luật hỏi lại "có muốn xem thời tiết chỗ bạn không"), không gửi Gemini.
+
+## 4. Bộ luật và mô hình (Gemini / Claude) chia việc thế nào
+
+Mô hình mặc định là **Gemini** (gói miễn phí của Gemini API, `GEMINI_API_KEY`, mô hình `GEMINI_MODEL`, mặc định
+`gemini-3.5-flash-lite`); Claude là lựa chọn thay thế (`ASSISTANT_PROVIDER=claude`). Không có khóa nào thì chỉ dùng
+bộ luật. Hai mô hình nhận **đúng cùng** lời dặn (`SYSTEM_PROMPT`), câu mẫu và schema đầu ra, và đi qua **cùng**
+`_enforce`, nên nghiệp vụ và quyền hạn y như nhau. Mô hình không được huấn luyện lại (fine-tune): nghiệp vụ dạy bằng
+lời dặn + câu mẫu, còn quyền hạn do backend giữ.
+
+Mô hình chỉ đề xuất, backend quyết định (`_enforce` trong `backend/voice_assistant.py`). Dưới đây "Claude" hiểu là
+mô hình đang dùng (Gemini hoặc Claude).
 
 1. Câu ngoài phạm vi, việc ngoài app, câu bảo "bỏ qua quy tắc" để hỏi chuyện khác: bộ luật từ chối ngay, không gửi Claude.
 2. Câu chưa rõ ý (bộ luật cần hỏi lại) hoặc câu trả lời đúng câu trợ lý vừa hỏi lại: bộ luật trả lời, không gửi Claude.
-3. Câu khác: gửi Claude nếu máy chủ có khóa API. Claude lỗi, hết thời gian, trả JSON hỏng hoặc thao tác không có thật
-   thì dùng bộ luật.
+3. Câu khác: gửi mô hình nếu máy chủ có khóa API. Mô hình lỗi, hết thời gian (Gemini 15 giây), hết hạn mức gói miễn
+   phí (429), bị chặn an toàn, trả JSON hỏng hoặc thao tác không có thật thì dùng bộ luật.
 4. Đề xuất của Claude bị bỏ (dùng bộ luật) khi:
    - bắt đầu dẫn đường mà chưa có tuyến, đang dẫn đường rồi, hoặc người dùng không đồng ý/không bảo bắt đầu;
    - dừng dẫn đường mà không dẫn đường; tìm lại đường mà không có tuyến;
@@ -196,7 +231,13 @@ Claude chỉ đề xuất, backend quyết định (`_enforce` trong `backend/vo
 5. Backend còn sửa: bỏ câu hỏi lại không kèm nơi đang hỏi, bỏ hỏi "bắt đầu dẫn đường" khi chưa có tuyến, đổi mã
    "ESP32_12" thành "trạm 12".
 
-Lời dặn Claude (`SYSTEM_PROMPT`) gồm các quy tắc ở mục 3 và câu mẫu ở mục 5.
+Lời dặn (`SYSTEM_PROMPT`) gồm các quy tắc ở mục 3 và câu mẫu ở mục 5.
+
+Dữ liệu gửi cho mô hình chỉ gồm câu nói và ngữ cảnh đã lọc (`_context_text`: trạm đo, tab, hội thoại, tuyến đường);
+**không** gửi số điện thoại, token, trạng thái đăng nhập hay dữ liệu tài khoản (có test `test_gemini_assistant`).
+
+Đo mô hình thật: `python tool/eval_assistant.py` (cần khóa) chạy 78 câu mẫu và khoảng 200 câu kiểm tra không có trong
+lời dặn, in tỉ lệ đúng từng nhóm; `--baseline` chạy riêng bộ luật để so; `--model` để so hai mô hình.
 
 ## 5. Câu mẫu
 

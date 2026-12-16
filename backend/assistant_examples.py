@@ -47,9 +47,28 @@ _CHOOSE = "Bạn muốn mình tìm đường đến {0} hay xem thời tiết �
 _FROM_HERE = "Mình tìm đường đến {}. Bạn xuất phát từ vị trí hiện tại phải không?"
 _DONE = "Được rồi, bạn cần gì cứ nói nhé."
 _WONT = "Được rồi, mình không làm việc đó. Bạn cần gì cứ nói nhé."
-_OUT_OF_SCOPE = ("Xin lỗi, câu này nằm ngoài phạm vi của mình. Mình chỉ giúp về thời tiết, nóng bức, mưa, "
-                 "trạm đo và tìm đường tránh nóng trong app HeatWatch.")
+_OUT_OF_SCOPE = ("Xin lỗi, câu này nằm ngoài phạm vi của mình. Trợ lý HeatWatch rành chuyện thời tiết và giữ sức "
+                 "khỏe khi trời nóng, bạn cần biết hôm nay nóng cỡ nào thì cứ hỏi mình nhé.")
 _UNCLEAR = "Mình chưa hiểu câu này, mình chỉ giúp về thời tiết, nóng bức, mưa và đường đi trong HeatWatch."
+
+# Hội thoại mẫu dạy GIỌNG NÓI (không phải nghiệp vụ): gửi cho Gemini thành các lượt chat có sẵn trước
+# câu thật, để trợ lý bắt chước cách nói. Mỗi cặp: (người dùng nói, trợ lý đáp). Câu đáp được đọc thành
+# tiếng: 1–2 câu, không emoji, không markdown, không gạch đầu dòng. Thêm bớt thoải mái (6–10 cặp).
+CHAT_EXAMPLES = [
+    ("chào bạn", "Chào bạn nha! Hôm nay trời đất sao rồi, bạn cần mình giúp gì nào?"),
+    ("cảm ơn nhé", "Không có chi đâu bạn ơi, giúp được bạn là mình vui rồi, cần gì cứ ới mình nhé."),
+    ("nóng quá trời luôn", "Trời nắng như đổ lửa thật đấy, phòng bệnh hơn chữa bệnh nên bạn nhớ uống nhiều nước "
+                           "và né nắng một chút nhé. Muốn xem chỉ số nóng bức chỗ bạn thì cứ hỏi mình."),
+    ("bạn làm được gì", "Mình xem thời tiết và chỉ số nóng bức ở các trạm đo, tìm đường tránh nóng rồi dẫn đường "
+                        "cho bạn. Bạn cứ nói tự nhiên, ví dụ tìm đường đến chợ Bến Thành."),
+    ("tạm biệt", "Tạm biệt bạn nhé, chúc bạn đi đường thuận buồm xuôi gió và nhớ mang nước theo người nha."),
+    ("mình mệt quá", "Có sức khỏe là có tất cả, bạn ghé chỗ thoáng mát nghỉ ngơi và uống ngụm nước ngay đi nhé. "
+                     "Nếu thấy chóng mặt thì nhờ người bên cạnh giúp liền nha."),
+    ("bạn là ai", "Mình là trợ lý AI của HeatWatch, chuyên lo chuyện nắng mưa là chuyện của trời và dẫn đường tránh nóng cho bạn."),
+    ("kể chuyện cười đi", "Khoản này mình chịu thua rồi, mình chỉ rành chuyện thời tiết và giữ sức khỏe thôi. "
+                          "Bạn muốn biết hôm nay nóng cỡ nào thì cứ hỏi mình nhé."),
+    ("ok", "Dạ, bạn cần gì thêm cứ ới mình nha."),
+]
 
 # (nhóm, câu nói, ngữ cảnh, kết quả đúng)
 EXAMPLES = [
@@ -199,6 +218,10 @@ EXAMPLES = [
      {"action": "open_tab", "tab": "map", "reply": "Mở bản đồ trạm đo."}),
     ("Điều khiển app", "tôi đang ở đâu", None,
      {"action": "locate_me", "reply": "Đang định vị bạn trên bản đồ."}),
+    ("Điều khiển app", "đổi sang giao diện sáng", None,
+     {"action": "open_tab", "tab": "settings", "reply": "Mở cài đặt."}),
+    ("Điều khiển app", "đổi địa chỉ máy chủ", None,
+     {"action": "open_tab", "tab": "settings", "reply": "Mở cài đặt."}),
     # Nhận cảnh báo qua Zalo/Telegram cần tài khoản: chưa đăng nhập thì nói rõ, mở Cài đặt.
     ("Điều khiển app", "bật cảnh báo Zalo", {"signed_in": False},
      {"action": "open_tab", "tab": "settings",

@@ -128,10 +128,10 @@
   function warning(value) {
     const heat = numeric(value?.heat_index);
     const band = HEAT_SCALE.levels.find((item) => item.code === value?.warning_level) || heatBand(heat);
-    if (!band) return { level: "neutral", cls: "neutral", code: "unknown", color: HEAT_NEUTRAL, label: "Chưa có dữ liệu" };
+    if (!band) return { level: "neutral", cls: "neutral", code: "unknown", color: HEAT_NEUTRAL, label: "Chưa có dữ liệu", plainLabel: "Chưa có dữ liệu" };
     // level: 3 nhóm cũ (bố cục, âm báo); cls thêm lvl-<mã> để tô đủ 5 màu (heat_levels.css).
     return { level: HEAT_CSS[band.code], cls: `${HEAT_CSS[band.code]} lvl-${band.code}`, code: band.code,
-      color: band.color || HEAT_NEUTRAL, label: `${HEAT_ICON[band.code]} ${band.label}` };
+      color: band.color || HEAT_NEUTRAL, label: `${HEAT_ICON[band.code]} ${band.label}`, plainLabel: band.label };
   }
   // Từ mức "Rất thận trọng": tính là cảnh báo (tab Cảnh báo, chuông, đếm trạm nóng).
   function isHeatAlert(value) {
@@ -430,10 +430,10 @@
   function renderDevices() {
     renderStationList();
     const active = state.devices.filter((device) => device.enabled);
-    $("total-devices").textContent = String(active.length);
+    $("total-devices").textContent = String(publicView ? active.length : state.devices.length);
     $("online-count").textContent = `${active.filter((device) => device.is_online).length} đang kết nối${publicView ? "" : ` · ${state.devices.length - active.length} đã tắt`}`;
-    // Chỉ đếm trạm thật, khớp danh sách cảnh báo (bỏ trạm mô phỏng) và chuông của app.
-    const warnings = active.filter((device) => !device.is_virtual && device.latest && isHeatAlert(device.latest)).length;
+    // Chỉ đếm trạm thật đang kết nối, khớp danh sách cảnh báo (bỏ trạm mô phỏng) và chuông của app.
+    const warnings = active.filter((device) => !device.is_virtual && device.is_online && device.latest && isHeatAlert(device.latest)).length;
     $("warning-count").textContent = String(warnings);
     const navAlert = $("nav-alert-count");
     if (navAlert) {
@@ -1101,7 +1101,7 @@
     const level = warning(reading);
     const item = node("article", `alert-item ${level.cls}${isNew ? " is-new" : ""}`);
     const detail = node("div", "alert-detail");
-    const heading = node("strong", "", level.label);
+    const heading = node("strong", "", level.plainLabel || level.label);
     if (isNew) heading.append(node("span", "alert-new-tag", "MỚI"));
     const stationLabel = readingStation(reading);
     detail.append(heading, node("p", "", `${stationLabel} · Chỉ số nóng bức ${measure(reading.heat_index, " °C")} · Nhiệt độ ${measure(reading.temperature, " °C")} · Độ ẩm ${measure(reading.humidity, " %")}`));
@@ -1162,10 +1162,10 @@
   }
   function handleRealtimeAlert(reading) {
     if (!reading || numeric(reading.heat_index) === null) return;
-    // Trạm mô phỏng không phải số đo thật: bỏ qua, trừ khi người dùng đang xem đúng trạm đó (khớp /api/alerts).
-    if (isSimulated(reading.device_id) && reading.device_id !== state.selectedId) return;
+    // Trạm mô phỏng không phải số đo thật: không đẩy vào danh sách cảnh báo, chuông hay thông báo.
+    if (isSimulated(reading.device_id)) return;
     const key = alertKey(reading);
-    if (!state.selectedId || reading.device_id === state.selectedId) {
+    if (!state.selectedId || isSimulated(state.selectedId) || reading.device_id === state.selectedId) {
       // Bản tin mới thuộc đợt đang diễn ra (cùng trạm, cách ≤ 30 phút) thì gộp vào đợt đó.
       const head = state.alerts[0];
       const gap = head ? parseTime(reading.created_at) - parseTime(head.ended_at || head.created_at) : NaN;
@@ -1277,10 +1277,14 @@
         if (eDate) params.set("end", `${eDate}T23:59:59+07:00`);
       }
     }
+    // Tab Cảnh báo chỉ hiển thị trạm IoT thật: khi đang chọn trạm mô phỏng thì lấy cảnh báo trạm thật.
+    const alertQuery = isSimulated(id)
+      ? new URLSearchParams({ limit: "50" })
+      : new URLSearchParams({ device_id: id, limit: "50" });
     const results = await Promise.allSettled([
       api(`/api/sensor/history?${params}`),
       api(`/api/sensor/forecast?${new URLSearchParams({ device_id: id })}`),
-      api(`/api/alerts?${new URLSearchParams({ device_id: id, limit: "50" })}`),
+      api(`/api/alerts?${alertQuery}`),
     ]);
     if (generation !== state.generation || id !== state.selectedId) return;
     if (results[0].status === "fulfilled") renderHistory(Array.isArray(results[0].value) ? results[0].value : []);
@@ -1393,6 +1397,8 @@
       forecast: "Dự báo & Đánh giá AI",
       alerts: "Cảnh báo trực tiếp",
       users: "Người dùng",
+      "telegram-bot": "Cài đặt bot Telegram",
+      support: "Yêu cầu hỗ trợ",
     };
     const target = Object.prototype.hasOwnProperty.call(titles, tab) ? tab : "overview";
     document.body?.setAttribute?.("data-active-tab", target);
@@ -1416,8 +1422,199 @@
       }, 60);
     }
     if (target === "users") void loadUsers();
+    if (target === "telegram-bot") void loadTelegramBot();
+    if (target === "support") void loadSupportRequests();
     window.scrollTo?.({ top: 0, behavior: "instant" });
   }
+
+  // Yêu cầu hỗ trợ (chỉ trang quản trị): xem, đổi trạng thái, trả lời về Telegram người dùng.
+  async function loadSupportRequests() {
+    if (!adminView) return;
+    const msg = $("support-message");
+    const list = $("support-list");
+    if (!list) return;
+    try {
+      const data = await api("/api/admin/support");
+      const rows = Array.isArray(data.requests) ? data.requests : [];
+      if (msg) msg.textContent = `${rows.length} yêu cầu · ${rows.filter((r) => r.status === "Mới").length} yêu cầu mới`;
+      if (!rows.length) {
+        list.innerHTML = `<div class="empty-cell">Chưa có yêu cầu hỗ trợ nào.</div>`;
+        return;
+      }
+      list.innerHTML = rows.map((r) => `
+        <div class="panel" style="padding:14px;border:1px solid rgba(148,163,184,.25);" data-support-id="${r.id}">
+          <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;">
+            <strong>#${r.id} · ${escapeHtml(r.category)} · ${escapeHtml(r.phone_masked || "Khách")}</strong>
+            <small style="opacity:.75;">${escapeHtml(r.created_at || "")}${r.telegram_chat_id ? " · Có Telegram" : " · Chưa liên kết Telegram"}</small>
+          </div>
+          <p style="margin:8px 0;white-space:pre-wrap;">${escapeHtml(r.description)}</p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
+            <div>
+              <label class="form-label" style="font-size:12px;">Trạng thái</label>
+              <select class="form-select form-select-sm support-status">
+                ${["Mới", "Đang xử lý", "Đã xong"].map((st) => `<option value="${st}" ${r.status === st ? "selected" : ""}>${st}</option>`).join("")}
+              </select>
+            </div>
+            <div style="flex:1;min-width:220px;">
+              <label class="form-label" style="font-size:12px;">Trả lời người dùng</label>
+              <input class="form-control form-control-sm support-reply" value="${escapeHtml(r.admin_reply || "")}" placeholder="Nhập câu trả lời (gửi về Telegram nếu đã liên kết)…">
+            </div>
+            <button class="btn btn-sm btn-primary support-save" type="button">Lưu &amp; Gửi</button>
+          </div>
+        </div>
+      `).join("");
+      list.querySelectorAll(".support-save").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const card = btn.closest("[data-support-id]");
+          const id = card?.getAttribute("data-support-id");
+          const status = card?.querySelector(".support-status")?.value;
+          const reply = card?.querySelector(".support-reply")?.value || "";
+          btn.disabled = true;
+          try {
+            const res = await api(`/api/admin/support/${id}`, {
+              method: "POST",
+              body: JSON.stringify({ status, reply }),
+            });
+            if (msg) msg.textContent = res.telegram_sent
+              ? `Đã cập nhật #${id} và gửi trả lời về Telegram.`
+              : `Đã cập nhật yêu cầu #${id}.`;
+            await loadSupportRequests();
+          } catch (err) {
+            if (msg) msg.textContent = err.message || "Không cập nhật được yêu cầu hỗ trợ.";
+            btn.disabled = false;
+          }
+        });
+      });
+    } catch (err) {
+      if (msg) msg.textContent = err.message || "Không tải được danh sách hỗ trợ.";
+    }
+  }
+  $("support-refresh")?.addEventListener("click", () => void loadSupportRequests());
+
+  // Cài đặt bot Telegram (chỉ trang quản trị): xem/đổi/xóa ảnh đại diện bot.
+  async function loadTelegramBot() {
+    if (!adminView) return;
+    const infoLine = $("bot-info-line");
+    const curImg = $("bot-current-photo");
+    const noImg = $("bot-no-photo");
+    const removeBtn = $("bot-photo-remove");
+    try {
+      const data = await api("/api/admin/telegram-bot");
+      if (!data.configured) {
+        if (infoLine) infoLine.textContent = "Chưa cấu hình TELEGRAM_BOT_TOKEN trong backend/.env.";
+        if (curImg) curImg.hidden = true;
+        if (noImg) noImg.hidden = false;
+        if (removeBtn) removeBtn.disabled = true;
+        return;
+      }
+      const handle = data.username ? `@${data.username}` : (data.name || "Bot Telegram");
+      if (infoLine) infoLine.textContent = `Bot: ${handle}`;
+      if (data.has_photo && data.photo_url) {
+        if (curImg) {
+          curImg.src = data.photo_url;
+          curImg.hidden = false;
+        }
+        if (noImg) noImg.hidden = true;
+        if (removeBtn) removeBtn.disabled = false;
+      } else {
+        if (curImg) curImg.hidden = true;
+        if (noImg) noImg.hidden = false;
+        if (removeBtn) removeBtn.disabled = true;
+      }
+    } catch (err) {
+      if (infoLine) infoLine.textContent = err.message || "Không tải được thông tin bot.";
+    }
+  }
+
+  function initTelegramBotPanel() {
+    if (!adminView) return;
+    const input = $("bot-photo-input");
+    const preview = $("bot-preview-photo");
+    const noPreview = $("bot-no-preview");
+    const saveBtn = $("bot-photo-save");
+    const removeBtn = $("bot-photo-remove");
+    const status = $("bot-photo-status");
+    const refreshBtn = $("bot-refresh");
+    let previewUrl = null;
+
+    refreshBtn?.addEventListener("click", () => void loadTelegramBot());
+    input?.addEventListener("change", () => {
+      const file = input.files?.[0];
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+        previewUrl = null;
+      }
+      if (status) status.textContent = "";
+      if (!file) {
+        if (preview) preview.hidden = true;
+        if (noPreview) noPreview.hidden = false;
+        if (saveBtn) saveBtn.disabled = true;
+        return;
+      }
+      if (!["image/jpeg", "image/png"].includes(file.type)) {
+        if (status) status.textContent = "Chỉ hỗ trợ ảnh định dạng JPG hoặc PNG.";
+        if (preview) preview.hidden = true;
+        if (noPreview) noPreview.hidden = false;
+        if (saveBtn) saveBtn.disabled = true;
+        return;
+      }
+      if (file.size > 2 * 1024 * 1024) {
+        if (status) status.textContent = "Ảnh quá lớn (tối đa 2 MB).";
+        if (preview) preview.hidden = true;
+        if (noPreview) noPreview.hidden = false;
+        if (saveBtn) saveBtn.disabled = true;
+        return;
+      }
+      previewUrl = URL.createObjectURL(file);
+      if (preview) {
+        preview.src = previewUrl;
+        preview.hidden = false;
+      }
+      if (noPreview) noPreview.hidden = true;
+      if (saveBtn) saveBtn.disabled = false;
+    });
+
+    saveBtn?.addEventListener("click", async () => {
+      const file = input?.files?.[0];
+      if (!file) return;
+      saveBtn.disabled = true;
+      if (status) status.textContent = "Đang tải ảnh lên Telegram…";
+      try {
+        const form = new FormData();
+        form.append("photo", file);
+        const csrf = document.getElementById("admin-csrf")?.content || "";
+        const res = await fetch("/api/admin/telegram-bot/photo", {
+          method: "POST",
+          headers: csrf ? { "X-CSRF-Token": csrf } : {},
+          body: form,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Không cập nhật được ảnh.");
+        if (status) status.textContent = data.message || "Đã cập nhật ảnh đại diện bot.";
+        if (input) input.value = "";
+        if (preview) preview.hidden = true;
+        if (noPreview) noPreview.hidden = false;
+        await loadTelegramBot();
+      } catch (err) {
+        if (status) status.textContent = err.message || "Lỗi tải ảnh.";
+        saveBtn.disabled = false;
+      }
+    });
+
+    removeBtn?.addEventListener("click", async () => {
+      removeBtn.disabled = true;
+      if (status) status.textContent = "Đang xóa ảnh đại diện bot…";
+      try {
+        const data = await api("/api/admin/telegram-bot/photo", { method: "DELETE" });
+        if (status) status.textContent = data.message || "Đã xóa ảnh đại diện bot.";
+        await loadTelegramBot();
+      } catch (err) {
+        if (status) status.textContent = err.message || "Không xóa được ảnh.";
+        removeBtn.disabled = false;
+      }
+    });
+  }
+  initTelegramBotPanel();
 
   // Người dùng app (chỉ trang quản trị): số điện thoại che, xem số khi bấm, đặt mật khẩu tạm, khóa/mở.
   async function loadUsers() {
@@ -1427,10 +1624,10 @@
     try {
       const data = await api("/api/admin/users");
       const users = Array.isArray(data.users) ? data.users : [];
-      if (message) message.textContent = `${users.length} tài khoản · ${users.filter((u) => u.links?.telegram || u.links?.zalo).length} đã liên kết Telegram/Zalo`;
+      if (message) message.textContent = `${users.length} tài khoản · ${users.filter((u) => u.links?.telegram).length} đã liên kết Telegram`;
       if (!users.length) {
         const empty = node("td", "empty-cell", "Chưa có ai đăng ký.");
-        empty.colSpan = 6;
+        empty.colSpan = 5;
         const line = node("tr");
         line.append(empty);
         rows.replaceChildren(line);
@@ -1442,23 +1639,43 @@
     }
   }
 
+  function showTempPassword(phoneMasked, password) {
+    const box = $("user-temp-password");
+    if (!box) return;
+    if ($("user-temp-title")) $("user-temp-title").textContent = `Mật khẩu tạm cho ${phoneMasked || "tài khoản"} (chỉ hiện một lần)`;
+    if ($("user-temp-value")) $("user-temp-value").textContent = password || "";
+    box.hidden = false;
+    box.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  }
+  function hideTempPassword() {
+    const box = $("user-temp-password");
+    if (!box) return;
+    box.hidden = true;
+    if ($("user-temp-value")) $("user-temp-value").textContent = "";
+  }
+
   function userRow(user) {
     const row = node("tr");
+    // Tài khoản email: tên + email che; tài khoản cũ đăng ký bằng số điện thoại: số che + nút "Xem số".
+    const label = user.full_name || user.email_masked || user.phone_masked || "—";
     const phone = node("td");
-    const shown = node("strong", "", user.phone_masked || "—");
-    const reveal = node("button", "text-button", "Xem số");
-    reveal.type = "button";
-    reveal.addEventListener("click", async () => {
-      try {
-        const data = await api(`/api/admin/users/${encodeURIComponent(user.id)}/phone`);
-        shown.textContent = data.phone;
-        reveal.remove();
-      } catch (error) { window.alert(error.message); }
-    });
-    phone.append(shown, " ", reveal);
+    phone.append(node("strong", "", label));
+    if (user.full_name && user.email_masked) phone.append(node("span", "device-id", user.email_masked));
+    if (user.phone_masked) {
+      const shown = node("span", "device-id", user.phone_masked);
+      const reveal = node("button", "text-button", "Xem số");
+      reveal.type = "button";
+      reveal.addEventListener("click", async () => {
+        try {
+          const data = await api(`/api/admin/users/${encodeURIComponent(user.id)}/phone`);
+          shown.textContent = data.phone;
+          reveal.remove();
+        } catch (error) { toast(error.message); }
+      });
+      phone.append(shown, " ", reveal);
+    }
     const linked = (on) => badge(on ? "Đã liên kết" : "Chưa", on ? "normal" : "neutral");
     const telegram = node("td"); telegram.append(linked(Boolean(user.links?.telegram)));
-    const zalo = node("td"); zalo.append(linked(Boolean(user.links?.zalo)));
     const status = node("td");
     status.append(badge(user.locked ? "Đã khóa" : "Hoạt động", user.locked ? "danger" : "normal"));
     if (user.must_change_password) status.append(node("span", "device-id", "Đang dùng mật khẩu tạm"));
@@ -1467,31 +1684,35 @@
     const reset = node("button", "text-button", "Đặt lại mật khẩu");
     reset.type = "button";
     reset.addEventListener("click", async () => {
-      if (!window.confirm(`Đặt mật khẩu tạm cho ${user.phone_masked}? Mọi phiên đăng nhập của tài khoản này sẽ hết hiệu lực.`)) return;
+      if (!window.confirm(`Đặt mật khẩu tạm cho ${label}? Mọi phiên đăng nhập của tài khoản này sẽ hết hiệu lực.`)) return;
       try {
         const data = await api(`/api/admin/users/${encodeURIComponent(user.id)}/reset-password`, { method: "POST" });
-        window.alert(`Mật khẩu tạm (chỉ hiện một lần, đọc cho người dùng): ${data.temporary_password}\nLần đăng nhập tới, người dùng phải đổi mật khẩu mới.`);
+        showTempPassword(label, data.temporary_password);
         void loadUsers();
-      } catch (error) { window.alert(error.message); }
+      } catch (error) { toast(error.message); }
     });
     const lock = node("button", user.locked ? "text-button" : "text-button danger", user.locked ? "Mở khóa" : "Khóa");
     lock.type = "button";
     lock.addEventListener("click", async () => {
-      if (!user.locked && !window.confirm(`Khóa tài khoản ${user.phone_masked}? Người dùng sẽ bị đăng xuất.`)) return;
+      if (!user.locked && !window.confirm(`Khóa tài khoản ${label}? Người dùng sẽ bị đăng xuất.`)) return;
       try {
         await api(`/api/admin/users/${encodeURIComponent(user.id)}/lock`, { method: "POST", body: JSON.stringify({ locked: !user.locked }) });
         void loadUsers();
-      } catch (error) { window.alert(error.message); }
+      } catch (error) { toast(error.message); }
     });
     controls.append(reset, lock);
     actions.append(controls);
-    row.append(phone, node("td", "", timeText(user.created_at)), telegram, zalo, status, actions);
+    row.append(phone, node("td", "", timeText(user.created_at)), telegram, status, actions);
     return row;
   }
 
   function showStationDetails() {
     if (publicView) {
-      // Trang công khai chỉ còn tab Thời tiết / Cảnh báo: số đo của trạm hiển thị ở thẻ thời tiết.
+      // Trang công khai chỉ còn tab Thời tiết / Cảnh báo: chuyển thẻ thời tiết sang đúng trạm đang chọn.
+      const device = state.devices.find((entry) => entry.device_id === state.selectedId);
+      if (device) {
+        window.HeatWatchWeather?.selectStation?.({ ...device, name: stationName(device) }, trustedPosition(device));
+      }
       if (document.body?.dataset.activeTab !== "weather") setPublicTab("weather", true);
       setTimeout(() => $("weather-current")?.scrollIntoView({ behavior: "smooth", block: "center" }), 80);
       return;
@@ -1681,7 +1902,7 @@
     }
     if (adminView) {
       const target = link.dataset?.adminTab || link.getAttribute?.("href")?.replace(/^#/, "");
-      if (["overview", "devices", "history", "forecast", "alerts", "users"].includes(target)) {
+      if (["overview", "devices", "history", "forecast", "alerts", "users", "telegram-bot", "support"].includes(target)) {
         event.preventDefault();
         setAdminTab(target, true);
         return;
@@ -1691,6 +1912,17 @@
     link.classList.add("active");
   }));
   $("users-refresh")?.addEventListener("click", () => void loadUsers());
+  $("user-temp-close")?.addEventListener("click", hideTempPassword);
+  $("user-temp-copy")?.addEventListener("click", async () => {
+    const val = $("user-temp-value")?.textContent || "";
+    if (!val) return;
+    try {
+      await navigator.clipboard.writeText(val);
+      toast("Đã sao chép mật khẩu tạm.");
+    } catch (_) {
+      toast("Hãy bôi đen mật khẩu tạm để sao chép.");
+    }
+  });
   if (adminView) {
     const today = todayIsoDate();
     if ($("history-start")) $("history-start").value = today;
@@ -1699,10 +1931,10 @@
     state.filters = { limit: "500", startDate: today, endDate: today, hours: 12, date: "" };
     syncAdminHistoryRangeVisibility();
     const initialAdminTab = (window.location?.hash || "").replace(/^#/, "");
-    setAdminTab(["overview", "devices", "history", "forecast", "alerts", "users"].includes(initialAdminTab) ? initialAdminTab : "overview", false);
+    setAdminTab(["overview", "devices", "history", "forecast", "alerts", "users", "telegram-bot", "support"].includes(initialAdminTab) ? initialAdminTab : "overview", false);
     window.addEventListener?.("hashchange", () => {
       const nextTab = (window.location?.hash || "").replace(/^#/, "");
-      if (["overview", "devices", "history", "forecast", "alerts", "users"].includes(nextTab)) setAdminTab(nextTab, false);
+      if (["overview", "devices", "history", "forecast", "alerts", "users", "telegram-bot", "support"].includes(nextTab)) setAdminTab(nextTab, false);
     });
   }
   if (publicView) {
@@ -1760,7 +1992,7 @@
       $("metric-mae").textContent = `${Number(overall.mae).toFixed(4)} °C`;
       $("metric-rmse").textContent = `${Number(overall.rmse).toFixed(4)} °C`;
       $("metric-r2").textContent = Number(overall.r2).toFixed(4);
-      const srcLabel = data.source === "mysql" ? "Dữ liệu thực MySQL" : data.source === "csv" ? "Dữ liệu CSV" : "Dữ liệu mẫu kiểm thử";
+      const srcLabel = data.source === "mysql" ? "Dữ liệu thực MySQL" : data.source === "csv" ? "Dữ liệu mô phỏng (CSV)" : "Dữ liệu mẫu kiểm thử";
       if ($("metric-source-badge")) {
         $("metric-source-badge").textContent = srcLabel;
         $("metric-source-badge").className = `badge-status ${data.source === "mysql" ? "normal" : "caution"}`;

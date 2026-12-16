@@ -15,13 +15,17 @@ Cả hai đều lỗi thì trả 503 và app chỉ hiện chữ.
 """
 
 import asyncio
+import base64
 import io
+import json
 import os
 import threading
 import time
 import wave
-from collections import OrderedDict
+from collections import OrderedDict, defaultdict, deque
 from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 from flask import Blueprint, Response, current_app, jsonify, request
 
@@ -46,7 +50,8 @@ PIPER_LENGTH_SCALE = 0.95
 
 # Khi còn Piper dự phòng, không bắt người dùng chờ HoaiMy quá 6 giây; HoaiMy
 # lỗi thì nghỉ dùng 5 phút cho câu nào cũng trả lời ngay bằng Piper.
-_EDGE_TIMEOUT_WITH_FALLBACK = 6
+# Chờ giọng online tối đa 2,5 giây; chậm hơn thì đọc bằng Piper trên máy (<1 giây).
+_EDGE_TIMEOUT_WITH_FALLBACK = 2.5
 # Không có dự phòng: lần kết nối đầu tới dịch vụ có thể mất tới ~20 giây.
 _EDGE_TIMEOUT_ALONE = 30
 _EDGE_PAUSE_SECONDS = 300
@@ -190,7 +195,7 @@ WARM_UP = [
     f"{part}! Mình là trợ lý AI HeatWatch. Bạn cần mình giúp gì nào? Bạn cứ nói hoặc gõ chữ nhé."
     for part in ("Chào buổi sáng", "Chào buổi trưa", "Chào buổi chiều", "Chào buổi tối")
 ] + [
-    "Mình đây! Bạn cần gì nào?",
+    "Xin chào bạn!",
     "Mình đây. Bạn cần mình giúp gì thêm không?",
 ]
 
@@ -229,3 +234,135 @@ def tts():
     response = Response(audio, mimetype=mimetype)
     response.headers["Cache-Control"] = "public, max-age=86400"
     return response
+
+
+MAX_STT_BYTES = 3 * 1024 * 1024
+DEFAULT_STT_RATE_LIMIT = 30
+_stt_hits = defaultdict(deque)
+_stt_hits_lock = threading.Lock()
+
+
+def _stt_rate_limit():
+    try:
+        value = int(os.getenv("STT_RATE_LIMIT", "").strip() or DEFAULT_STT_RATE_LIMIT)
+    except ValueError:
+        value = DEFAULT_STT_RATE_LIMIT
+    return max(1, value)
+
+
+def _stt_rate_limited(key, window=60.0):
+    limit = _stt_rate_limit()
+    now = time.monotonic()
+    with _stt_hits_lock:
+        hits = _stt_hits[key]
+        while hits and now - hits[0] > window:
+            hits.popleft()
+        if len(hits) >= limit:
+            return True
+        hits.append(now)
+        return False
+_STT_ALLOWED_MIMES = {
+    "audio/mp4",
+    "audio/m4a",
+    "audio/x-m4a",
+    "audio/aac",
+    "audio/wav",
+    "audio/x-wav",
+    "audio/mpeg",
+    "audio/webm",
+    "audio/ogg",
+}
+_STT_PROMPT = (
+    "Chép lại chính xác lời nói tiếng Việt (hoặc tiếng Anh nếu người nói nói tiếng Anh) "
+    "trong đoạn âm thanh này thành một dòng văn bản thuần có dấu đầy đủ, không giải thích, "
+    "không thêm dấu ngoặc kép. Nếu đoạn âm thanh chỉ có tiếng ồn, im lặng, nhạc, tiếng TV "
+    "hoặc không nghe rõ người nói thì trả về chuỗi rỗng. Không đoán, không tự thêm chữ."
+)
+
+
+def _transcribe_with_gemini(audio_bytes, mime_type):
+    key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not key:
+        raise VoiceUnavailable("Máy chủ chưa cấu hình GEMINI_API_KEY để nhận dạng giọng nói.")
+    configured = os.getenv("GEMINI_STT_MODEL", "").strip() or os.getenv("GEMINI_MODEL", "").strip()
+    candidates = []
+    for m in (configured, "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash"):
+        if m and m not in candidates:
+            candidates.append(m)
+    b64 = base64.b64encode(audio_bytes).decode("ascii")
+    payload = json.dumps(
+        {
+            "contents": [
+                {
+                    "parts": [
+                        {"text": _STT_PROMPT},
+                        {"inlineData": {"mimeType": mime_type, "data": b64}},
+                    ]
+                }
+            ],
+            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 120},
+        }
+    ).encode("utf-8")
+    last_err = ""
+    for model in candidates:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        req = Request(
+            url,
+            data=payload,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": key,
+            },
+        )
+        try:
+            with urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            parts = (
+                data.get("candidates", [{}])[0]
+                .get("content", {})
+                .get("parts", [])
+            )
+            text = " ".join(str(p.get("text", "")).strip() for p in parts if p.get("text")).strip()
+            text = text.strip('"\'“” \n\r\t')
+            return text[:300]
+        except HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")[:200]
+            last_err = f"{model} HTTP {exc.code}: {body}"
+            if exc.code in (400, 404):
+                continue
+            break
+        except (URLError, TimeoutError, OSError, ValueError) as exc:
+            last_err = f"{model}: {exc}"
+            break
+    raise VoiceUnavailable(f"Không nhận dạng được âm thanh ({last_err}).")
+
+
+@bp.post("/api/stt")
+def stt():
+    if _stt_rate_limited(request.remote_addr or "?"):
+        return jsonify(error="Bạn gửi giọng nói nhanh quá, đợi một chút rồi thử lại."), 429
+    if "audio" in request.files:
+        f = request.files["audio"]
+        audio_bytes = f.read(MAX_STT_BYTES + 1)
+        mime_type = (f.mimetype or "audio/mp4").split(";")[0].strip().lower()
+    else:
+        audio_bytes = request.get_data(cache=False, as_text=False)
+        mime_type = (request.content_type or "audio/mp4").split(";")[0].strip().lower()
+    if not audio_bytes:
+        return jsonify(error="Thiếu dữ liệu âm thanh."), 400
+    if len(audio_bytes) > MAX_STT_BYTES:
+        return jsonify(error="Đoạn âm thanh quá dài."), 413
+    if mime_type == "audio/x-m4a" or mime_type == "audio/m4a":
+        mime_type = "audio/mp4"
+    elif mime_type == "audio/x-wav":
+        mime_type = "audio/wav"
+    if mime_type not in _STT_ALLOWED_MIMES:
+        mime_type = "audio/mp4"
+    try:
+        text = _transcribe_with_gemini(audio_bytes, mime_type)
+    except VoiceUnavailable as exc:
+        current_app.logger.warning("STT máy chủ: %s", exc)
+        return jsonify(error=str(exc)), 503
+    current_app.logger.info("STT máy chủ nghe được: %r", text)
+    return jsonify(text=text)

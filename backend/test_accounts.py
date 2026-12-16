@@ -78,7 +78,7 @@ class AccountCase(unittest.TestCase):
 
     def link(self, token, channel="telegram", chat_id=555, name="Lan"):
         data = self.web.post("/api/notify/link", json={"channel": channel}, headers=self.auth(token)).get_json()
-        self.hub.handle_message(channel, chat_id, name, data["code"])
+        self.hub.handle_message("telegram", chat_id, name, f"/start {data['link_token']}")
         return data
 
 
@@ -260,7 +260,7 @@ class SessionTests(AccountCase):
         self.addCleanup(db.stop)
         self.assertEqual(self.web.get("/api/account/config").status_code, 200)
         channels = self.web.get("/api/account/config").get_json()["channels"]
-        self.assertEqual([(c["id"], c["available"]) for c in channels], [("telegram", True), ("zalo", True)])
+        self.assertEqual([(c["id"], c["available"]) for c in channels], [("telegram", True)])
         answer = self.web.post("/api/assistant", json={"text": "mở bản đồ"})
         self.assertEqual(answer.status_code, 200)
 
@@ -270,7 +270,7 @@ class NotifyRequiresAccountTests(AccountCase):
         calls = [
             ("get", "/api/notify/channels", None),
             ("post", "/api/notify/link", {"channel": "telegram"}),
-            ("get", "/api/notify/link/123456", None),
+            ("post", "/api/notify/verify", {"code": "123456"}),
             ("delete", "/api/notify/link", {"channel": "telegram"}),
             ("post", "/api/notify/test", {}),
         ]
@@ -287,21 +287,22 @@ class NotifyRequiresAccountTests(AccountCase):
     def test_link_belongs_to_account_not_device(self):
         token = self.token()
         self.link(token, "telegram", 555, "Lan")
-        self.link(token, "zalo", "z-1", "Minh")
         other_device = self.login().get_json()["token"]
         data = self.web.get("/api/notify/channels", headers=self.auth(other_device)).get_json()
         self.assertEqual([(c["id"], c["linked"], c["linked_name"]) for c in data["channels"]],
-                         [("telegram", True, "Lan"), ("zalo", True, "Minh")])
+                         [("telegram", True, "Lan")])
         self.bots.calls.clear()
         sent = self.web.post("/api/notify/test", headers=self.auth(other_device)).get_json()
-        self.assertEqual(sorted(sent["sent"]), ["telegram", "zalo"])
+        self.assertEqual(sent["sent"], ["telegram"])
 
     def test_link_code_status_only_for_its_owner(self):
         mine = self.token()
         other = self.token("0987654321")
-        code = self.web.post("/api/notify/link", json={"channel": "telegram"}, headers=self.auth(mine)).get_json()["code"]
-        self.assertEqual(self.web.get(f"/api/notify/link/{code}", headers=self.auth(mine)).get_json()["status"], "pending")
-        self.assertEqual(self.web.get(f"/api/notify/link/{code}", headers=self.auth(other)).get_json()["status"], "expired")
+        link_token = self.web.post("/api/notify/link", json={"channel": "telegram"}, headers=self.auth(mine)).get_json()["link_token"]
+        otp = self.hub.codes.handle_start(link_token, 555, "Lan")
+        self.assertIsNotNone(otp)
+        self.assertEqual(self.web.post("/api/notify/verify", json={"code": otp}, headers=self.auth(other)).status_code, 400)
+        self.assertEqual(self.web.post("/api/notify/verify", json={"code": otp}, headers=self.auth(mine)).status_code, 200)
 
     def test_one_chat_belongs_to_one_account(self):
         first = self.token()
@@ -320,7 +321,7 @@ class NotifyRequiresAccountTests(AccountCase):
 
     def test_alerts_reach_linked_accounts(self):
         self.link(self.token(), "telegram", 1)
-        self.link(self.token("0987654321"), "zalo", "z")
+        self.link(self.token("0987654321"), "telegram", 2)
         self.bots.calls.clear()
         self.assertEqual(self.hub.broadcast("x"), 2)
 
@@ -333,13 +334,12 @@ class DeleteAccountTests(AccountCase):
     def test_delete_removes_links_sessions_and_frees_phone(self):
         token = self.token()
         self.link(token, "telegram", 555)
-        self.link(token, "zalo", "z-1")
         self.assertEqual(self.web.delete("/api/account", json={"password": "sai"}, headers=self.auth(token)).status_code, 401)
         self.bots.calls.clear()
         res = self.web.delete("/api/account", json={"password": PASSWORD}, headers=self.auth(token))
         self.assertEqual(res.status_code, 200)
         self.assertEqual(self.hub.store.all(), [])
-        self.assertEqual(sorted(c for c, _, _ in self.bots.sent()), ["telegram", "zalo"])
+        self.assertEqual([c for c, _, _ in self.bots.sent()], ["telegram"])
         self.assertEqual(self.web.get("/api/account/me", headers=self.auth(token)).status_code, 401)
         self.assertIsNone(self.store.get_by_phone(PHONE))
         self.assertEqual(self.register(ip="10.0.0.9").status_code, 201)
@@ -375,11 +375,10 @@ class ForgotPasswordTests(AccountCase):
     def test_code_sent_by_every_linked_bot_and_resets_password(self):
         token = self.token()
         self.link(token, "telegram", 555)
-        self.link(token, "zalo", "z-1")
         other_session = self.login().get_json()["token"]
         self.bots.calls.clear()
         self.forgot()
-        self.assertEqual(sorted(c for c, _, _ in self.bots.sent()), ["telegram", "zalo"])
+        self.assertEqual([c for c, _, _ in self.bots.sent()], ["telegram"])
         code = self.sent_code()
         self.assertIn("10 phút", self.bots.sent()[0][2])
         self.assertEqual(self.reset(code, confirm="khac-12345").status_code, 400)
@@ -450,7 +449,7 @@ class AdminUserTests(AccountCase):
 
     def test_list_masks_phones_and_shows_links(self):
         token = self.token()
-        self.link(token, "zalo", "z-1")
+        self.link(token, "telegram", 555)
         self.token("0987654321")
         csrf = self.admin_login()
         res = self.web.get("/api/admin/users")
@@ -458,12 +457,21 @@ class AdminUserTests(AccountCase):
         self.assertNotIn(PHONE, body)
         self.assertNotIn("0987654321", body)
         users = {u["phone_masked"]: u for u in res.get_json()["users"]}
-        self.assertEqual(users["091****678"]["links"], {"telegram": False, "zalo": True})
+        self.assertEqual(users["091****678"]["links"], {"telegram": True, "zalo": False})
         self.assertEqual(users["098****321"]["links"], {"telegram": False, "zalo": False})
         self.assertIn("created_at", users["091****678"])
         reveal = self.web.get(f"/api/admin/users/{self.user_id()}/phone")
         self.assertEqual(reveal.get_json()["phone"], PHONE)
         self.assertTrue(csrf)
+
+    def test_list_shows_name_and_masked_email_for_email_accounts(self):
+        accounts.store().create_user(email="an.nguyen@gmail.com", full_name="Nguyễn An", password_hash="x")
+        self.admin_login()
+        res = self.web.get("/api/admin/users")
+        self.assertNotIn("an.nguyen@gmail.com", res.get_data(as_text=True))
+        user = next(u for u in res.get_json()["users"] if u["full_name"] == "Nguyễn An")
+        self.assertEqual(user["email_masked"], "an****@gmail.com")
+        self.assertEqual(user["phone_masked"], "")
 
     def test_temporary_password_forces_change(self):
         token = self.token()
@@ -543,6 +551,104 @@ class AssistantNotifyTests(unittest.TestCase):
     def test_opening_the_zalo_app_is_still_outside_the_app(self):
         result = voice_assistant.interpret("mở Zalo", {})
         self.assertNotEqual(result["tab"], "settings")
+
+
+class EmailAuthTests(AccountCase):
+    def test_email_register_forces_role_user_and_verifies_email(self):
+        sent = []
+        with patch.object(accounts, "_send_email_async", side_effect=lambda to, subj, body: sent.append((to, subj, body))):
+            res = self.web.post("/api/account/register", json={
+                "full_name": "Nguyễn Văn A",
+                "email": "User@Example.COM",
+                "password": PASSWORD,
+                "password_confirm": PASSWORD,
+                "terms_accepted": True,
+                "role": "admin",
+            })
+        self.assertEqual(res.status_code, 201)
+        data = res.get_json()
+        self.assertEqual(data["user"]["email"], "user@example.com")
+        self.assertEqual(data["user"]["full_name"], "Nguyễn Văn A")
+        self.assertEqual(data["user"]["role"], "user")
+        self.assertFalse(data["user"]["email_verified"])
+        self.assertTrue(data["user"]["uid"])
+        self.assertEqual(len(sent), 1)
+        self.assertIn("/api/account/verify-email?token=", sent[0][2])
+
+        # Verify email link marks account verified
+        token_match = re.search(r"token=([A-Za-z0-9_-]+)", sent[0][2])
+        self.assertIsNotNone(token_match)
+        vres = self.web.get(f"/api/account/verify-email?token={token_match.group(1)}")
+        self.assertEqual(vres.status_code, 200)
+        me = self.web.get("/api/account/me", headers=self.auth(data["token"]))
+        self.assertTrue(me.get_json()["email_verified"])
+
+        # Duplicate email fails clearly
+        dup = self.web.post("/api/account/register", json={
+            "full_name": "Khác",
+            "email": "user@example.com",
+            "password": PASSWORD,
+            "password_confirm": PASSWORD,
+            "terms_accepted": True,
+        })
+        self.assertEqual(dup.status_code, 409)
+        self.assertIn("Email này đã được đăng ký", dup.get_json()["error"])
+
+    def test_email_login_forgot_and_reset_page(self):
+        with patch.object(accounts, "_send_email_async"):
+            reg = self.web.post("/api/account/register", json={
+                "full_name": "Trần B",
+                "email": "tranb@example.com",
+                "password": PASSWORD,
+                "password_confirm": PASSWORD,
+                "terms_accepted": True,
+            }).get_json()
+        old_token = reg["token"]
+
+        bad = self.web.post("/api/account/login", json={"email": "tranb@example.com", "password": "sai-mat-khau"})
+        self.assertEqual(bad.status_code, 401)
+        self.assertEqual(bad.get_json()["error"], accounts.EMAIL_LOGIN_ERROR)
+
+        ok = self.web.post("/api/account/login", json={"email": "tranb@example.com", "password": PASSWORD})
+        self.assertEqual(ok.status_code, 200)
+
+        sent = []
+        with patch.object(accounts, "_send_email_async", side_effect=lambda to, subj, body: sent.append((to, subj, body))):
+            fg = self.web.post("/api/account/forgot", json={"email": "tranb@example.com"})
+        self.assertEqual(fg.status_code, 200)
+        self.assertEqual(len(sent), 1)
+        rtok = re.search(r"token=([A-Za-z0-9_-]+)", sent[0][2]).group(1)
+
+        page = self.web.get(f"/api/account/reset-page?token={rtok}")
+        self.assertEqual(page.status_code, 200)
+        reset_res = self.web.post("/api/account/reset-page", data={
+            "token": rtok,
+            "password": "new-password-123",
+            "confirm": "new-password-123",
+        })
+        self.assertEqual(reset_res.status_code, 200)
+        # Old sessions invalidated
+        self.assertEqual(self.web.get("/api/account/me", headers=self.auth(old_token)).status_code, 401)
+        self.assertEqual(
+            self.web.post("/api/account/login", json={"email": "tranb@example.com", "password": "new-password-123"}).status_code,
+            200,
+        )
+
+
+# Bộ test không bao giờ gọi mô hình thật, kể cả khi backend/.env đã có GEMINI_API_KEY.
+_no_real_ai = None
+
+
+def setUpModule():
+    global _no_real_ai
+    import os as _os
+    from unittest.mock import patch as _patch
+    _no_real_ai = _patch.dict(_os.environ, {"GEMINI_API_KEY": ""})
+    _no_real_ai.start()
+
+
+def tearDownModule():
+    _no_real_ai.stop()
 
 
 if __name__ == "__main__":

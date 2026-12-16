@@ -31,7 +31,8 @@ class BackgroundAlerts {
   static bool get supported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
-  /// Gọi 1 lần khi mở app: đăng ký tác vụ nền và xin quyền thông báo.
+  /// Gọi 1 lần khi mở app: đăng ký tác vụ nền (quyền thông báo xin tuần tự
+  /// trong DashboardScreen để không đè lên hộp xin quyền vị trí / micro).
   static Future<void> setup() async {
     if (!supported) return;
     try {
@@ -39,7 +40,6 @@ class BackgroundAlerts {
       final prefs = await SharedPreferences.getInstance();
       if (prefs.getBool(enabledKey) ?? true) {
         await _register();
-        await _requestPermission();
       }
     } catch (error) {
       debugPrint('Không bật được thông báo nền: $error');
@@ -57,7 +57,7 @@ class BackgroundAlerts {
     if (!supported) return;
     if (enabled) {
       await _register();
-      await _requestPermission();
+      await requestPermission();
     } else {
       await Workmanager().cancelByUniqueName(_taskName);
     }
@@ -87,13 +87,16 @@ class BackgroundAlerts {
     existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
   );
 
-  static Future<void> _requestPermission() async {
-    final plugin = await _plugin();
-    await plugin
-        .resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin
-        >()
-        ?.requestNotificationsPermission();
+  static Future<void> requestPermission() async {
+    if (!supported) return;
+    try {
+      final plugin = await _plugin();
+      await plugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >()
+          ?.requestNotificationsPermission();
+    } catch (_) {}
   }
 
   static Future<FlutterLocalNotificationsPlugin> _plugin() async {

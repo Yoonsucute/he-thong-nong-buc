@@ -1,10 +1,67 @@
 # Tiến độ dự án HeatWatch
 
-Cập nhật: 12/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md) (báo cáo cũ 05/12 đã lưu trữ ở [docs_archive/BAO_CAO_TINH_TRANG.md](docs_archive/BAO_CAO_TINH_TRANG.md)). Dựa trên mã nguồn hiện tại và cấu hình `backend/.env` trên máy phát triển.
+Cập nhật: 17/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md) (báo cáo cũ 05/12 đã lưu trữ ở [docs_archive/BAO_CAO_TINH_TRANG.md](docs_archive/BAO_CAO_TINH_TRANG.md)). Dựa trên mã nguồn hiện tại và cấu hình `backend/.env` trên máy phát triển.
 
 ## ✅ Đã làm được
 
-### Tài khoản người dùng cho Telegram/Zalo (12/12/2026, chưa commit)
+### Kiểm tra toàn bộ luồng và sửa lỗi (17/12/2026)
+- [x] Chạy lại toàn bộ test: backend 432/432 đạt, Flutter 285 đạt (2 bỏ qua), `flutter analyze` sạch.
+- [x] Gọi thử 32 route GET của Flask, thời tiết, tìm địa chỉ (Nominatim), tìm đường (Valhalla, 2 tuyến), trợ lý 5 câu; mở trang công khai và app bản web trên trình duyệt: không lỗi console; đăng nhập sai báo đúng câu.
+- [x] Sửa lỗi: app có hộp thoại "Cần hỗ trợ" nhưng không có nút mở → thêm nút trong Cài đặt › Hệ thống & Phiên bản (`settings_panel.dart`), tách hộp thoại thành widget riêng để không lỗi "controller đã hủy" khi đóng; thêm `test/settings_support_test.dart`.
+- [x] Sửa `backend/support.py`: tài khoản đăng ký bằng email (không có số điện thoại) gửi yêu cầu hỗ trợ thì hiện email đã che thay vì để trống. **Cần khởi động lại Flask** để chạy bản sửa.
+- [x] Sửa `backend/test_support.py` (gọi `credential_tag()` ngoài app context); bỏ 3 cảnh báo analyzer (`api_service.dart`, `_togglePeriod` không dùng).
+- [x] `.gitignore`: bỏ qua file khóa `~$*` của Office, mô hình Vosk `assets/models/*.zip` (tải bằng `CHUAN_BI_VOSK.bat`), `_vosk_src/`.
+- [ ] Màn hình bên trong app (sau đăng nhập) và trang quản trị chưa thử lại hôm nay: cần tài khoản của người dùng.
+- [x] Câu báo cần đăng nhập (`/api/notify/channels`…) bỏ chữ Zalo.
+- [x] Trang quản trị › Người dùng: cột "Tài khoản" hiện họ tên và email đã che (tài khoản email trước đây chỉ hiện "—"), nút "Xem số" chỉ còn ở tài khoản cũ có số điện thoại, bỏ cột Zalo; API `/api/admin/users` trả thêm `full_name`, `email_masked` (test mới trong `test_accounts`). Mở lại trang quản trị bằng Ctrl+F5 (`dashboard.js` lên `ui-v40`).
+
+### Báo cáo Word theo mẫu của trường (16/12/2026)
+
+- [x] Dựng lại báo cáo y theo mẫu `Mau_cua_truong_cung_cap.docx` (Times New Roman 14, lề trái 3,5 cm, giãn dòng như mẫu, bìa khung đôi + logo, số trang La Mã cho phần đầu, Mục lục/Danh mục bảng tự động): bìa ngoài, bìa trong, Phiếu nhận xét GVHD (BCTN-04-2022) và Phiếu theo dõi tiến độ (BCTN-03-2022) dựng sẵn theo mẫu, 1 trang chờ dán scan Quyết định giao đề tài, Lời cam đoan, Lời cảm ơn, Tóm tắt, Mục lục, Danh mục viết tắt/bảng/hình, **Chương 1** (mục 1.1 chỉ ghi tên đề tài). File: `bao_ve_do_an/Bao_Cao_Tot_Nghiep_Theo_Mau_Truong.docx` (+ `.pdf`); script: `bao_ve_do_an/cong_cu/tao_bao_cao_theo_mau.py` và `cap_nhat_muc_luc_word.ps1`. File Word cũ `Bao_Cao_Tot_Nghiep_HeatWatch.docx` giữ nguyên.
+- [x] Người dùng duyệt phần bìa → Chương 1 (16/12/2026).
+- [x] **Chương 2. Công nghệ sử dụng** (10 mục: ESP32/Arduino IDE, linh kiện trạm đo, A7680C + MQTT, Python/Flask, MySQL, TensorFlow/LSTM, Flutter, OSM/Nominatim/Valhalla, Gemini + giọng nói, Telegram Bot), Bảng 2.1–2.2, Hình 2.1–2.15 (mỗi mục có hình logo “Giới thiệu …” như mẫu: logo Gemini lấy từ file mẫu, các logo khác tải từ Wikimedia Commons vào `bao_ve_do_an/anh/logo/`; sơ đồ vẽ bằng `bao_ve_do_an/cong_cu/ve_hinh_chuong2.py`, ảnh ở `bao_ve_do_an/anh/chuong2/`); Danh mục hình tự cập nhật; thêm 8 thuật ngữ viết tắt; bỏ lặp dòng tiêu đề bảng khi bảng sang trang; sửa mục 1.3: đăng ký, đăng nhập bằng email như app hiện tại (không phải số điện thoại).
+- [x] Người dùng duyệt Chương 2 (16/12). Mục 2.10 viết lại theo luồng Telegram thật (đăng nhập → mã liên kết 10 phút → Start; cảnh báo ≥ 41 °C, 30 phút/lần, nút Tạm tắt 2 giờ, /stop); bỏ Zalo.
+- [x] Chương 3 Phân tích và thiết kế hệ thống (16/12): 3.1 yêu cầu (Bảng 3.1 phân quyền), 3.2 bốn sơ đồ use case, 3.3 đặc tả 11 use case (Bảng 3.2–3.12), 3.4 bốn sơ đồ hoạt động, 3.5 sáu sơ đồ tuần tự, 3.6 ERD + chi tiết 7 bảng CSDL (Bảng 3.13–3.20, đặt thẳng trong 3.6.2 thay vì phụ lục). Hình vẽ bằng `cong_cu/ve_hinh_chuong3.py`, lưu ở `anh/chuong3/`. Báo cáo 54 trang.
+- [x] Người dùng duyệt Chương 3 (16/12/2026).
+- [x] Chương 4 Cài đặt chương trình (16/12/2026): triển khai, 16 hình giao diện chụp thật (web, app, quản trị), Bảng 4.1 kiểm thử tự động (backend 421/421, Flutter 284 đạt + 2 bỏ qua), Bảng 4.2 16 testcase. Báo cáo 72 trang.
+- [x] Sửa lỗi trang quản trị: thẻ “Cài đặt bot Telegram” và “Yêu cầu hỗ trợ” không chuyển trang (dashboard.js, admin.css); sửa test admin_login trong backend/test_notify_links.py.
+- [x] Người dùng duyệt Chương 4 (16/12/2026).
+- [x] Chương 5 Kết luận và kiến nghị (16/12/2026): 5.1.1 đã làm được, Bảng 5.1 đánh giá mức độ hoàn thành (9 mục tiêu, có minh chứng UC/Hình), 5.1.2 chưa làm được, 5.2 kiến nghị. Báo cáo 75 trang.
+- [x] Người dùng duyệt Chương 5.
+- [x] Tài liệu tham khảo: 19 nguồn kiểu IEEE sau Chương 5 (trang 60–62), trích dẫn [1]–[19] trong Chương 1–2; mọi nguồn đã mở kiểm tra ngày 16/12/2026. Sửa kèm: SHT31 ±0,2 °C (theo Sensirion), nút “Tắt cảnh báo 2 giờ” ở Chương 2–3.
+- [ ] Người dùng duyệt phần Tài liệu tham khảo.
+- [x] Bổ sung báo cáo theo slide `Thuyet_trinh_DATN_HeatWatch_LeDucTien.pptx` (16/12/2026, chỉ sửa báo cáo, giữ nguyên slide): đăng nhập Google (1.3, UC-02, 4.4.1); giờ khởi hành, chia đoạn ≤2 km/5 phút, công thức S = 0,60·E + 0,25·t + 0,15·d (UC-05); câu gọi “Xin chào trợ lý”, tự đóng sau 6 giây (UC-06, 4.4.4); nguồn 12 V hạ áp (4.2); 279.660 giờ tiền huấn luyện, 1.080 giờ tinh chỉnh (2.6); mục 4.7 Đánh giá mô hình (Bảng 4.3, 4.4); kiến nghị thêm gió, bức xạ mặt trời. Báo cáo 82 trang.
+- [x] Thêm ảnh minh chứng vào slide theo góp ý của thầy (16/12/2026): bản mới `bao_ve_do_an/Thuyet_trinh_DATN_HeatWatch_LeDucTien_co_anh.pptx`, 20 slide (file gốc trong Downloads giữ nguyên), dựng bằng `cong_cu/chen_anh.py`. Slide 2 bảng chỉ số nóng bức Rothfusz (`cong_cu/ve_bang_hi.py`); slide 6 ảnh Lịch sử số đo trong /admin; thêm slide dự báo so với thực tế, slide trợ lý trả lời bằng số đo thật, slide giao diện app, slide trang quản trị; slide cảnh báo thêm ảnh vỏ trạm, nhật ký cảnh báo, liên kết Telegram. Đã sửa số cũ: kiểm thử máy chủ 421/421 (18 bộ), Flutter 284 đạt; “theo NOAA” → “dựa trên NOAA”.
+- [ ] Slide “Kết quả đạt được” vẫn ghi “Gói cài Android 116,6 MB, đã cài và chạy trên điện thoại thật” chưa kiểm chứng (APK hiện ≈ 115,6 MiB; tiến độ ghi chưa cài lên điện thoại): người dùng xác nhận hoặc sửa.
+- [ ] Chưa có ảnh chụp tin nhắn cảnh báo thật từ bot Telegram: người dùng chụp trên điện thoại để chèn vào slide cảnh báo và mục 2.10.
+- [ ] Quyết định ngưỡng cảnh báo: hệ thống dùng Nguy hiểm từ 41 °C, Cực kỳ nguy hiểm từ 54 °C; NWS hiện hành là 103 °F (≈39,4 °C) và 125 °F (≈51,7 °C) (weather.gov/ama/heatindex). Giữ nguyên (báo cáo đã ghi rõ chênh lệch) hay đổi `backend/heat_levels.py`, app, test và báo cáo sang mốc NWS.
+- [x] Trang quản trị › Người dùng đã sửa ngày 17/12/2026 (bỏ Zalo, hiện tài khoản email). Hình 4.13 trong báo cáo vẫn là ảnh cũ: người dùng chọn giữ nguyên báo cáo.
+- [x] Chụp lại ảnh giao diện app/web cho Chương 4 (đã chụp mới ngày 16/12/2026 vào `bao_ve_do_an/anh/chuong4/`; ảnh cũ chụp ngày 09/12/2026, màn Thời tiết còn dòng cũ "Thời tiết hiện tại từ Open-Meteo" (backend nay chỉ dùng số đo trạm).
+- [ ] Người dùng dán bản scan Quyết định giao đề tài (văn bản của Trường có số, dấu) vào trang chờ; điền ngày tuần ở Phiếu theo dõi tiến độ và ngày ký ở Lời cam đoan; xin GVHD ký 2 phiếu.
+
+### Xác thực Email, màn hình Đăng nhập/Đăng ký riêng cho App & chỉ giữ Telegram (14/12/2026)
+
+- [x] **Màn hình Đăng nhập (`LoginPage`) và Đăng ký (`RegisterPage`) riêng biệt chỉ cho app Flutter** (`lib/screens/auth_screens.dart`), giữ nguyên bản web Flask (`127.0.0.1:5000/` và `/admin`).
+- [x] **Đăng ký (`RegisterPage`):** Họ tên, Email, Mật khẩu, Nhập lại mật khẩu, tick đồng ý điều khoản; kiểm tra hợp lệ ngay khi nhập (email, mật khẩu ≥ 8 ký tự, khớp mật khẩu), nút con mắt ẩn/hiện mật khẩu, dấu tích xanh lá (`✓`) khi điền đúng; gửi email xác minh qua Gmail SMTP (`SMTP_USER`/`SMTP_PASSWORD` trong `backend/.env`), lưu user với `uid` và luôn ép `role = "user"` ở server (`backend/accounts.py`); đăng ký xong tự chuyển sang màn Đăng nhập.
+- [x] **Đăng nhập (`LoginPage`):** Email + Mật khẩu (có dấu tích xanh khi hợp lệ, nút con mắt), chống bấm đúp khi đang xử lý, **Quên mật khẩu?** gửi liên kết đặt lại mật khẩu về email (`/api/account/reset-page`), nút **Đăng nhập bằng Google** (chờ cấu hình `GOOGLE_CLIENT_ID` trong `backend/.env`).
+- [x] **Xác minh email & giữ phiên bền vững:** tự làm mới trạng thái tài khoản khi quay lại app (`AppLifecycleState.resumed`) và có nút **Kiểm tra** / **Gửi lại** trong **Cài đặt → Tài khoản**; khi email đã xác minh hiển thị dấu tích xanh **Đã xác minh**. Lưu phiên vào `FlutterSecureStorage` + `SharedPreferences` (`lib/services/account_session.dart`) để tắt app / tải lại trang không mất đăng nhập, chỉ thoát khi bấm **Đăng xuất**.
+- [x] **Chỉ giữ cảnh báo qua Telegram, dọn giao diện Cài đặt:** gỡ toàn bộ nhãn/cấu hình cảnh báo Zalo (`lib/l10n/app_strings.dart`, `backend/.env`), xóa mục **Cần hỗ trợ** và ẩn mục **Kết nối máy chủ / Địa chỉ máy chủ** khỏi người dùng (`lib/widgets/settings_panel.dart`).
+- [x] **Kiểm thử:** Backend `test_accounts.py` đạt **45/45 PASS** (gồm `EmailAuthTests`); Flutter `check_flutter.ps1 -Task test` đạt **270/270 PASS** (2 bỏ qua, 0 fail); đã build web (`check_flutter.ps1 -Task web`) và kiểm thử luồng thật từ đầu đến cuối trên Chrome (`http://localhost:8080/`).
+- [ ] **Đăng nhập Google thật:** cần điền `GOOGLE_CLIENT_ID` từ Google Cloud Console vào `backend/.env` và tích hợp `google_sign_in` SDK trong Flutter nếu muốn đăng nhập bằng tài khoản Google thật.
+- [ ] **Thử trên điện thoại Android thật:** máy hiện chưa kết nối thiết bị qua `adb`; cần chép `app-release.apk` sang điện thoại để thử xác minh email từ Gmail thật, thông báo nền, dẫn đường GPS thật và micro giọng nói thật.
+
+### Trợ lý nói chuyện tự nhiên với Gemini (13/12/2026, chưa commit)
+
+- [x] Câu chào mở đầu theo giờ do app tự sinh (không gọi API): "Chào buổi tối! Mình là trợ lý AI HeatWatch. Hôm nay bạn cần mình giúp gì nào?".
+- [x] Lời dặn Gemini thêm luật giọng nói: xưng mình/bạn, 1–2 câu, chào không kể tính năng, không chào lại, cảm ơn/tạm biệt, không emoji/markdown, không bịa số, câu ngoài chủ đề kéo về thời tiết/sức khỏe. Bộ luật dự phòng nói cùng giọng.
+- [x] 9 cặp hội thoại mẫu trong mảng riêng `CHAT_EXAMPLES` (`backend/assistant_examples.py`), gửi thành các lượt chat trước câu thật.
+- [x] Phiên chat: app tạo mã phiên một lần cho mỗi cuộc trò chuyện, máy chủ giữ 10 lượt gần nhất và gửi lại cho Gemini (nhớ ngữ cảnh). `temperature` 0.8 (`GEMINI_TEMPERATURE`).
+- [x] Hỏi thời tiết/nóng/mưa/bụi: máy chủ ghép số đo trạm gần nhất (thật trước, bụi kèm "chưa hiệu chuẩn") vào câu gửi Gemini.
+- [x] Test: backend 433 đạt (thêm 16 test trong `backend/test_gemini_assistant.py`); Flutter đạt, analyze sạch. Thử thật bằng khóa Gemini: 9 câu liên tiếp trong một phiên.
+- [ ] Phiên chat nằm trong bộ nhớ máy chủ: khởi động lại Flask thì mất (phiên mới tự lấy lại lịch sử app gửi kèm).
+- [ ] Thử bằng giọng nói thật trên điện thoại (build lại APK).
+
+### Tài khoản người dùng cho Telegram/Zalo (12/12/2026, commit `b6986f1`)
 
 - [x] Không đăng nhập vẫn dùng mọi thứ; **chỉ nhận cảnh báo qua Telegram/Zalo cần tài khoản**. Đăng ký bằng số điện thoại (chuẩn hóa 0xxxxxxxxx / +84 / 84, có dấu cách, chấm) + mật khẩu ≥ 8 ký tự (hash werkzeug). Đăng nhập, đăng xuất, đổi mật khẩu, xóa tài khoản (xóa luôn kết nối). Token Bearer 30 ngày, lưu `flutter_secure_storage`; đổi mật khẩu / xóa / admin đặt lại thì mọi phiên cũ hết hiệu lực. (`backend/accounts.py`, `lib/services/account_session.dart`, `lib/widgets/account_sheet.dart`)
 - [x] Bảng mới `user_accounts`, `user_sessions`, `user_notify_links` tự tạo khi khởi động. Bảng cũ `app_users`, `app_sessions` để nguyên (người dùng chọn "tạo bảng mới").
@@ -246,6 +303,10 @@ Chi tiết trong [docs_archive/BAO_CAO_KIEM_THU_LUONG.md](docs_archive/BAO_CAO_K
 ### Hồ sơ bảo vệ đồ án (`bao_ve_do_an/`)
 - [x] Số liệu đánh giá tính lại trên đúng tập test Phú Hòa (`cong_cu/danh_gia_lai.py` → `ket_qua_danh_gia.json`), khớp bảng trong đề bài; biểu đồ matplotlib (`bieu_do/`), công thức (`cong_thuc/`), ảnh chụp thật Web/Admin/App (`anh/`).
 - [x] `Bao_Cao_Bao_Ve_Do_An.pptx` 29 slide (có ghi chú lời nói từng slide), dựng bằng `cong_cu/tao_slide.js`; đã xuất PDF và ảnh từng slide (`xem_truoc_slide/`), kiểm tra tràn chữ bằng PowerPoint (`cong_cu/kiem_tra_tran_chu.ps1`: 0 lỗi), 09/12/2026.
+- [x] Soát lại 29 slide với mã nguồn ngày 15/12/2026 và sửa thẳng trong PPTX (bản chỉnh tay lúc 06:35 không có trong `tao_slide.js`, nên **không chạy lại `tao_slide.js`** kẻo mất chỉnh sửa): số bản ghi MySQL (140.019 / ESP32_01 24.366, 94 giờ, dài nhất 35 giờ liên tục, 21/152 cửa sổ), số test (419 backend / 19 bộ, 274 Flutter + 2 bỏ qua, tổng 693), 82 câu mẫu trợ lý (đánh giá 12/12 có 78), ghi chú lời nói bỏ Zalo, tài khoản bằng email, MySQL 7 bảng. Kiểm tra tràn chữ 0 lỗi, đã xuất lại PDF và ảnh `xem_truoc_slide/`.
+- [x] **Test đang hỏng (15/12):** backend 36/419 (chủ yếu `test_notify_links`, `test_accounts` luồng mã OTP Telegram, 3 test `ensure_schema` trong `test_app`, `test_support`; 2 test do `backend/.env` đặt `DUST_CALIBRATED=1`), Flutter 5/276 (`notify_test.dart` 4, `voice_assistant_test.dart` 1). Slide 26 chỉ ghi số test, chưa ghi "đạt": sửa xong test trước khi bảo vệ. → Đã hết (17/12/2026): backend 432/432 đạt (thêm `test_support`, `test_app_updates`, `test_live_transcription` vào lệnh test trong CLAUDE.md), Flutter 285 đạt, 2 bỏ qua.
+- [ ] `backend/.env` đặt `DUST_CALIBRATED=1` trong khi slide 8, 9, 25, 28 nói cảm biến bụi chưa hiệu chuẩn, không gửi cảnh báo bụi: người dùng chọn đổi `.env` về 0 hay sửa slide.
+- [ ] Slide 26/28 ghi "đã nạp firmware NOAA, cài APK lên máy Xiaomi" (chỉnh tay): người dùng xác nhận, vì các mục build/cài APK ở trên vẫn ghi chưa làm.
 - [ ] `Loi_Thuyet_Trinh_Bao_Ve_Do_An.docx`: lời thuyết trình đủ 29 slide.
 - [ ] `Cau_Hoi_Phan_Bien_Bao_Ve.docx`: ít nhất 45 câu hỏi phản biện kèm đáp án.
 - [ ] `Phan_Tich_Ket_Qua_LSTM.md`: phân tích Pre-train / Fine-tune / Persistence theo từng mốc.
@@ -265,8 +326,18 @@ Chi tiết trong [docs_archive/BAO_CAO_KIEM_THU_LUONG.md](docs_archive/BAO_CAO_K
 - [x] Sửa lỗi `flutter test` bị crash: cache `.dart_tool/hooks_runner/objective_c` còn ghi ổ `W:\` cũ. Đã chuyển cache ra chỗ khác; test chạy lại được qua `tool/check_flutter.ps1`.
 - [x] ~~16/49 test Flutter đang hỏng từ trước~~ Đã sửa: 05/12 chạy 50 đạt, 2 bỏ qua; `flutter analyze` sạch. Ghi chú cũ: (bản commit `f95674b` cũng hỏng đúng 16 test này). Test được viết theo giao diện cũ nên tìm chữ, nút hoặc thứ tự gọi API không còn nữa. Cần sửa lại test theo giao diện hiện tại. Các file: `test/widget_test.dart`, `theme_l10n_test.dart`, `weather_widget_test.dart`.
 - [ ] Bảng `app_users`, `app_sessions` và cột `birth_year` vẫn còn trong MySQL dù code không dùng nữa. Phải hỏi người dùng trước khi xóa.
-- [ ] Biến `SMTP_*` và `APP_ADMIN_*` trong `backend/.env` không còn dùng, có thể xóa. Người dùng tự xóa.
+- [ ] Biến `APP_ADMIN_*` trong `backend/.env` không còn dùng, có thể xóa (người dùng tự xóa). **Giữ `SMTP_*`**: từ 14/12 dùng để gửi email xác minh và đặt lại mật khẩu (`backend/accounts.py`).
 - [x] Đã commit các thay đổi ngày 05/12/2026 (`643e1ed`).
+
+### Trợ lý dùng Gemini (12/12/2026, chưa commit)
+- [x] Trợ lý dùng **Gemini** (gói miễn phí) làm mô hình mặc định khi có `GEMINI_API_KEY`; Claude giữ làm lựa chọn; không khóa thì bộ luật. Cùng lời dặn, câu mẫu, schema và `_enforce`: nghiệp vụ, quyền hạn y nguyên; không gửi dữ liệu tài khoản. 11 test mới (`backend/test_gemini_assistant.py`).
+- [x] `tool/eval_assistant.py` đo tỉ lệ đúng trên 284 câu; bộ luật riêng 284/284.
+- [x] Đã điền đúng `GEMINI_API_KEY` vào `backend/.env` (sửa dòng bị dán nhầm 441 ký tự), chạy toàn bộ **410/410 test backend PASS** (có `piper-tts`, không gọi mạng thật) và chạy đánh giá thật `python tool/eval_assistant.py --model gemini-3.5-flash-lite`: **253/284 = 89,1 %** đúng (**78/78 = 100 %** trên toàn bộ câu mẫu nghiệp vụ; 31/33 giờ khởi hành; 6/6 quá 5 giờ; 136/165 câu tự do; 249 câu do Gemini trả lời, 35 câu do bộ luật, 8 lần 429 tự chờ thử lại, 0 lỗi khác).
+- [x] Đã cập nhật lại toàn bộ 29 slide `bao_ve_do_an/Bao_Cao_Bao_Ve_Do_An.pptx` (+ PDF & ảnh xem trước) khớp với code mới (Gemini API, bỏ Open-Meteo/tránh mưa, thang 5 mức NOAA, tài khoản SĐT Telegram/Zalo, 410+272 test).
+- [x] **Kiểm thử trực tiếp trên Chrome (`http://localhost:8080`) & vá triệt để 9 lỗi ẩn của trợ lý Gemini (12/12/2026):**
+  - Chặn chuỗi mã hóa HTML entity rác từ Gemini (`&#...;` / `\ufffd`) và bổ sung quy tắc UTF-8 thuần; sửa từ chối nhầm lệnh Cài đặt (`"đổi sang giao diện sáng"`, `"đổi địa chỉ máy chủ"`), chống nhảy sang tiếng Anh khi gõ thiếu ký tự đầu tiếng Việt, xóa slot thừa khi nơi đi trùng nơi đến, bỏ qua gọi Gemini cho chuỗi chỉ ký hiệu/emoji (`"..."`, `"🔥🔥🔥"`). (`backend/voice_assistant.py`, `backend/assistant_examples.py`, 5 test mới trong `backend/test_gemini_assistant.py` → **415/415 test backend PASS**).
+  - Khóa `maxLength: 300` ô nhập lệnh và gỡ câu lỗi khỏi `context.history`; dịch chuẩn thông báo thiếu trạm đo sang tiếng Anh (`problemInEnglish`); xóa `awaiting: "confirm_nav"` khi bấm `"Xóa tuyến"`; ưu tiên `/api/tts` cho cả tiếng Việt & tiếng Anh trên Web (hết lỗi `SpeechSynthesisErrorEvent` và hết lặp TTS khi mở banner lúc đang nói); bỏ chữ lặp `"Trạm Trạm 01"` và đồng bộ làm tròn phút ETA tuyến đường. (`lib/models/assistant.dart`, `lib/l10n/app_strings.dart`, `lib/widgets/voice_assistant.dart`, `lib/screens/dashboard_screen.dart`, `lib/services/voice_io.dart`, `lib/widgets/rain_route_panel.dart`, 5 test mới trong `test/voice_assistant_test.dart` → **277/277 test Flutter PASS**, `flutter analyze` sạch, build lại `build/web` và kiểm chứng lại trên Chrome đạt **9/9 PASS**).
+- [ ] Build lại APK Android nếu muốn đưa các bản vá trợ lý mới nhất lên điện thoại; chạy thêm `--model gemini-3.8-flash` nếu muốn so sánh và chụp lại ảnh màn hình App/Web mới (thay các ảnh cũ 09/12 còn dòng Open-Meteo trong slide).
 
 ## Thứ tự ưu tiên đề xuất
 0. (11/12) Xem lại thay đổi Nhóm 1 + Nhóm 2 rồi commit; khởi động lại Flask, Ctrl+F5; nạp firmware mới (thang NOAA); build lại APK.

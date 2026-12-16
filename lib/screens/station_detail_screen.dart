@@ -29,7 +29,7 @@ class _StationDetailScreenState extends State<StationDetailScreen>
   late Station _station;
   List<Reading> _history = [];
   Forecast? _forecast;
-  String? _historyError, _forecastError, _currentError;
+  String? _historyError, _forecastError, _forecastErrorCode, _currentError;
   bool _loading = true, _busy = false, _active = true;
   int _hours = 24, _revision = 0;
   int _selectedForecastIndex = 0;
@@ -100,8 +100,12 @@ class _StationDetailScreenState extends State<StationDetailScreen>
       if (results[2] is Forecast) {
         _forecast = results[2] as Forecast;
         _forecastError = null;
+        _forecastErrorCode = null;
       } else {
         _forecastError = '${results[2]}';
+        _forecastErrorCode = results[2] is ApiException
+            ? (results[2] as ApiException).code
+            : null;
         _forecast = null;
       }
       _loading = false;
@@ -250,7 +254,10 @@ class _StationDetailScreenState extends State<StationDetailScreen>
                               else if (_forecastError != null)
                                 MessageCard(
                                   title: s.forecastUnavailableTitle,
-                                  message: _forecastError!,
+                                  message: s.forecastErrorText(
+                                    _forecastErrorCode,
+                                    _forecastError!,
+                                  ),
                                   onRetry: _load,
                                 )
                               else if (_forecast == null ||

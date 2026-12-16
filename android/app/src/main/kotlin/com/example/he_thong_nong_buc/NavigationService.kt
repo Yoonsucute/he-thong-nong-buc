@@ -32,9 +32,13 @@ class NavigationService : Service() {
         const val NOTIFICATION_ID = 3802
         const val EXTRA_TITLE = "title"
         const val EXTRA_TEXT = "text"
+        const val EXTRA_PROGRESS = "progress"
+        const val EXTRA_STOP_LABEL = "stopLabel"
+        const val ACTION_STOP = "com.example.he_thong_nong_buc.STOP_NAVIGATION"
 
         /** Nhận từng tọa độ (luồng chính); MainActivity chuyển tiếp sang Dart. */
         @Volatile var listener: ((Location) -> Unit)? = null
+        @Volatile var onStopRequested: (() -> Unit)? = null
         @Volatile var instance: NavigationService? = null
     }
 
@@ -55,9 +59,16 @@ class NavigationService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            onStopRequested?.invoke()
+            stopSelf()
+            return START_NOT_STICKY
+        }
         val notification = build(
             intent?.getStringExtra(EXTRA_TITLE) ?: "HeatWatch",
             intent?.getStringExtra(EXTRA_TEXT) ?: "",
+            intent?.getIntExtra(EXTRA_PROGRESS, 0) ?: 0,
+            intent?.getStringExtra(EXTRA_STOP_LABEL) ?: "THOÁT DẪN ĐƯỜNG",
         )
         try {
             if (Build.VERSION.SDK_INT >= 29) {
@@ -88,9 +99,12 @@ class NavigationService : Service() {
         }
     }
 
-    /** Cập nhật dòng chữ trên thông báo (chỗ rẽ tiếp theo, quãng đường còn lại). */
-    fun update(title: String, text: String) {
-        getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, build(title, text))
+    /** Cập nhật dòng chữ và thanh tiến độ trên thông báo dẫn đường. */
+    fun update(title: String, text: String, progress: Int = 0, stopLabel: String = "THOÁT DẪN ĐƯỜNG") {
+        getSystemService(NotificationManager::class.java)?.notify(
+            NOTIFICATION_ID,
+            build(title, text, progress, stopLabel),
+        )
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -106,13 +120,14 @@ class NavigationService : Service() {
         super.onDestroy()
     }
 
-    private fun build(title: String, text: String): Notification {
+    private fun build(title: String, text: String, progress: Int, stopLabel: String): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26 && manager?.getNotificationChannel(CHANNEL_ID) == null) {
             manager?.createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "Dẫn đường", NotificationManager.IMPORTANCE_LOW).apply {
                     description = "Hiện khi HeatWatch đang dẫn đường"
                     setShowBadge(false)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 },
             )
         }
@@ -121,16 +136,26 @@ class NavigationService : Service() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val stopIntent = Intent(this, NavigationService::class.java).setAction(ACTION_STOP)
+        val stopPending = PendingIntent.getService(
+            this, 1, stopIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL_ID)
         else @Suppress("DEPRECATION") Notification.Builder(this)
+        val clamped = progress.coerceIn(0, 100)
+        @Suppress("DEPRECATION")
         return builder
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
+            .setProgress(100, clamped, false)
             .setContentIntent(open)
+            .addAction(0, stopLabel, stopPending)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setCategory(Notification.CATEGORY_NAVIGATION)
             .build()
     }

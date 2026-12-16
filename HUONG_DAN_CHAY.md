@@ -114,7 +114,8 @@ Sau khi tìm đường, trợ lý hỏi "Bạn muốn bắt đầu dẫn đườ
 - Nói xong thì ngừng khoảng 3 giây, hoặc bấm nút dừng. App đọc câu trả lời bằng giọng tiếng Việt.
 - Trên máy tính, dùng Chrome hoặc Edge và cho phép trang dùng micro. Trình duyệt không nhận được giọng nói thì gõ lệnh vào ô bên dưới nút mic.
 - Địa điểm được tìm bằng OpenStreetMap. Tên nó không biết (ví dụ "Đại học Thủ Dầu Một") sẽ báo không tìm thấy; nói tên phổ biến hơn hoặc thêm tỉnh/thành.
-- **Hiểu câu nói tự do bằng AI (tùy chọn):** đặt `ANTHROPIC_API_KEY` trong `backend/.env` (lấy khóa ở console.anthropic.com), hoặc chạy `ant auth login` rồi đặt `ASSISTANT_AI=1`. Sau đó khởi động lại Flask. Khi đó trợ lý dùng Claude để hiểu câu nói thoải mái hơn và trả lời câu hỏi về số đo. Không có khóa, máy chủ dùng bộ hiểu lệnh tiếng Việt có sẵn cho các câu như bảng trên. Muốn nhanh và rẻ hơn thì đặt `ASSISTANT_MODEL=claude-haiku-5-5`.
+- **Hiểu câu nói tự do bằng Gemini (miễn phí, khuyên dùng):** vào https://aistudio.google.com, đăng nhập Google, bấm **Get API key** → **Create API key**. Mở `backend/.env`, điền `GEMINI_API_KEY=<khóa vừa tạo>` (không dán khóa vào chat hay gửi cho ai), lưu, khởi động lại Flask. Kiểm tra: mở `http://127.0.0.1:5000/api/assistant/status`, thấy `"provider": "gemini"` là được. Đo độ chính xác: `python tool/eval_assistant.py` (thêm `--model gemini-3.8-flash` để so). Hạn mức gói miễn phí xem trong AI Studio (mục Usage / Rate limit); hết hạn mức thì trợ lý tự dùng bộ luật.
+- **Hoặc dùng Claude (trả phí):** đặt `ANTHROPIC_API_KEY` trong `backend/.env` (lấy khóa ở console.anthropic.com), hoặc chạy `ant auth login` rồi đặt `ASSISTANT_AI=1`. Sau đó khởi động lại Flask. Khi đó trợ lý dùng Claude để hiểu câu nói thoải mái hơn và trả lời câu hỏi về số đo. Không có khóa, máy chủ dùng bộ hiểu lệnh tiếng Việt có sẵn cho các câu như bảng trên. Muốn nhanh và rẻ hơn thì đặt `ASSISTANT_MODEL=claude-haiku-5-5`.
 
 ### Nhận cảnh báo qua Zalo / Telegram
 

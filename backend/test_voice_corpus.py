@@ -854,5 +854,21 @@ class VoiceCorpusTests(unittest.TestCase):
             self.assertLessEqual(len(va.parse_rules(text)["reply"]), 220, text)
 
 
+# Bộ test không bao giờ gọi mô hình thật, kể cả khi backend/.env đã có GEMINI_API_KEY.
+_no_real_ai = None
+
+
+def setUpModule():
+    global _no_real_ai
+    import os as _os
+    from unittest.mock import patch as _patch
+    _no_real_ai = _patch.dict(_os.environ, {"GEMINI_API_KEY": ""})
+    _no_real_ai.start()
+
+
+def tearDownModule():
+    _no_real_ai.stop()
+
+
 if __name__ == "__main__":
     unittest.main()

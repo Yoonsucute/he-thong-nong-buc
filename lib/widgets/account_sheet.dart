@@ -1,26 +1,28 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/app_strings.dart';
+import '../screens/auth_screens.dart';
 import '../services/account_session.dart';
 import '../services/api_service.dart';
 
 enum _Mode { login, register, forgot, reset, changeRequired }
 
-/// Màn đăng nhập / đăng ký / quên mật khẩu. Trả về true khi đã đăng nhập xong
-/// (kể cả đã đổi mật khẩu tạm), để nơi gọi làm tiếp bước kết nối Zalo/Telegram.
+/// Mở trang Đăng nhập hoặc trang Đăng ký riêng. Trả về true khi đã đăng nhập
+/// xong (kể cả đã đổi mật khẩu tạm), để nơi gọi làm tiếp bước kết nối Telegram.
 Future<bool> showAccountSheet(
   BuildContext context, {
   required ApiService api,
   required AccountSession session,
   bool register = false,
 }) async {
-  final done = await showModalBottomSheet<bool>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    showDragHandle: true,
-    builder: (_) =>
-        AccountForm(api: api, session: session, startWithRegister: register),
+  final done = await Navigator.of(context).push<bool>(
+    MaterialPageRoute<bool>(
+      builder: (_) => _AuthRouteHost(
+        api: api,
+        session: session,
+        startWithRegister: register,
+      ),
+    ),
   );
   // Đăng nhập bằng mật khẩu tạm mà đóng màn khi chưa đổi: không giữ phiên
   // (máy chủ cũng không cho dùng phiên đó cho việc gì).
@@ -28,6 +30,46 @@ Future<bool> showAccountSheet(
     await session.signOut(api);
   }
   return (done ?? false) && session.signedIn;
+}
+
+class _AuthRouteHost extends StatefulWidget {
+  const _AuthRouteHost({
+    required this.api,
+    required this.session,
+    required this.startWithRegister,
+  });
+
+  final ApiService api;
+  final AccountSession session;
+  final bool startWithRegister;
+
+  @override
+  State<_AuthRouteHost> createState() => _AuthRouteHostState();
+}
+
+class _AuthRouteHostState extends State<_AuthRouteHost> {
+  late bool _register = widget.startWithRegister;
+  String _prefillEmail = '';
+
+  @override
+  Widget build(BuildContext context) {
+    if (_register) {
+      return RegisterPage(
+        api: widget.api,
+        session: widget.session,
+        onSwitchToLogin: ([String email = '']) => setState(() {
+          if (email.isNotEmpty) _prefillEmail = email;
+          _register = false;
+        }),
+      );
+    }
+    return LoginPage(
+      api: widget.api,
+      session: widget.session,
+      initialEmail: _prefillEmail,
+      onSwitchToRegister: () => setState(() => _register = true),
+    );
+  }
 }
 
 class AccountForm extends StatefulWidget {
@@ -64,14 +106,17 @@ class _AccountFormState extends State<AccountForm> {
     super.dispose();
   }
 
-  void _switch(_Mode mode) => setState(() {
-    _mode = mode;
-    _error = null;
-    if (mode != _Mode.login) _message = null;
-    _password.clear();
-    _confirm.clear();
-    _code.clear();
-  });
+  void _switch(_Mode mode) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _mode = mode;
+      _error = null;
+      _message = null;
+      _password.clear();
+      _confirm.clear();
+      _code.clear();
+    });
+  }
 
   /// Kiểm tra nhanh trên máy; máy chủ vẫn kiểm tra lại (số điện thoại...).
   String? _checkNew(AppStrings s) {
@@ -212,7 +257,10 @@ class _AccountFormState extends State<AccountForm> {
                   controller: _code,
                   keyboardType: TextInputType.number,
                   maxLength: 6,
-                  decoration: InputDecoration(labelText: s.accountCode),
+                  decoration: InputDecoration(
+                    labelText: s.accountCode,
+                    counterText: '',
+                  ),
                 ),
               ],
               if (_mode != _Mode.forgot) ...[
@@ -488,9 +536,81 @@ class AccountCard extends StatelessWidget {
               ),
             ] else ...[
               Text(
-                s.accountSignedInAs(user?.phoneMasked ?? '…'),
+                user?.displayName.isNotEmpty == true
+                    ? 'Đã đăng nhập · ${user!.displayName}'
+                    : s.accountSignedInAs(user?.phoneMasked ?? '…'),
                 key: const ValueKey('account-phone-masked'),
               ),
+              if (user != null &&
+                  user.email.isNotEmpty &&
+                  user.displayName != user.email) ...[
+                const SizedBox(height: 2),
+                Text(
+                  user.email,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+              if (user != null && user.email.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                if (user.emailVerified)
+                  const Row(
+                    key: ValueKey('account-email-verified'),
+                    children: [
+                      Icon(
+                        Icons.check_circle_rounded,
+                        size: 18,
+                        color: Colors.green,
+                      ),
+                      SizedBox(width: 6),
+                      Text(
+                        'Đã xác minh',
+                        style: TextStyle(
+                          color: Colors.green,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  )
+                else
+                  Row(
+                    key: const ValueKey('account-email-unverified'),
+                    children: [
+                      Icon(
+                        Icons.mark_email_unread_outlined,
+                        size: 16,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      const Expanded(
+                        child: Text(
+                          'Email chưa xác minh',
+                          style: TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                      TextButton(
+                        key: const ValueKey('account-check-verified'),
+                        onPressed: () => session.refresh(api),
+                        child: const Text('Kiểm tra'),
+                      ),
+                      TextButton(
+                        onPressed: () async {
+                          final token = session.token;
+                          if (token == null) return;
+                          try {
+                            final msg = await api.resendVerification(token);
+                            if (context.mounted) _say(context, msg);
+                          } catch (e) {
+                            if (context.mounted) {
+                              _say(context, s.accountProblem(e));
+                            }
+                          }
+                        },
+                        child: const Text('Gửi lại'),
+                      ),
+                    ],
+                  ),
+              ],
               const SizedBox(height: 10),
               Wrap(
                 spacing: 10,
@@ -501,13 +621,14 @@ class AccountCard extends StatelessWidget {
                     onPressed: () => _changePassword(context),
                     child: Text(s.accountChangePassword),
                   ),
-                  OutlinedButton(
+                  FilledButton.tonalIcon(
                     key: const ValueKey('account-logout'),
                     onPressed: () async {
                       await session.signOut(api);
                       if (context.mounted) _say(context, s.accountSignedOut);
                     },
-                    child: Text(s.accountLogout),
+                    icon: const Icon(Icons.logout_rounded, size: 18),
+                    label: Text(s.accountLogout),
                   ),
                   TextButton(
                     key: const ValueKey('account-delete'),

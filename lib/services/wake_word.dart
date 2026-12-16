@@ -34,8 +34,9 @@ const _name =
 /// trợ lý", "trợ lý ơi", "alo trợ lý", "hey assistant" (vẫn nhận khi nói
 /// thêm "AI").
 final _wake = RegExp(
-  '^(.*?\\b)?(xin chao|xin trao|sin chao|chao|hey|hay|hei|he|hi|hello|ok|okay|alo|a lo|e)\\s+$_name\\b(\\s+oi\\b)?'
-  '|^(.*?\\b)?$_name\\s+oi\\b',
+  r'^(?:(?:o|uh|um|a|alo)\s+)*'
+  '(?:(xin chao|xin trao|sin chao|chao|hey|hay|hei|he|hi|hello|ok|okay|alo|a lo|e)\\s+$_name\\b(\\s+oi\\b)?'
+  '|$_name\\s+oi\\b)',
 );
 
 /// Câu nghe được có phải câu gọi trợ lý không. Phải thì trả về phần nói sau
@@ -63,6 +64,11 @@ String? matchWakePhrase(String heard) {
       .replaceFirst(RegExp(r'^[,.!?…\s]+'), '')
       .trim();
 }
+
+final _liveWake = RegExp(r'^xin chao tro (ly|li)\b');
+
+/// Gemini Live trên Android chỉ mở trợ lý theo câu gọi được công bố.
+bool isLiveWakePhrase(String heard) => _liveWake.hasMatch(_plain(heard));
 
 /// Bật/tắt câu gọi "Xin chào trợ lý AI" (mặc định bật), lưu trên máy.
 class WakeWordPrefs {
@@ -163,10 +169,8 @@ class WakeWordListener {
     _generation++;
     _endPause();
     final turn = _turn;
+    if (turn != null && !turn.isCompleted) turn.complete();
     await voice.stopListening();
-    if (turn != null && !turn.isCompleted) {
-      await turn.future.timeout(const Duration(seconds: 1), onTimeout: () {});
-    }
   }
 
   /// Dừng hẳn khi màn hình đóng: không chờ lượt đang nghe.
@@ -174,6 +178,8 @@ class WakeWordListener {
     _running = false;
     _generation++;
     _endPause();
+    final turn = _turn;
+    if (turn != null && !turn.isCompleted) turn.complete();
     unawaited(voice.stopListening());
     state.dispose();
   }
@@ -200,19 +206,77 @@ class WakeWordListener {
       final turn = _turn = Completer<void>();
       String? heard;
       var failed = false;
-      final started = await voice.listen(
-        onWords: (words, done) {
-          if (!done || turn.isCompleted) return;
-          heard = words;
-          turn.complete();
-        },
-        onError: (error) {
-          if (turn.isCompleted) return;
-          failed = true;
-          turn.complete();
-        },
-      );
+      var permBlocked = false;
+      Timer? interimWake;
+      final v = voice;
+      // Gemini Live (Android): chỉ đúng câu "Xin chào trợ lý" mới mở trợ lý;
+      // nói câu khác thì bỏ qua và nghe tiếp.
+      final liveOnly = v is DeviceVoiceIO && v.usesGeminiConversation;
+      bool isWake(String words) =>
+          liveOnly ? isLiveWakePhrase(words) : matchWakePhrase(words) != null;
+      final started = v is DeviceVoiceIO
+          ? await v.listen(
+              allowServerFallback: false,
+              wakePhraseMatches: v.usesGeminiConversation
+                  ? isLiveWakePhrase
+                  : (words) => matchWakePhrase(words) != null,
+              onWords: (words, done) {
+                if (turn.isCompleted) return;
+                if (done) {
+                  interimWake?.cancel();
+                  heard = words;
+                  turn.complete();
+                  return;
+                }
+                if (isWake(words)) {
+                  heard = words;
+                  interimWake?.cancel();
+                  interimWake = Timer(const Duration(milliseconds: 450), () {
+                    if (!turn.isCompleted) turn.complete();
+                  });
+                }
+              },
+              onError: (error) {
+                interimWake?.cancel();
+                if (turn.isCompleted) return;
+                failed = true;
+                permBlocked = RegExp(
+                  'permission|not-allowed|not_allowed|service-not-allowed|speech_unavailable|speech-unavailable|insufficient',
+                  caseSensitive: false,
+                ).hasMatch(error);
+                turn.complete();
+              },
+            )
+          : await v.listen(
+              onWords: (words, done) {
+                if (turn.isCompleted) return;
+                if (done) {
+                  interimWake?.cancel();
+                  heard = words;
+                  turn.complete();
+                  return;
+                }
+                if (isWake(words)) {
+                  heard = words;
+                  interimWake?.cancel();
+                  interimWake = Timer(const Duration(milliseconds: 450), () {
+                    if (!turn.isCompleted) turn.complete();
+                  });
+                }
+              },
+              onError: (error) {
+                interimWake?.cancel();
+                if (turn.isCompleted) return;
+                failed = true;
+                permBlocked = RegExp(
+                  'permission|not-allowed|not_allowed|service-not-allowed|speech_unavailable|speech-unavailable|insufficient',
+                  caseSensitive: false,
+                ).hasMatch(error);
+                turn.complete();
+              },
+            );
       if (!started) {
+        interimWake?.cancel();
         if (!turn.isCompleted) turn.complete();
         if (generation == _generation) {
           _running = false;
@@ -221,18 +285,28 @@ class WakeWordListener {
         return;
       }
       await turn.future;
+      interimWake?.cancel();
       if (!alive()) return;
       if (failed) {
-        // Mất mạng, micro bận…: nghỉ lâu dần rồi nghe lại, không bỏ hẳn.
         errors++;
+        if (permBlocked && errors >= 3) {
+          _running = false;
+          state.value = WakeListenState.blocked;
+          return;
+        }
+        // Mất mạng, micro bận…: nghỉ lâu dần rồi nghe lại, không bỏ hẳn.
         state.value = WakeListenState.retrying;
         await _wait(backoff[(errors - 1).clamp(0, backoff.length - 1)]);
         if (alive()) state.value = WakeListenState.listening;
         continue;
       }
       errors = 0;
-      final rest = heard == null ? null : matchWakePhrase(heard!);
+      final rest = heard == null || !isWake(heard!)
+          ? null
+          : (matchWakePhrase(heard!) ?? '');
       if (rest != null) {
+        await voice.stopListening();
+        if (!alive()) return;
         _running = false;
         state.value = WakeListenState.idle;
         onWake(rest);

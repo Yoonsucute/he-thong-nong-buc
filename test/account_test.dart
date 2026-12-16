@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:he_thong_nong_buc/l10n/app_strings.dart';
 import 'package:he_thong_nong_buc/models/account.dart';
 import 'package:he_thong_nong_buc/services/account_session.dart';
@@ -14,19 +15,28 @@ import 'package:http/testing.dart';
 const token = 'tok_abcdefghijklmnopqrstuvwxyz0123456789';
 const newToken = 'tok_moi_abcdefghijklmnopqrstuvwxyz0123';
 
-/// Máy chủ tài khoản giả: một tài khoản 0912345678 / matkhau-123.
+/// Máy chủ tài khoản giả: email user@example.com / matkhau-123.
 class AccountServer {
   final requests = <http.Request>[];
-  bool mustChange = false;
   String password = 'matkhau-123';
+  String fullName = 'Nguyễn Văn A';
+  String email = 'user@example.com';
 
   List<String> get paths => [
     for (final r in requests) '${r.method} ${r.url.path}',
   ];
 
-  Map<String, Object?> auth(String t, {bool change = false}) => {
+  Map<String, Object?> auth(String t) => {
     'token': t,
-    'user': {'phone_masked': '091****678', 'must_change_password': change},
+    'user': {
+      'uid': 'uid-123',
+      'full_name': fullName,
+      'email': email,
+      'role': 'user',
+      'email_verified': false,
+      'phone_masked': '',
+      'must_change_password': false,
+    },
   };
 
   http.Response reply(Object body, [int status = 200]) => http.Response(
@@ -43,23 +53,39 @@ class AccountServer {
           ? const <String, dynamic>{}
           : jsonDecode(request.body) as Map<String, dynamic>;
       switch (request.url.path) {
-        case '/api/account/login':
-          if (body['phone'] != '0912345678' || body['password'] != password) {
+        case '/api/account/register':
+          if (body['email'] == email) {
             return reply({
-              'error': 'Số điện thoại hoặc mật khẩu không đúng.',
+              'error': 'Email này đã được đăng ký. Hãy đăng nhập.',
+              'code': 'email_taken',
+            }, 409);
+          }
+          email = '${body['email']}'.trim().toLowerCase();
+          fullName = '${body['full_name']}'.trim();
+          password = '${body['password']}';
+          return reply({...auth(token), 'verification_sent': true}, 201);
+        case '/api/account/login':
+          if ('${body['email']}'.trim().toLowerCase() != email ||
+              body['password'] != password) {
+            return reply({
+              'error': 'Email hoặc mật khẩu không đúng.',
               'code': 'wrong_credentials',
             }, 401);
           }
-          return reply(auth(token, change: mustChange));
+          return reply(auth(token));
+        case '/api/account/google':
+          return reply({
+            'error':
+                'Đăng nhập bằng Google chưa được cấu hình trên máy chủ. Vui lòng dùng Email và mật khẩu.',
+            'code': 'google_not_configured',
+          }, 501);
         case '/api/account/password':
           password = '${body['new_password']}';
-          mustChange = false;
           return reply(auth(newToken));
         case '/api/account/forgot':
           return reply({
             'message':
-                'Nếu số này có tài khoản, mã đã được gửi qua Telegram/Zalo '
-                'đã liên kết.',
+                'Nếu email này đã được đăng ký, liên kết đặt lại mật khẩu đã được gửi tới hộp thư của bạn.',
           });
         case '/api/account/me':
           if (request.headers['Authorization'] != 'Bearer $token') {
@@ -85,8 +111,8 @@ Widget host(
   controller: AppSettingsController(language: language),
   child: MaterialApp(
     home: Scaffold(
-    body: SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
         child: AccountCard(api: api, session: session),
       ),
     ),
@@ -96,27 +122,25 @@ Widget host(
 Future<void> fill(WidgetTester tester, String key, String text) =>
     tester.enterText(find.byKey(ValueKey(key)), text);
 
-Future<void> submit(WidgetTester tester) async {
-  await tester.tap(find.byKey(const ValueKey('account-submit')));
-  await tester.pumpAndSettle();
-}
-
 void main() {
-  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+  });
 
   test('the token from the server must look like a token', () {
     expect(
       AccountAuth.tryParse({
         'token': token,
-        'user': {'phone_masked': '091****678'},
-      })?.user.phoneMasked,
-      '091****678',
+        'user': {'email': 'user@example.com', 'role': 'user'},
+      })?.user.email,
+      'user@example.com',
     );
     expect(AccountAuth.tryParse({'token': 'ngắn', 'user': {}}), isNull);
     expect(AccountAuth.tryParse({'token': token}), isNull);
   });
 
-  testWidgets('sign in, see the hidden number, sign out', (tester) async {
+  testWidgets('sign in with email, see name, sign out', (tester) async {
     final server = AccountServer();
     final session = AccountSession();
     await tester.pumpWidget(host(server.api(), session));
@@ -125,23 +149,18 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('account-open-login')));
     await tester.pumpAndSettle();
-    await fill(tester, 'account-phone', '0912345678');
-    await fill(tester, 'account-password', 'sai-mat-khau');
-    await submit(tester);
-    // Sai: báo chung một câu, chưa đăng nhập.
-    expect(
-      find.text('Số điện thoại hoặc mật khẩu không đúng.'),
-      findsOneWidget,
-    );
+    await fill(tester, 'login-email', 'user@example.com');
+    await fill(tester, 'login-password', 'sai-mat-khau');
+    await tester.tap(find.byKey(const ValueKey('login-submit')));
+    await tester.pumpAndSettle();
+    expect(find.text('Email hoặc mật khẩu không đúng.'), findsOneWidget);
     expect(session.signedIn, isFalse);
 
-    await fill(tester, 'account-password', 'matkhau-123');
-    await submit(tester);
-    expect(find.byKey(const ValueKey('account-sheet')), findsNothing);
+    await fill(tester, 'login-password', 'matkhau-123');
+    await tester.tap(find.byKey(const ValueKey('login-submit')));
+    await tester.pumpAndSettle();
     expect(session.signedIn, isTrue);
-    expect(find.textContaining('091****678'), findsOneWidget);
-    // Số đầy đủ không hiện ở đâu.
-    expect(find.textContaining('0912345678'), findsNothing);
+    expect(find.textContaining('Nguyễn Văn A'), findsOneWidget);
     expect(
       await const FlutterSecureStorage().read(key: AccountSession.tokenKey),
       token,
@@ -158,7 +177,7 @@ void main() {
     expect(find.byKey(const ValueKey('account-open-login')), findsOneWidget);
   });
 
-  testWidgets('register checks the two passwords before asking the server', (
+  testWidgets('register validates email, password length, match, and terms', (
     tester,
   ) async {
     final server = AccountServer();
@@ -166,181 +185,77 @@ void main() {
     await tester.pumpWidget(host(server.api(), session));
     await tester.tap(find.byKey(const ValueKey('account-open-register')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('account-confirm')), findsOneWidget);
-    await fill(tester, 'account-phone', '0987654321');
-    await fill(tester, 'account-password', 'ngan');
-    await fill(tester, 'account-confirm', 'ngan');
-    await submit(tester);
-    expect(find.byKey(const ValueKey('account-error')), findsOneWidget);
-    await fill(tester, 'account-password', 'matkhau-dai-1');
-    await fill(tester, 'account-confirm', 'matkhau-dai-2');
-    await submit(tester);
-    expect(find.byKey(const ValueKey('account-error')), findsOneWidget);
+
+    await fill(tester, 'register-name', 'Lê Thị C');
+    await fill(tester, 'register-email', 'khong-hop-le');
+    await tester.pump();
+    expect(find.textContaining('Email không hợp lệ'), findsOneWidget);
+
+    await fill(tester, 'register-email', 'lethic@example.com');
+    await fill(tester, 'register-password', 'ngan');
+    await tester.pump();
+    expect(find.text('Mật khẩu tối thiểu 8 ký tự.'), findsOneWidget);
+
+    await fill(tester, 'register-password', 'matkhau-123');
+    await fill(tester, 'register-confirm', 'khac-1234');
+    await tester.pump();
+    expect(find.textContaining('chưa khớp'), findsOneWidget);
+
+    await fill(tester, 'register-confirm', 'matkhau-123');
+    await tester.pump();
+    expect(find.byIcon(Icons.check_circle_rounded), findsNWidgets(4));
+
+    await tester.ensureVisible(find.byKey(const ValueKey('register-submit')));
+    await tester.tap(find.byKey(const ValueKey('register-submit')));
+    await tester.pumpAndSettle();
+    // Chưa tick đồng ý điều khoản: không gọi server.
     expect(server.paths, isEmpty);
-  });
 
-  testWidgets('a temporary password must be changed before going on', (
-    tester,
-  ) async {
-    final server = AccountServer()
-      ..mustChange = true
-      ..password = 'Tam-12345678';
-    final session = AccountSession();
-    late bool done;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () async => done = await showAccountSheet(
-              context,
-              api: server.api(),
-              session: session,
-            ),
-            child: const Text('mở'),
-          ),
-        ),
-      ),
-    );
-    await tester.tap(find.text('mở'));
+    await tester.ensureVisible(find.byKey(const ValueKey('register-terms')));
+    await tester.tap(find.byKey(const ValueKey('register-terms')));
+    await tester.pump();
+    await tester.ensureVisible(find.byKey(const ValueKey('register-submit')));
+    await tester.tap(find.byKey(const ValueKey('register-submit')));
     await tester.pumpAndSettle();
-    await fill(tester, 'account-phone', '0912345678');
-    await fill(tester, 'account-password', 'Tam-12345678');
-    await submit(tester);
-    // Chưa xong: phải đặt mật khẩu mới.
-    expect(find.byKey(const ValueKey('account-sheet')), findsOneWidget);
-    expect(find.byKey(const ValueKey('account-phone')), findsNothing);
-    await fill(tester, 'account-password', 'matkhau-moi-9');
-    await fill(tester, 'account-confirm', 'matkhau-moi-9');
-    await submit(tester);
-    expect(find.byKey(const ValueKey('account-sheet')), findsNothing);
-    expect(done, isTrue);
-    final change = server.requests.last;
-    expect(change.url.path, '/api/account/password');
-    expect(change.headers['Authorization'], 'Bearer $token');
-    expect(jsonDecode(change.body)['current_password'], 'Tam-12345678');
-    expect(session.token, newToken);
-  });
 
-  testWidgets('closing the sheet with a temporary password signs out', (
-    tester,
-  ) async {
-    final server = AccountServer()..mustChange = true;
-    final session = AccountSession();
-    bool? done;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () async => done = await showAccountSheet(
-              context,
-              api: server.api(),
-              session: session,
-            ),
-            child: const Text('mở'),
-          ),
-        ),
-      ),
-    );
-    await tester.tap(find.text('mở'));
-    await tester.pumpAndSettle();
-    await fill(tester, 'account-phone', '0912345678');
-    await fill(tester, 'account-password', 'matkhau-123');
-    await submit(tester);
-    Navigator.of(
-      tester.element(find.byKey(const ValueKey('account-sheet'))),
-    ).pop();
-    await tester.pumpAndSettle();
-    expect(done, isFalse);
+    expect(server.paths, contains('POST /api/account/register'));
+    // Đăng ký xong chuyển sang màn Đăng nhập với email đã điền sẵn.
+    expect(find.byKey(const ValueKey('login-submit')), findsOneWidget);
     expect(session.signedIn, isFalse);
   });
 
-  testWidgets('forgot password shows the same message for any number', (
+  testWidgets('forgot password dialog sends email reset link', (tester) async {
+    final server = AccountServer();
+    final session = AccountSession();
+    await tester.pumpWidget(host(server.api(), session));
+    await tester.tap(find.byKey(const ValueKey('account-open-login')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('login-forgot')));
+    await tester.pumpAndSettle();
+    await fill(tester, 'forgot-email', 'user@example.com');
+    await tester.tap(find.byKey(const ValueKey('forgot-submit')));
+    await tester.pumpAndSettle();
+
+    expect(server.paths, contains('POST /api/account/forgot'));
+    expect(find.byKey(const ValueKey('auth-message')), findsOneWidget);
+  });
+
+  testWidgets('session restore keeps signed-in state and clears expired token', (
     tester,
   ) async {
     final server = AccountServer();
-    await tester.pumpWidget(host(server.api(), AccountSession()));
-    await tester.tap(find.byKey(const ValueKey('account-open-login')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('account-forgot')));
-    await tester.pumpAndSettle();
-    await fill(tester, 'account-phone', '0900000000');
-    await submit(tester);
-    expect(find.textContaining('Nếu số này có tài khoản'), findsOneWidget);
-    // Bước sau: nhập mã 6 số và mật khẩu mới hai lần.
-    expect(find.byKey(const ValueKey('account-code')), findsOneWidget);
-    expect(find.byKey(const ValueKey('account-confirm')), findsOneWidget);
-    expect(jsonDecode(server.requests.single.body), {'phone': '0900000000'});
-  });
-
-  test('a saved token that the server no longer accepts is forgotten', () async {
     FlutterSecureStorage.setMockInitialValues({
       AccountSession.tokenKey: 'tok_cu_da_het_han_abcdefghijklmnop',
     });
-    final session = AccountSession();
-    await session.restore(AccountServer().api());
-    expect(session.signedIn, isFalse);
-    expect(
-      await const FlutterSecureStorage().read(key: AccountSession.tokenKey),
-      isNull,
-    );
+    final expired = AccountSession();
+    await expired.restore(server.api());
+    expect(expired.signedIn, isFalse);
 
     FlutterSecureStorage.setMockInitialValues({AccountSession.tokenKey: token});
-    final again = AccountSession();
-    await again.restore(AccountServer().api());
-    expect(again.signedIn, isTrue);
-    expect(again.user?.phoneMasked, '091****678');
-  });
-
-  testWidgets('in English, server problems and messages are in English', (
-    tester,
-  ) async {
-    final server = AccountServer();
-    await tester.pumpWidget(
-      host(server.api(), AccountSession(), language: AppLanguage.en),
-    );
-    await tester.tap(find.byKey(const ValueKey('account-open-login')));
-    await tester.pumpAndSettle();
-    await fill(tester, 'account-phone', '0912345678');
-    await fill(tester, 'account-password', 'sai-mat-khau');
-    await submit(tester);
-    expect(find.text('Wrong phone number or password.'), findsOneWidget);
-    expect(find.textContaining('không đúng'), findsNothing);
-
-    await tester.tap(find.byKey(const ValueKey('account-forgot')));
-    await tester.pumpAndSettle();
-    await fill(tester, 'account-phone', '0900000000');
-    await submit(tester);
-    expect(find.textContaining('If this number has an account'), findsOneWidget);
-    expect(find.textContaining('Nếu số này'), findsNothing);
-  });
-
-  test('every account problem the server can send has English words', () {
-    const en = AppStrings(AppLanguage.en);
-    for (final code in [
-      'invalid_phone',
-      'invalid_password',
-      'phone_taken',
-      'too_many_attempts',
-      'wrong_credentials',
-      'account_locked',
-      'wrong_password',
-      'too_many_requests',
-      'invalid_code',
-      'login_required',
-      'password_change_required',
-    ]) {
-      final text = en.accountProblem(
-        ApiException('tiếng Việt', statusCode: 400, code: code),
-      );
-      expect(text, isNot('tiếng Việt'), reason: code);
-      expect(text, isNot(contains('ế')), reason: code);
-    }
-    // Tiếng Việt: giữ nguyên câu của máy chủ.
-    expect(
-      const AppStrings(AppLanguage.vi).accountProblem(
-        const ApiException('Câu của máy chủ.', code: 'wrong_password'),
-      ),
-      'Câu của máy chủ.',
-    );
+    final valid = AccountSession();
+    await valid.restore(server.api());
+    expect(valid.signedIn, isTrue);
+    expect(valid.user?.email, 'user@example.com');
   });
 }

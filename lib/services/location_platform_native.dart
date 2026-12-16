@@ -11,11 +11,18 @@ Future<void> openSettings() => _channel.invokeMethod<void>('openAppSettings');
 
 /// Bật dẫn đường nền (Android: dịch vụ chạy trước; iOS: cập nhật vị trí nền).
 /// false: máy không hỗ trợ hoặc chưa có quyền, app tự hỏi vị trí 3 giây/lần.
-Future<bool> startTracking(String title, String text) async {
+Future<bool> startTracking(
+  String title,
+  String text, {
+  int progress = 0,
+  String stopLabel = 'THOÁT DẪN ĐƯỜNG',
+}) async {
   try {
     return await _system.invokeMethod<bool>('startNavigation', {
           'title': title,
           'text': text,
+          'progress': progress,
+          'stopLabel': stopLabel,
         }) ??
         false;
   } on MissingPluginException {
@@ -29,11 +36,18 @@ Stream<Map<String, dynamic>> trackedFixes() => _fixes
     .receiveBroadcastStream()
     .map((event) => Map<String, dynamic>.from(event as Map));
 
-Future<void> updateTracking(String title, String text) async {
+Future<void> updateTracking(
+  String title,
+  String text, {
+  int progress = 0,
+  String stopLabel = 'THOÁT DẪN ĐƯỜNG',
+}) async {
   try {
     await _system.invokeMethod<void>('updateNavigation', {
       'title': title,
       'text': text,
+      'progress': progress,
+      'stopLabel': stopLabel,
     });
   } on MissingPluginException {
     // Máy không có dẫn đường nền.

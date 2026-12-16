@@ -1,0 +1,78 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:he_thong_nong_buc/services/api_service.dart';
+import 'package:he_thong_nong_buc/theme/app_theme.dart';
+import 'package:he_thong_nong_buc/widgets/settings_panel.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+void main() {
+  testWidgets('Cài đặt có nút Cần hỗ trợ, gửi yêu cầu tới /api/support', (
+    tester,
+  ) async {
+    final sent = <Map<String, dynamic>>[];
+    final api = ApiService(
+      baseUrl: 'http://support.test',
+      client: MockClient((request) async {
+        if (request.url.path == '/api/support') {
+          sent.add(jsonDecode(request.body) as Map<String, dynamic>);
+          return http.Response(
+            jsonEncode({'id': 1, 'status': 'Mới'}),
+            201,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{}', 404);
+      }),
+    );
+    tester.view.physicalSize = const Size(1080, 4000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark(),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: SettingsPanel(
+              serverUrl: 'http://support.test',
+              onOpenServerSettings: () {},
+              api: api,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final button = find.byKey(const ValueKey('settings-support'));
+    expect(button, findsOneWidget);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('support-dialog')), findsOneWidget);
+
+    // Mô tả trống thì không gửi.
+    await tester.tap(find.byKey(const ValueKey('support-submit-btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('Vui lòng nhập mô tả.'), findsOneWidget);
+    expect(sent, isEmpty);
+
+    await tester.enterText(
+      find.byKey(const ValueKey('support-description')),
+      'Không nhận được cảnh báo',
+    );
+    await tester.tap(find.byKey(const ValueKey('support-submit-btn')));
+    await tester.pumpAndSettle();
+
+    expect(sent, [
+      {'category': 'Lỗi app', 'description': 'Không nhận được cảnh báo'},
+    ]);
+    expect(find.byKey(const ValueKey('support-dialog')), findsNothing);
+    expect(
+      find.text('Đã gửi yêu cầu hỗ trợ. Quản trị viên sẽ sớm phản hồi!'),
+      findsOneWidget,
+    );
+  });
+}

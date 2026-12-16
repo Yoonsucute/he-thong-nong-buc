@@ -1,5 +1,6 @@
 """Cảnh báo sức khỏe chung (nóng bức, PM2.5, mưa) và gửi cảnh báo Telegram/Zalo."""
 from datetime import datetime, timedelta, timezone
+import html
 import json
 import logging
 import os
@@ -20,6 +21,8 @@ LOGGER = logging.getLogger("heatwatch.alerts")
 
 _cooldown_lock = threading.Lock()
 _last_sent = {}
+_user_level_sent = {}  # (str(chat_id), level_code) -> datetime
+_hot_devices = set()   # device_id đang ở trạng thái vượt ngưỡng cảnh báo
 
 
 def dust_calibrated():
@@ -159,52 +162,156 @@ def should_trigger_alert(reading):
     return False
 
 
-def dispatch_alert_async(device_id, reading):
-    """Gửi cảnh báo qua Telegram và/hoặc Zalo chạy nền (có cooldown chống spam).
+_LEVEL_PRESENTATION = {
+    "safe": ("🟢", "An toàn", [
+        "Thời tiết dễ chịu, có thể sinh hoạt bình thường.",
+        "Vẫn nên mang theo nước khi di chuyển đường dài.",
+    ]),
+    "caution": ("🟡", "Chú ý", [
+        "Uống nước đều đặn, tránh để cơ thể mất nước.",
+        "Hạn chế hoạt động mạnh liên tục dưới nắng gắt.",
+    ]),
+    "extreme_caution": ("🟠", "Cảnh báo", [
+        "Uống đủ nước và nghỉ ngơi ở nơi thoáng mát.",
+        "Mặc áo chống nắng, đội mũ khi đi xe máy.",
+        "Tránh ra ngoài trời vào khung giờ nắng đỉnh điểm.",
+    ]),
+    "danger": ("🔴", "Nguy hiểm", [
+        "Hạn chế tối đa ra ngoài trời, ở trong không gian mát.",
+        "Bổ sung nước và điện giải thường xuyên.",
+        "Theo dõi dấu hiệu say nắng, chóng mặt để xử lý kịp thời.",
+    ]),
+    "extreme_danger": ("🔴", "Nguy hiểm", [
+        "Không làm việc hoặc di chuyển lâu ngoài trời nắng.",
+        "Ở nơi có điều hòa hoặc quạt mát, uống nước liên tục.",
+        "Gọi hỗ trợ y tế ngay nếu thấy choáng váng, buồn nôn.",
+    ]),
+}
 
-    Người nhận: chat cố định trong .env (TELEGRAM_CHAT_ID, ZALO_WEBHOOK_URL) và mọi
-    người dùng đã bấm nhận cảnh báo qua Telegram/Zalo trong app (notify_links).
-    """
+
+def _alert_keyboard():
+    app_url = os.getenv("APP_PUBLIC_URL", "").strip()
+    if app_url.startswith("https://"):
+        detail_btn = {"text": "Xem chi tiết trong app", "url": app_url}
+    else:
+        detail_btn = {"text": "Xem chi tiết trong app", "callback_data": "open_app"}
+    return {"inline_keyboard": [[
+        detail_btn,
+        {"text": "Tắt cảnh báo 2 giờ", "callback_data": "mute_2h"},
+    ]]}
+
+
+def build_telegram_html_alert(duLieu):
+    """Tạo tin cảnh báo HTML đẹp, dễ hiểu theo mức nóng bức."""
+    device_id = duLieu.get("device_id") or ""
+    station = html.escape(station_display_name(duLieu.get("device_name") or duLieu.get("station_name"), device_id))
+    hi = duLieu.get("heat_index")
+    temp = duLieu.get("temperature")
+    hum = duLieu.get("humidity")
+    level = heat_levels.level_for(hi)
+    code = level["code"] if level["code"] in _LEVEL_PRESENTATION else "safe"
+    emoji, title, tips = _LEVEL_PRESENTATION[code]
+
+    area = duLieu.get("area")
+    if not area:
+        lat, lon = duLieu.get("latitude"), duLieu.get("longitude")
+        if isinstance(lat, (int, float)) and isinstance(lon, (int, float)):
+            area = f"{lat:.5f}, {lon:.5f}"
+        else:
+            area = station
+    area_html = html.escape(str(area))
+    time_html = html.escape(_measured_at(duLieu))
+    temp_str = f"{float(temp):.1f}°C" if isinstance(temp, (int, float)) else "--"
+    hum_str = f"{float(hum):.0f}%" if isinstance(hum, (int, float)) else "--"
+    hi_str = f"{float(hi):.1f}°C" if isinstance(hi, (int, float)) else "--"
+
+    lines = [
+        f"<b>{emoji} {title} — {station}</b>",
+        f"📍 Khu vực: {area_html}",
+        f"🕒 Thời gian: {time_html}",
+        f"🌡 Nhiệt độ: <b>{temp_str}</b> | 💧 Độ ẩm: <b>{hum_str}</b>",
+        f"🔥 Cảm giác như: <b>{hi_str}</b> ({title})",
+    ]
+    pm25 = duLieu.get("pm2_5") if duLieu.get("pm2_5") is not None else duLieu.get("dust_ug_m3")
+    if pm25 is not None and dust_calibrated():
+        lines.append(f"🌫 Bụi mịn PM2.5: <b>{float(pm25):.1f} µg/m³</b> ({html.escape(classify_pm25(pm25)['label'])})")
+    if duLieu.get("rain_detected"):
+        lines.append("🌧 Trạng thái mưa: Phát hiện có mưa tại trạm")
+    lines.extend(["", "<b>Bạn nên làm gì:</b>"])
+    for tip in tips[:3]:
+        lines.append(f"• {html.escape(tip)}")
+    return "\n".join(lines), code
+
+
+def guiCanhBaoTelegram(user, duLieu, *, now=None):
+    """Hàm dùng chung gửi cảnh báo Telegram HTML tới 1 user (có chống spam 30 phút/mức, mute 2h, tự xóa nếu 403)."""
+    if isinstance(user, dict):
+        chat_id = user.get("chat_id") or user.get("telegram_chat_id")
+    else:
+        chat_id = user
+    if chat_id in (None, ""):
+        return False
+    chat_id = str(chat_id)
+
+    hub = notify_hub()
+    if hub.is_muted(chat_id):
+        return False
+
+    html_text, level_code = build_telegram_html_alert(duLieu)
+    cooldown_min = int(os.getenv("ALERT_COOLDOWN_MINUTES", "30"))
+    current = now or datetime.now(LOCAL_TZ)
+    key = (chat_id, level_code)
+    with _cooldown_lock:
+        prev = _user_level_sent.get(key)
+        if prev and (current - prev) < timedelta(minutes=cooldown_min):
+            return False
+
+    ok = hub.send("telegram", chat_id, html_text, parse_mode="HTML", reply_markup=_alert_keyboard())
+    if ok:
+        with _cooldown_lock:
+            _user_level_sent[key] = current
+    return ok
+
+
+def dispatch_alert_async(device_id, reading):
+    """Gửi cảnh báo qua Telegram chạy nền (chống spam 30 phút/mức/user, báo khi trở lại an toàn)."""
     tg_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     tg_chat = os.getenv("TELEGRAM_CHAT_ID", "").strip()
-    zalo_webhook = os.getenv("ZALO_WEBHOOK_URL", "").strip()
     hub = notify_hub()
-    if not ((tg_token and tg_chat) or zalo_webhook or hub.has_subscribers()):
-        return False
-    if not should_trigger_alert(reading):
+    if not ((tg_token and tg_chat) or hub.has_subscribers()):
         return False
 
-    cooldown_min = int(os.getenv("ALERT_COOLDOWN_MINUTES", "30"))
-    now = datetime.now(LOCAL_TZ)
-    with _cooldown_lock:
-        prev = _last_sent.get(device_id)
-        if prev and (now - prev) < timedelta(minutes=cooldown_min):
+    du_lieu = {"device_id": device_id, **reading}
+    hot = should_trigger_alert(reading)
+
+    if not hot:
+        with _cooldown_lock:
+            was_hot = device_id in _hot_devices
+            if was_hot:
+                _hot_devices.discard(device_id)
+        if not was_hot:
             return False
-        _last_sent[device_id] = now
 
-    text = build_alert_message(device_id, reading)
+        def _recover_worker():
+            safe_msg = "🟢 Nhiệt độ đã trở lại an toàn"
+            if tg_token and tg_chat:
+                hub.send("telegram", tg_chat, safe_msg)
+            for row in hub.store.all():
+                if row.get("channel") == "telegram" and not hub.is_muted(row.get("chat_id")):
+                    hub.send("telegram", row.get("chat_id"), safe_msg)
+
+        threading.Thread(target=_recover_worker, daemon=True).start()
+        return True
+
+    with _cooldown_lock:
+        _hot_devices.add(device_id)
 
     def _worker():
         if tg_token and tg_chat:
-            try:
-                _http_post_json(
-                    f"https://api.telegram.org/bot{tg_token}/sendMessage",
-                    {"chat_id": tg_chat, "text": text},
-                )
-            except Exception as err:
-                LOGGER.warning("Gửi cảnh báo Telegram thất bại: %s", err)
-        if zalo_webhook:
-            try:
-                _http_post_json(
-                    zalo_webhook,
-                    {"device_id": device_id, "message": text, "reading": reading},
-                )
-            except Exception as err:
-                LOGGER.warning("Gửi cảnh báo Zalo Webhook thất bại: %s", err)
-        try:
-            hub.broadcast(text)
-        except Exception as err:
-            LOGGER.warning("Gửi cảnh báo cho người dùng đã liên kết thất bại: %s", err)
+            guiCanhBaoTelegram({"chat_id": tg_chat}, du_lieu)
+        for row in hub.store.all():
+            if row.get("channel") == "telegram":
+                guiCanhBaoTelegram(row, du_lieu)
 
     threading.Thread(target=_worker, daemon=True).start()
     return True

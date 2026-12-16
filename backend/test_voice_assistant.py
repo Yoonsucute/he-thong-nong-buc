@@ -114,7 +114,7 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/assistant", json={"text": "mở bản đồ"}).status_code, 429)
 
     def test_status(self):
-        self.assertEqual(self.client.get("/api/assistant/status").get_json(), {"ai": False})
+        self.assertEqual(self.client.get("/api/assistant/status").get_json(), {"ai": False, "provider": "rules"})
 
     def post_raw(self, data, content_type="application/json"):
         return self.client.post("/api/assistant", data=data, content_type=content_type)
@@ -183,7 +183,7 @@ class EndpointTests(unittest.TestCase):
             va._hits.clear()
 
 
-@patch.dict(os.environ, {"ASSISTANT_AI": "1", "ASSISTANT_MODEL": "claude-opus-5-5"})
+@patch.dict(os.environ, {"ASSISTANT_AI": "1", "ASSISTANT_MODEL": "claude-opus-5-5", "ASSISTANT_PROVIDER": "claude"})
 class ClaudeTests(unittest.TestCase):
     def setUp(self):
         self.client = app.test_client()
@@ -250,6 +250,22 @@ class ClaudeTests(unittest.TestCase):
         with self.use(boom):
             body = self.client.post("/api/assistant", json={"text": "mở cài đặt"}).get_json()
         self.assertEqual(body["source"], "rules")
+
+
+# Bộ test không bao giờ gọi mô hình thật, kể cả khi backend/.env đã có GEMINI_API_KEY.
+_no_real_ai = None
+
+
+def setUpModule():
+    global _no_real_ai
+    import os as _os
+    from unittest.mock import patch as _patch
+    _no_real_ai = _patch.dict(_os.environ, {"GEMINI_API_KEY": ""})
+    _no_real_ai.start()
+
+
+def tearDownModule():
+    _no_real_ai.stop()
 
 
 if __name__ == "__main__":

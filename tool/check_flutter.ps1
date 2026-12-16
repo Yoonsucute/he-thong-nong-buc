@@ -1,4 +1,4 @@
-param(
+﻿param(
     [ValidateSet('test', 'web-location-test', 'web', 'apk', 'release-apk', 'ui-apk', 'format', 'preview', 'map-preview')]
     [string]$Task = 'test'
 )
@@ -29,8 +29,12 @@ try {
             & $flutterCommand build web --release --no-pub --no-web-resources-cdn --no-wasm-dry-run
             # Bộ nhớ đệm build cũ có thể bỏ sót plugin web (micro, giọng đọc):
             # bản web thiếu nhận dạng giọng nói thì xóa bộ nhớ đệm, build lại.
-            if ($LASTEXITCODE -eq 0 -and -not (Select-String -LiteralPath 'build\web\main.dart.js' -Pattern 'webkitSpeechRecognition' -SimpleMatch -Quiet)) {
-                Write-Host 'Ban web thieu plugin micro/giong doc: xoa .dart_tool\flutter_build va build lai.'
+            if ($LASTEXITCODE -eq 0 -and (
+                -not (Select-String -LiteralPath 'build\web\main.dart.js' -Pattern 'webkitSpeechRecognition' -SimpleMatch -Quiet) -or
+                -not (Test-Path -LiteralPath 'build\web\assets\FontManifest.json') -or
+                -not (Test-Path -LiteralPath 'build\web\assets\fonts\MaterialIcons-Regular.otf')
+            )) {
+                Write-Host 'Ban web thieu plugin hoac font icon: xoa .dart_tool\flutter_build va build lai.'
                 Remove-Item -Recurse -Force '.dart_tool\flutter_build'
                 & $flutterCommand build web --release --no-pub --no-web-resources-cdn --no-wasm-dry-run
             }

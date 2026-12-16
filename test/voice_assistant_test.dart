@@ -713,7 +713,7 @@ void main() {
 
     test('reply language decides the voice', () {
       const vietnamese = [
-        'Mình đây! Bạn cần gì nào?',
+        'Xin chào bạn!',
         'Đang xem thời tiết ở Huế.',
         'tram nao nong nhat',
         'mo ban do',
@@ -767,12 +767,15 @@ void main() {
     final result = await api.assistant(
       'tìm đường đến chợ Bến Thành',
       context: {'tab': 'map'},
+      session: 'phien_abc-12345',
     );
     expect(result.action, AssistantAction.rainRoute);
     expect(result.destination, 'chợ Bến Thành');
     expect(result.fromAi, isFalse);
     expect(sent.single['text'], 'tìm đường đến chợ Bến Thành');
     expect(sent.single['context'], {'tab': 'map'});
+    // Mã phiên chat: máy chủ giữ hội thoại của phiên này cho Gemini.
+    expect(sent.single['session'], 'phien_abc-12345');
 
     status = 429;
     await expectLater(
@@ -826,9 +829,21 @@ void main() {
     expect(chat.awaiting, '');
     chat.addAssistant('Bắt đầu dẫn đường không?', awaiting: 'bất kỳ');
     expect(chat.awaiting, '');
+    // Một phiên chat cho cả cuộc trò chuyện: mã không đổi giữa các lượt.
+    final session = chat.sessionId;
+    expect(session, matches(RegExp(r'^[A-Za-z0-9_-]{8,64}$')));
+    chat.addUser('nữa');
+    expect(chat.sessionId, session);
     now = now.add(const Duration(minutes: 6));
     chat.refresh();
     expect(chat.turns, isEmpty);
+    // Bắt đầu cuộc trò chuyện mới: phiên mới.
+    expect(chat.sessionId, isNot(session));
+    chat.addUser('chào');
+    final second = chat.sessionId;
+    now = now.add(const Duration(minutes: 6));
+    chat.addUser('chào lại');
+    expect(chat.sessionId, isNot(second));
   });
 
   testWidgets('sheet listens, sends the spoken words and returns the command', (
@@ -947,7 +962,7 @@ void main() {
     expect(newest.top, greaterThanOrEqualTo(list.top));
   });
 
-  testWidgets('after an answer it listens on; 12 s of silence closes it', (
+  testWidgets('after an answer it listens on; idle silence closes it', (
     tester,
   ) async {
     final voice = FakeVoice(script: ['xin chào']);
@@ -963,11 +978,11 @@ void main() {
     expect(find.text('Chào bạn!'), findsOneWidget);
     expect(find.text('Đang nghe…'), findsOneWidget);
     expect(voice.listens, greaterThanOrEqualTo(2));
-    // Im lặng 11 giây: vẫn nghe, không báo "chưa nghe rõ".
-    await tester.pump(const Duration(seconds: 11));
+    // Chưa đủ assistantIdleClose: vẫn nghe, không báo "chưa nghe rõ".
+    await tester.pump(assistantIdleClose - const Duration(seconds: 1));
     expect(find.byType(VoiceAssistantSheet), findsOneWidget);
     expect(find.textContaining('Chưa nghe rõ'), findsNothing);
-    // Đủ 12 giây: tự tắt như bấm X.
+    // Đủ assistantIdleClose: tự tắt như bấm X.
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
     expect(find.byType(VoiceAssistantSheet), findsNothing);
@@ -976,7 +991,7 @@ void main() {
     expect(voice.spoken, ['Chào bạn!']);
   });
 
-  testWidgets('talking before 12 s keeps it open and restarts the count', (
+  testWidgets('talking before idle close keeps it open and restarts the count', (
     tester,
   ) async {
     final voice = FakeVoice(
@@ -994,12 +1009,12 @@ void main() {
         );
       },
     );
-    await tester.pump(const Duration(seconds: 10));
+    await tester.pump(assistantIdleClose - const Duration(seconds: 2));
     voice.speakUp();
     await tester.pump(const Duration(seconds: 1));
     expect(asked, ['xin chào', 'trạm nào nóng nhất']);
-    // Đếm lại từ câu mới: 11 giây sau câu thứ hai vẫn mở.
-    await tester.pump(const Duration(seconds: 11));
+    // Đếm lại từ câu mới: chưa đủ assistantIdleClose sau câu thứ hai vẫn mở.
+    await tester.pump(assistantIdleClose - const Duration(seconds: 1));
     expect(find.byType(VoiceAssistantSheet), findsOneWidget);
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
@@ -1206,9 +1221,8 @@ void main() {
     expect(geocode.queryParameters['q'], 'Đà Lạt');
     // Lấy luôn kết quả đầu, không mở danh sách chọn địa chỉ.
     expect(find.text('Đà Lạt, Việt Nam'), findsWidgets);
-    // Đọc câu trả lời rồi đọc luôn thời tiết vừa tải (thử luồng 07/12).
-    expect(run.voice.spoken.take(2), [greets, 'Đang xem thời tiết ở Đà Lạt.']);
-    expect(run.voice.spoken.last, startsWith('Ở Đà Lạt bây giờ'));
+    // Hỏi thời tiết: app đọc trực tiếp số liệu thời tiết vừa tải (không lặp lại câu reply thừa).
+    expect(run.voice.spoken, [greets, startsWith('Ở Đà Lạt bây giờ')]);
   });
 
   testWidgets('weather_at an unknown place says it was not found', (
@@ -1348,7 +1362,10 @@ void main() {
         route.queryParameters['start'],
         '${at(0, 0).latitude},${at(0, 0).longitude}',
       );
-      expect(selectedTab(tester), 1);
+      expect(
+        find.byKey(const ValueKey('active-navigation-overlay')),
+        findsOneWidget,
+      );
       expect(find.byKey(const ValueKey('navigation-banner')), findsOneWidget);
       // Trang đã cuộn tới khung tìm đường; bắt đầu dẫn đường thì cuộn lên thanh.
       final banner = tester.getRect(
@@ -1768,7 +1785,17 @@ void main() {
       expect(g(vi, 18), startsWith('Chào buổi tối!'));
       expect(g(vi, 23), startsWith('Chào buổi tối!'));
       expect(g(vi, 2), startsWith('Chào buổi tối!'));
-      expect(g(vi, 9), contains('Bạn cứ nói hoặc gõ chữ nhé.'));
+      // Câu chào do app tự sinh theo giờ, không gọi máy chủ.
+      expect(
+        g(vi, 20),
+        'Chào buổi tối! Mình là trợ lý AI HeatWatch. '
+        'Hôm nay bạn cần mình giúp gì nào?',
+      );
+      expect(
+        g(en, 9),
+        'Good morning! I am the HeatWatch AI assistant. '
+        'What can I do for you today?',
+      );
       expect(g(en, 9), startsWith('Good morning!'));
       expect(g(en, 14), startsWith('Good afternoon!'));
       expect(g(en, 20), startsWith('Good evening!'));
@@ -2427,8 +2454,8 @@ void main() {
         [command('answer', reply: 'Nóng nhất là trạm ESP32_01.')],
       );
       expect(find.byType(VoiceAssistantSheet), findsOneWidget);
-      expect(run.voice.spoken.first, 'Mình đây! Bạn cần gì nào?');
-      expect(inChat('Mình đây! Bạn cần gì nào?'), findsOneWidget);
+      expect(run.voice.spoken.first, 'Xin chào bạn!');
+      expect(inChat('Xin chào bạn!'), findsOneWidget);
       // Không cần bấm hay gõ: trợ lý tự nghe câu tiếp theo và trả lời.
       expect(run.asked.single['text'], 'trạm nào nóng nhất');
       expect(inChat('Nóng nhất là trạm ESP32_01.'), findsOneWidget);
@@ -2450,7 +2477,7 @@ void main() {
           [command('answer', reply: 'Nóng nhất là trạm ESP32_01.')],
         );
         expect(find.byType(VoiceAssistantSheet), findsOneWidget);
-        expect(run.voice.spoken.first, 'Mình đây! Bạn cần gì nào?');
+        expect(run.voice.spoken.first, 'Xin chào bạn!');
         expect(run.asked.single['text'], 'trạm nào nóng nhất');
         expect(inChat('Nóng nhất là trạm ESP32_01.'), findsOneWidget);
         // Người dùng không nói gì nữa: 12 giây thì trợ lý tự tắt.
@@ -2464,7 +2491,7 @@ void main() {
         await tester.pump(const Duration(seconds: 2));
         await tester.pumpAndSettle();
         expect(find.byType(VoiceAssistantSheet), findsOneWidget);
-        expect(run.voice.spoken.last, 'Mình đây! Bạn cần gì nào?');
+        expect(run.voice.spoken.last, 'Xin chào bạn!');
         await tester.tap(find.byKey(const ValueKey('assistant-close')));
         await tester.pumpAndSettle();
       },
@@ -2475,7 +2502,7 @@ void main() {
     ) async {
       final run = await openApp(tester, ['xin chào trợ lý AI']);
       expect(find.byType(VoiceAssistantSheet), findsOneWidget);
-      expect(run.voice.spoken, ['Mình đây! Bạn cần gì nào?']);
+      expect(run.voice.spoken, ['Xin chào bạn!']);
       // Câu gọi là câu đầu tiên: im lặng 12 giây sau lời chào thì tự tắt,
       // không đứng chờ mãi.
       await tester.pump(const Duration(seconds: 11));
@@ -2868,7 +2895,7 @@ void main() {
       expect(find.byType(VoiceAssistantSheet), findsOneWidget);
     });
 
-    testWidgets('silence under 12 s keeps listening, talking resets it', (
+    testWidgets('silence under idle close keeps listening, talking resets it', (
       tester,
     ) async {
       final run = await runOnDashboard(
@@ -2881,19 +2908,19 @@ void main() {
           FakeVoice.hold,
         ],
       );
-      // Im lặng 10 giây: trợ lý vẫn nghe ở khung nhỏ, không nói gì thêm.
+      // Im lặng chưa đủ assistantIdleClose: trợ lý vẫn nghe ở khung nhỏ.
       final spoken = run.voice.spoken.length;
-      await tester.pump(const Duration(seconds: 10));
+      await tester.pump(assistantIdleClose - const Duration(seconds: 2));
       expect(liveBar(), findsOneWidget);
       expect(run.voice.spoken.length, spoken);
       await speakUp(run, tester);
       expect(run.asked.last['text'], 'có cảnh báo gì không');
       // Đếm lại từ câu mới.
-      await tester.pump(const Duration(seconds: 10));
+      await tester.pump(assistantIdleClose - const Duration(seconds: 2));
       expect(liveBar(), findsOneWidget);
     });
 
-    testWidgets('12 s of silence after a command turns the assistant off', (
+    testWidgets('idle silence after a command turns the assistant off', (
       tester,
     ) async {
       final run = await runOnDashboard(
@@ -2902,7 +2929,7 @@ void main() {
         say: ['mở bản đồ', FakeVoice.hold, 'có cảnh báo gì không'],
       );
       expect(liveBar(), findsOneWidget);
-      await tester.pump(const Duration(seconds: 11));
+      await tester.pump(assistantIdleClose - const Duration(seconds: 1));
       expect(liveBar(), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
@@ -2933,7 +2960,7 @@ void main() {
           FakeVoice.hold,
         ],
       );
-      expect(run.voice.spoken, contains('Mình đây! Bạn cần gì nào?'));
+      expect(run.voice.spoken, contains('Xin chào bạn!'));
       expect(
         [for (final a in run.asked) a['text']],
         ['mở bản đồ', 'mở cảnh báo'],
@@ -2962,7 +2989,7 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
       expect(find.byType(VoiceAssistantSheet), findsOneWidget);
-      expect(run.voice.spoken.last, 'Mình đây! Bạn cần gì nào?');
+      expect(run.voice.spoken.last, 'Xin chào bạn!');
     });
   });
 
@@ -3328,5 +3355,129 @@ void main() {
       run.voice.spoken.last,
       'Chưa có tuyến để dẫn đường. Hãy tìm đường trước.',
     );
+  });
+
+  group('hidden bugs 12/12', () {
+    test(
+      'problemInEnglish translates station-unavailable messages cleanly',
+      () {
+        expect(
+          problemInEnglish('Chưa có trạm đo gần chỗ bạn.'),
+          'There is no measuring station near you yet.',
+        );
+        expect(
+          problemInEnglish('Chưa có trạm đo gần Đà Lạt.'),
+          'There is no measuring station near Đà Lạt yet.',
+        );
+        expect(
+          problemInEnglish(
+            'Chưa có trạm đo đang hoạt động trong bán kính 3 km.',
+          ),
+          'There is no active measuring station within 3 km of this location.',
+        );
+      },
+    );
+
+    test('staleReadingAt does not duplicate "Trạm" or "Station" prefix', () {
+      const vi = AppStrings(AppLanguage.vi);
+      const en = AppStrings(AppLanguage.en);
+      expect(
+        vi.staleReadingAt('Trạm 01', '02:40 · 12/12/2026'),
+        'Trạm 01 mất kết nối · số đo lúc 02:40 · 12/12/2026',
+      );
+      expect(
+        vi.staleReadingAt('Phú Hòa', '02:40'),
+        'Trạm Phú Hòa mất kết nối · số đo lúc 02:40',
+      );
+      expect(
+        en.staleReadingAt('Station 01', '02:40'),
+        'Station 01 offline · measured 02:40',
+      );
+    });
+
+    test('fromAi accepts gemini and failed turns do not pollute history', () {
+      final geminiCmd = AssistantCommand.fromJson({
+        ...command('answer', reply: 'Xin chào'),
+        'source': 'gemini',
+      });
+      expect(geminiCmd.fromAi, isTrue);
+
+      final chat = AssistantConversation();
+      addTearDown(chat.dispose);
+      chat
+        ..addUser('mở bản đồ')
+        ..addAssistant('Mở bản đồ.');
+      // Lượt lỗi 400/mất mạng được thêm rồi gỡ ngay: không lọt vào history lượt kế.
+      final bad = 'a' * 320;
+      chat.addUser(bad);
+      chat.removePendingUser(bad);
+      chat.addUser('mở cảnh báo');
+      expect(chat.history().map((e) => e['text']), isNot(contains(bad)));
+      expect(chat.history().map((e) => e['text']), ['mở bản đồ', 'Mở bản đồ.']);
+    });
+
+    testWidgets(
+      'over-300-char utterance is blocked client-side without calling API',
+      (tester) async {
+        final chat = AssistantConversation();
+        addTearDown(chat.dispose);
+        var apiCalls = 0;
+        final voice = FakeVoice(words: 'a' * 320);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: VoiceAssistantSheet(
+              voice: voice,
+              conversation: chat,
+              ask: (_) async {
+                apiCalls++;
+                return AssistantCommand.fromJson(command('answer'));
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(apiCalls, 0);
+        expect(chat.turns, isEmpty);
+        expect(
+          find.text('Câu nói quá dài (tối đa 300 ký tự).'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets('clearing route resets stale confirm_nav awaiting state', (
+      tester,
+    ) async {
+      final run = await runOnDashboard(
+        tester,
+        [
+          command(
+            'rain_route',
+            origin: 'Thủ Dầu Một',
+            destination: 'chợ Bến Thành',
+            reply: 'Đang tìm đường.',
+          ),
+          command(
+            'answer',
+            awaiting: 'destination',
+            reply: 'Bạn muốn đi đến đâu?',
+          ),
+        ],
+        say: [
+          'tìm đường đến chợ Bến Thành',
+          FakeVoice.hold,
+          'bắt đầu dẫn đường',
+        ],
+      );
+      // Bấm "Xóa tuyến" trên thẻ tìm đường trước khi nói lượt tiếp theo.
+      final clearBtn = find.text('Xóa tuyến');
+      await tester.ensureVisible(clearBtn);
+      await tester.tap(clearBtn);
+      await tester.pumpAndSettle();
+
+      await speakUp(run, tester);
+      expect(run.asked.last['text'], 'bắt đầu dẫn đường');
+      expect(run.asked.last['context']['awaiting'], isNull);
+    });
   });
 }

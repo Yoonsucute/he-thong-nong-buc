@@ -78,18 +78,45 @@ class UserLocationService {
   }
 
   /// Bật dẫn đường nền (vẫn nhận GPS khi tắt màn hình). false: không hỗ trợ.
-  Future<bool> startTracking(String title, String text) =>
-      platform.startTracking(title, text);
+  Future<bool> startTracking(
+    String title,
+    String text, {
+    int progress = 0,
+    String stopLabel = 'THOÁT DẪN ĐƯỜNG',
+  }) => platform.startTracking(
+    title,
+    text,
+    progress: progress,
+    stopLabel: stopLabel,
+  );
 
   /// Tọa độ từ dẫn đường nền, khoảng 2 giây một lần.
-  Stream<UserPosition> trackedPositions() => platform
+  /// Nếu người dùng bấm "THOÁT DẪN ĐƯỜNG" trên thông báo, [onStopFromNotification] được gọi.
+  Stream<UserPosition> trackedPositions({
+    void Function()? onStopFromNotification,
+  }) => platform
       .trackedFixes()
-      .map(parse)
+      .map((event) {
+        if (event['action'] == 'stop') {
+          onStopFromNotification?.call();
+          return null;
+        }
+        return parse(event);
+      })
       .where((p) => p != null)
       .cast<UserPosition>();
 
-  Future<void> updateTracking(String title, String text) =>
-      platform.updateTracking(title, text);
+  Future<void> updateTracking(
+    String title,
+    String text, {
+    int progress = 0,
+    String stopLabel = 'THOÁT DẪN ĐƯỜNG',
+  }) => platform.updateTracking(
+    title,
+    text,
+    progress: progress,
+    stopLabel: stopLabel,
+  );
 
   Future<void> stopTracking() => platform.stopTracking();
 }

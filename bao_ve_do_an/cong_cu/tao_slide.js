@@ -197,8 +197,8 @@ async function build() {
   arrow(s, 10.95, 5.06, 11.3, 5.06, SOFT);
   T(s, "40,4 °C", 11.33, 4.66, 1.32, 0.48, { fontSize: 21, bold: true, color: ORANGE, align: "center" });
   T(s, "cảm nhận", 11.33, 5.12, 1.32, 0.3, { fontSize: 10.5, color: SOFT, align: "center" });
-  T(s, "Cao hơn nhiệt độ đo 8,4 °C, thuộc mức «Cực kỳ nguy hiểm» (≥ 38 °C) theo thang cảnh báo của hệ thống.", 8.6, 5.72, 3.9, 0.85, { fontSize: 11.5, color: "D6E4F2" });
-  s.addNotes("Có năm lý do. Nắng nóng cộng độ ẩm cao làm cơ thể cảm thấy nóng hơn nhiệt độ thật. Tại các nút giao có đèn tín hiệu, người đi đường phải dừng chờ dưới nắng. Nhiệt độ một mình chưa đủ, nên em dùng chỉ số nóng bức kết hợp nhiệt độ và độ ẩm. Ví dụ 32 độ và độ ẩm 70 phần trăm thì chỉ số nóng bức là 40,4 độ. Các ứng dụng thời tiết phổ thông chỉ cho số liệu vùng rộng, nên em kết hợp IoT đo tại chỗ với mô hình LSTM để dự báo.");
+  T(s, "Cao hơn nhiệt độ đo 8,4 °C, thuộc mức «Rất thận trọng» (32–41 °C) theo thang NOAA dùng trong hệ thống.", 8.6, 5.72, 3.9, 0.85, { fontSize: 11.5, color: "D6E4F2" });
+  s.addNotes("Có năm lý do. Nắng nóng cộng độ ẩm cao làm cơ thể cảm thấy nóng hơn nhiệt độ thật. Tại các nút giao có đèn tín hiệu, người đi đường phải dừng chờ dưới nắng. Nhiệt độ một mình chưa đủ, nên em dùng chỉ số nóng bức kết hợp nhiệt độ và độ ẩm. Ví dụ 32 độ và độ ẩm 70 phần trăm thì chỉ số nóng bức là 40,4 độ, thuộc mức Rất thận trọng theo thang NOAA. Các ứng dụng thời tiết phổ thông chỉ cho số liệu vùng rộng, nên em kết hợp IoT đo tại chỗ với mô hình LSTM để dự báo.");
 
   // ===== 3. Nội dung nghiên cứu =====
   s = content("2. Nội dung nghiên cứu", "MỞ ĐẦU", SEC[0]);
@@ -221,20 +221,20 @@ async function build() {
   rect(s, 0.6, 6.33, 12.13, 0.46, LOR, { round: 0.06 });
   T(s, [
     { text: "Phần mở rộng đã hoàn thiện:  ", options: { bold: true, color: ORANGE } },
-    { text: "tìm đường tránh mưa/nóng · dẫn đường từng bước · trợ lý giọng nói AI · cảnh báo Telegram/Zalo", options: { color: NAVY } },
-  ], 0.85, 6.33, 11.7, 0.46, { fontSize: 12.5, valign: "middle" });
-  s.addNotes("Đề tài có sáu nội dung, từ 01 đến 06: thiết bị thu thập, tính chỉ số nóng bức trên thiết bị, truyền và lưu trữ cùng mô hình dự báo, website, ứng dụng di động và cuối cùng là đánh giá, kiểm thử. Ngoài phạm vi đề cương, em đã hoàn thiện thêm tìm đường tránh mưa nóng, dẫn đường, trợ lý giọng nói và cảnh báo qua Telegram, Zalo.");
+    { text: "tìm đường tránh nóng · dẫn đường từng bước · trợ lý giọng nói Gemini · tài khoản & cảnh báo Telegram/Zalo", options: { color: NAVY } },
+  ], 0.85, 6.33, 11.7, 0.46, { fontSize: 12.2, valign: "middle" });
+  s.addNotes("Đề tài có sáu nội dung, từ 01 đến 06: thiết bị thu thập, tính chỉ số nóng bức trên thiết bị, truyền và lưu trữ cùng mô hình dự báo, website, ứng dụng di động và cuối cùng là đánh giá, kiểm thử. Ngoài phạm vi đề cương, em đã hoàn thiện thêm tìm đường tránh nóng, dẫn đường từng bước, trợ lý giọng nói dùng Gemini API và tài khoản nhận cảnh báo qua Telegram, Zalo.");
 
   // ===== 4. Phạm vi =====
   s = content("3. Phạm vi nghiên cứu", "MỞ ĐẦU", SEC[0]);
   T(s, "THEO ĐỀ CƯƠNG", 3.5, 1.4, 4.0, 0.3, { fontSize: 11, bold: true, color: MUTED, charSpacing: 1 });
   T(s, "THỰC TẾ TRIỂN KHAI", 8.0, 1.4, 4.5, 0.3, { fontSize: 11, bold: true, color: ORANGE, charSpacing: 1 });
   const pv = [
-    ["FaMicrochip", "Thiết bị", "Quản lý nhiều thiết bị đặt tại các khu vực khác nhau", "1 trạm thật ESP32_01 + 8 trạm mô phỏng ESP32_11…18 quanh Phú Hòa – Thủ Dầu Một"],
-    ["FaDesktop", "Website", "Xem vị trí, số đo hiện tại, lịch sử, biểu đồ, dự báo, cảnh báo", "Trang công khai “/” và trang quản trị “/admin” (đăng nhập, CSRF, xuất CSV)"],
-    ["FaMobileScreen", "Ứng dụng di động", "Xem danh sách, bản đồ điểm đo, chỉ số nóng bức, dự báo, cảnh báo", "Flutter Android/Web/iOS; thêm tìm đường tránh mưa/nóng, dẫn đường, trợ lý giọng nói"],
-    ["FaBrain", "Mô hình dự báo", "LSTM dự báo chỉ số nóng bức theo từng giờ trong 5 giờ tới", "LSTM 2 tầng, 12 giờ vào → +1h…+5h; Transfer Learning (pre-train → fine-tune)"],
-    ["FaLocationDot", "Khu vực thực nghiệm", "Khu vực đèn tín hiệu giao thông", "Phú Hòa – Thủ Dầu Một; dữ liệu trạm thật từ 29/10 đến 09/12/2026"],
+    ["FaMicrochip", "Thiết bị", "Quản lý nhiều thiết bị đặt tại các khu vực khác nhau", "1 trạm thật ESP32_01 + 8 trạm mô phỏng ESP32_11…18 (gắn nhãn rõ, dừng khi trạm thật tắt)"],
+    ["FaDesktop", "Website", "Xem vị trí, số đo hiện tại, lịch sử, biểu đồ, dự báo, cảnh báo", "Trang công khai “/” và trang quản trị “/admin” (đăng nhập, CSRF, xuất CSV, quản lý người dùng)"],
+    ["FaMobileScreen", "Ứng dụng di động", "Xem danh sách, bản đồ điểm đo, chỉ số nóng bức, dự báo, cảnh báo", "Flutter đa nền tảng: tìm đường tránh nóng, dẫn đường, trợ lý Gemini, tài khoản cảnh báo"],
+    ["FaBrain", "Mô hình dự báo", "LSTM dự báo chỉ số nóng bức theo từng giờ trong 5 giờ tới", "LSTM v1 đang chạy (12h → +1h…+5h); thử nghiệm riêng LSTM v2 trên ERA5-Land 5 năm để đối chứng"],
+    ["FaLocationDot", "Khu vực thực nghiệm", "Khu vực đèn tín hiệu giao thông", "Phú Hòa – Thủ Dầu Một; dữ liệu trạm thật ESP32_01 thu thập thực tế từ 29/10/2026"],
   ];
   for (let i = 0; i < pv.length; i++) {
     const y = 1.78 + i * 0.99;
@@ -252,10 +252,10 @@ async function build() {
   const pp = [
     ["FaBookOpen", "Nghiên cứu tài liệu", "Chỉ số nóng bức, IoT, học sâu LSTM", "Cơ sở lý thuyết Heat Index, thang NOAA, LSTM"],
     ["FaScrewdriverWrench", "Thiết kế thiết bị IoT", "Đấu nối, lập trình ESP32, vỏ in 3D", "Trạm ESP32_01 với 6 khối cảm biến, hiển thị, truyền thông"],
-    ["FaDatabase", "Thu thập dữ liệu", "Số đo thực tế và dữ liệu khí tượng dài hạn", "MySQL sensor_logs; 279.660 giờ dữ liệu nền; 1.080 giờ Phú Hòa"],
+    ["FaDatabase", "Thu thập dữ liệu", "Số đo thực tế và dữ liệu khí tượng dài hạn", "MySQL sensor_logs; 279.660 giờ nền; 1.080 giờ mô phỏng; 43.183 giờ ERA5-Land"],
     ["FaBroom", "Làm sạch, chuẩn hóa", "Loại ngoại lệ, gom theo giờ, Min-Max", "Chuỗi giờ liên tục, cửa sổ 12 → 5, giá trị trong [0, 1]"],
-    ["FaBrain", "Huấn luyện, tinh chỉnh", "Pre-train rồi fine-tune LSTM", "Mô hình nền và mô hình tinh chỉnh (.keras)"],
-    ["FaListCheck", "Kiểm thử, đánh giá", "Đánh giá mô hình, kiểm thử toàn hệ thống", "MAE, RMSE, R², tỷ lệ ≤ 1 °C; 306 test backend, 237 test Flutter"],
+    ["FaBrain", "Huấn luyện, tinh chỉnh", "Pre-train rồi fine-tune LSTM", "Mô hình v1 (.keras) và nghiên cứu v2 ERA5-Land tách biệt"],
+    ["FaListCheck", "Kiểm thử, đánh giá", "Đánh giá mô hình, kiểm thử toàn hệ thống", "MAE, RMSE, R², tỷ lệ ≤ 1 °C; 410 test backend, 272 test Flutter"],
   ];
   s.addShape(S.LINE, { x: 1.61, y: 2.3, w: 10.11, h: 0, line: { color: LINE, width: 2.5 } });
   for (let i = 0; i < 6; i++) {
@@ -275,10 +275,10 @@ async function build() {
   // ===== 6. Thiết bị và công nghệ =====
   s = content("5. Thiết bị và công nghệ sử dụng", "MỞ ĐẦU", SEC[0]);
   const tech = [
-    ["FaMicrochip", "Phần cứng IoT", BLUE, ["ESP32 DevKit V1 (vi điều khiển)", "SHT31: nhiệt độ, độ ẩm", "OLED SSD1306 0,96\"", "SIM 4G LTE A7680C", "GPS ATGM336H", "Mưa LM393 + tấm FC-37", "Bụi mịn Sharp GP2Y1010AU0F", "Vỏ in 3D, adapter 12 V"]],
-    ["FaServer", "Truyền thông và máy chủ", TEAL, ["Firmware Arduino C++ (không dùng WiFi)", "MQTT qua broker.emqx.io", "Python Flask: REST API, SSE", "MySQL: devices, sensor_logs, device_diagnostics", "Bot Telegram / Zalo", "Werkzeug băm mật khẩu, CSRF"]],
-    ["FaBrain", "Học sâu và dữ liệu", ORANGE, ["TensorFlow / Keras (LSTM)", "scikit-learn (MinMaxScaler)", "Pandas, NumPy", "Open-Meteo: thời tiết, mưa, lịch sử", "matplotlib (đánh giá)", "Claude API (trợ lý giọng nói)"]],
-    ["FaMobileScreen", "Ứng dụng và dịch vụ", NAVY, ["Flutter: Android / Web / iOS", "HTML, CSS, JavaScript, Chart.js", "Leaflet, flutter_map, ảnh vệ tinh Esri", "Valhalla: định tuyến OpenStreetMap", "speech_to_text, flutter_tts", "Edge TTS, Piper TTS (máy chủ)", "Workmanager: thông báo nền"]],
+    ["FaMicrochip", "Phần cứng IoT", BLUE, ["ESP32 DevKit V1 (vi điều khiển)", "SHT31: nhiệt độ, độ ẩm", "OLED SSD1306 0,96\"", "SIM 4G LTE A7680C", "GPS ATGM336H", "Mưa LM393 + tấm FC-37", "Bụi Sharp GP2Y1010 (chưa hiệu chuẩn)", "Vỏ in 3D, nguồn 12 V / 5 V"]],
+    ["FaServer", "Truyền thông và máy chủ", TEAL, ["Firmware Arduino C++ (không dùng WiFi)", "MQTT qua broker.emqx.io", "Python Flask: REST API, SSE", "MySQL: 6 bảng (trạm, số đo, tài khoản)", "Bot Telegram / Zalo (theo tài khoản)", "Werkzeug băm mật khẩu, CSRF, Bearer"]],
+    ["FaBrain", "Học sâu và AI", ORANGE, ["TensorFlow / Keras (LSTM)", "scikit-learn (MinMaxScaler)", "Pandas, NumPy, matplotlib", "Gemini API (gemini-3.5-flash-lite)", "Bộ luật kiểm tra (_enforce) & dự phòng", "ERA5-Land & NOAA (ngoại tuyến v2)"]],
+    ["FaMobileScreen", "Ứng dụng và dịch vụ", NAVY, ["Flutter: Android / Web / iOS", "HTML, CSS, JavaScript, Chart.js", "Leaflet, flutter_map, ảnh vệ tinh Esri", "Valhalla: định tuyến xe máy OSM", "speech_to_text, flutter_tts", "Edge TTS, Piper TTS (máy chủ)", "Workmanager, flutter_secure_storage"]],
   ];
   for (let i = 0; i < 4; i++) {
     const x = 0.6 + i * 3.083, w = 2.88;
@@ -286,9 +286,9 @@ async function build() {
     await badge(s, tech[i][0], x + 0.22, 1.65, 0.6, tech[i][2]);
     T(s, tech[i][1], x + 0.95, 1.65, w - 1.1, 0.6, { fontSize: 14.5, bold: true, color: NAVY, valign: "middle" });
     s.addShape(S.LINE, { x: x + 0.22, y: 2.43, w: w - 0.44, h: 0, line: { color: LINE, width: 1 } });
-    T(s, bullets(tech[i][3], { gap: 10 }), x + 0.22, 2.62, w - 0.36, 4.05, { fontSize: 13.5, color: INK });
+    T(s, bullets(tech[i][3], { gap: 9 }), x + 0.22, 2.6, w - 0.36, 4.05, { fontSize: 13, color: INK });
   }
-  s.addNotes("Công nghệ chia bốn nhóm. Phần cứng gồm ESP32 và sáu khối cảm biến, hiển thị, truyền thông. Máy chủ dùng Flask, MySQL, MQTT. Phần học sâu dùng TensorFlow Keras, dữ liệu thời tiết từ Open-Meteo. Ứng dụng viết bằng Flutter, bản đồ Leaflet, định tuyến Valhalla, giọng đọc Edge TTS và Piper.");
+  s.addNotes("Công nghệ chia bốn nhóm. Phần cứng gồm ESP32 và sáu khối cảm biến, hiển thị, truyền thông; cảm biến bụi chưa hiệu chuẩn chỉ hiển thị tham khảo, cảm biến UV đã gỡ bỏ. Máy chủ dùng Flask, MySQL 6 bảng, MQTT và bot Telegram, Zalo gắn với tài khoản người dùng. Phần AI dùng TensorFlow Keras cho LSTM và Gemini API (gemini-3.5-flash-lite) cho trợ lý giọng nói; không còn dùng Open-Meteo trong luồng vận hành thực tế. Ứng dụng viết bằng Flutter, bản đồ Leaflet, định tuyến Valhalla, giọng đọc Edge TTS và Piper.");
 
   // ===== 7. Kiến trúc tổng thể =====
   pres.addSection({ title: SEC[1] });
@@ -313,11 +313,11 @@ async function build() {
   arrow(s, mq, 2.62, mq, 2.96, BLUE);
   rect(s, 1.95, 2.98, 10.78, 1.27, BLUE, { round: 0.06 });
   T(s, "Backend Flask (Python)", 2.15, 3.06, 5, 0.36, { fontSize: 14, bold: true, color: WHITE });
-  ["Nhận MQTT, lọc nhiễu, chẩn đoán", "MySQL: lưu số đo", "SSE: đẩy thời gian thực", "Telegram / Zalo: cảnh báo"].forEach((t, i) => {
+  ["Nhận MQTT, lọc nhiễu, chẩn đoán", "MySQL: số đo & tài khoản", "SSE: đẩy thời gian thực", "Telegram / Zalo (theo tài khoản)"].forEach((t, i) => {
     rect(s, 2.15 + i * 2.62, 3.5, 2.5, 0.58, "2A74BA", { round: 0.06 });
     T(s, t, 2.15 + i * 2.62, 3.5, 2.5, 0.58, { fontSize: 11, color: WHITE, align: "center", valign: "middle" });
   });
-  const r3 = [["Mô hình LSTM", "dự báo chỉ số nóng bức 5 giờ"], ["Valhalla + Open-Meteo", "định tuyến, thời tiết, mưa"], ["Trợ lý AI", "bộ luật / Claude + Edge/Piper TTS"]];
+  const r3 = [["Mô hình LSTM", "dự báo chỉ số nóng bức 5 giờ"], ["Valhalla + Trạm IoT", "tìm đường tránh nóng (không Open-Meteo)"], ["Trợ lý AI (Gemini)", "bộ luật + Gemini API + Edge/Piper TTS"]];
   r3.forEach(([t, sub], i) => {
     const bx = 1.95 + i * 3.66;
     rect(s, bx, 4.62, 3.46, 0.98, TEAL, { round: 0.06 });
@@ -331,7 +331,7 @@ async function build() {
     card(s, bx, 5.92, 3.46, 0.86, { line: ORANGE, lw: 1.25 });
     T(s, t, bx, 5.92, 3.46, 0.86, { fontSize: 13, bold: true, color: NAVY, align: "center", valign: "middle" });
   });
-  s.addNotes("Đây là luồng dữ liệu đầu cuối. Cảm biến nối vào ESP32, ESP32 đọc mỗi 2 giây, tính chỉ số nóng bức, mỗi 10 giây đóng gói JSON gửi qua SIM 4G đến MQTT broker EMQX. Backend Flask nhận bản tin, lọc nhiễu, lưu MySQL, đẩy dữ liệu thời gian thực qua SSE và gửi cảnh báo Telegram, Zalo. Lớp dịch vụ gồm mô hình LSTM, Valhalla với Open-Meteo, và trợ lý AI. Website và ứng dụng gọi REST API và nhận SSE từ backend.");
+  s.addNotes("Đây là luồng dữ liệu đầu cuối. Cảm biến nối vào ESP32, ESP32 đọc mỗi 2 giây, tính chỉ số nóng bức, mỗi 10 giây đóng gói JSON gửi qua SIM 4G đến MQTT broker EMQX. Backend Flask nhận bản tin, lọc nhiễu, lưu MySQL gồm cả bảng tài khoản người dùng, đẩy dữ liệu thời gian thực qua SSE và gửi cảnh báo Telegram, Zalo theo tài khoản. Lớp dịch vụ gồm mô hình LSTM dự báo 5 giờ, Valhalla kết hợp trực tiếp số đo trạm IoT để tìm đường tránh nóng (không còn phụ thuộc Open-Meteo), và trợ lý AI dùng bộ luật kết hợp Gemini API. Website và ứng dụng gọi REST API và nhận SSE từ backend.");
 
   // ===== 8. Phần cứng =====
   s = content("Thiết kế phần cứng IoT: 6 khối hoạt động ổn định", "THIẾT KẾ HỆ THỐNG", SEC[1]);
@@ -343,7 +343,7 @@ async function build() {
   const hwR = [
     ["a7680c.png", 320, 300, "SIM 4G A7680C", "UART2 RX 16 / TX 17\n115200 baud", TEAL],
     ["atgm336h.png", 320, 300, "GPS ATGM336H", "UART1 RX 32 / TX 33\n9600 baud", TEAL],
-    ["gp2y1010.png", 320, 282, "Bụi Sharp GP2Y1010", "LED 14 · Vo 27 (cầu chia áp 0,6)", ORANGE],
+    ["gp2y1010.png", 320, 282, "Bụi Sharp GP2Y1010", "LED 14 · Vo 27 (cầu chia áp 0,6 · tham khảo)", ORANGE],
   ];
   const espX = 3.76, espW = 1.84;
   [[hwL, 0.6], [hwR, 5.88]].forEach(([list, cx]) => list.forEach((c, i) => {
@@ -382,7 +382,7 @@ async function build() {
     ["FaTemperatureHigh", "SHT31", "Lỗi đọc ≥ 3 lần liên tiếp → khởi tạo lại I²C, thử lại mỗi 10 s. Khi lỗi không gửi số đo, không có giá trị 0 °C giả."],
     ["FaFilter", "Lọc tín hiệu analog", "Mưa (AO): đọc 15 mẫu, lấy trung vị để loại gai nhiễu. Bụi: trung bình 20 xung LED, mỗi xung cách 10 ms."],
     ["FaCloudRain", "Cảm biến mưa LM393", "Ngưỡng trễ: AO < 2500 → có mưa, AO > 3000 → hết mưa; cần 3 lần xác nhận liên tiếp mới đổi trạng thái."],
-    ["FaSmog", "Bụi Sharp GP2Y1010", "Bật LED, chờ 280 µs rồi đọc Vo. Báo lỗi khi ADC bão hòa (≥ 3150 mV) hoặc chênh lệch giữa các mẫu > 1200 mV."],
+    ["FaSmog", "Bụi Sharp GP2Y1010", "Bật LED 280 µs rồi đọc Vo; báo lỗi khi bão hòa ≥ 3150 mV. Chưa hiệu chuẩn nên chỉ hiển thị tham khảo, không cảnh báo."],
     ["FaSatelliteDish", "GPS ATGM336H", "Bỏ tọa độ (0, 0) và bản tin chưa định vị. Gửi kèm số vệ tinh, HDOP để máy chủ đánh giá chất lượng vị trí."],
     ["FaStethoscope", "Khối hw trong JSON", "Mỗi module gửi ok và chi tiết (CSQ, số vệ tinh, HDOP…). Mưa/bụi báo lỗi → máy chủ lưu NULL thay vì số sai."],
   ];
@@ -414,8 +414,8 @@ async function build() {
   T(s, "Mất mạng: tự thử lại kết nối mạng và MQTT mỗi 30 s. Chia payload thành cụm 64 byte để không tràn bộ đệm UART.", 1.0, 5.82, 5.25, 0.75, { fontSize: 11, color: NAVY, valign: "middle" });
   const lost = [
     ["FaSatelliteDish", "Mất GPS (trong nhà, bị che)", "Giữ tọa độ cuối cùng (last_known) khi bản tin GPS cũ hơn 120 s; vị trí ước lượng LBS không được ghi đè GPS."],
-    ["FaRotate", "Mất dữ liệu ngắn ≤ 3 giờ", "Nội suy tuyến tính chuỗi giờ để vẫn đủ 12 giờ đầu vào cho LSTM."],
-    ["FaCloudSun", "Mất dữ liệu > 3 giờ", "Bù bằng Open-Meteo 2 ngày gần nhất, hiệu chỉnh theo độ lệch trung bình với cảm biến."],
+    ["FaRotate", "Thiếu giờ đầu vào LSTM", "Mặc định KHÔNG nội suy (FORECAST_IMPUTATION=0); bật =1 chỉ nội suy khe trống ≤ 2 giờ, không bù nguồn ngoài."],
+    ["FaClock", "Dữ liệu cũ > 2 giờ", "Ngừng trả dự báo LSTM và báo rõ chưa đủ 12 giờ liên tục (đã bỏ hoàn toàn bù dữ liệu bằng Open-Meteo)."],
     ["FaPlugCircleXmark", "Không nhận bản tin > 120 s", "Trạm tự chuyển trạng thái Offline trên Web và App."],
     ["FaTriangleExclamation", "Module mưa/bụi báo lỗi", "Lưu NULL vào sensor_logs; nhiệt độ, độ ẩm ngoài khoảng hợp lệ bị loại."],
   ];
@@ -426,42 +426,43 @@ async function build() {
     T(s, lost[i][1], 7.7, y + 0.08, 4.9, 0.32, { fontSize: 12.5, bold: true, color: NAVY });
     T(s, lost[i][2], 7.7, y + 0.41, 4.9, 0.54, { fontSize: 11, color: MUTED });
   }
-  s.addNotes("Thiết bị dùng 4G nên không phụ thuộc WiFi tại ngã tư. Firmware chạy lần lượt các lệnh AT: kiểm tra SIM, đo sóng, đăng ký LTE, mở kết nối dữ liệu, rồi kết nối MQTT và gửi bản tin, chia thành cụm 64 byte. Bên phải là cách xử lý mất kết nối: mất GPS thì giữ vị trí cuối; thiếu dữ liệu ngắn dưới 3 giờ thì nội suy, dài hơn thì bù bằng Open-Meteo đã hiệu chỉnh độ lệch; quá 120 giây không có bản tin thì trạm chuyển Offline.");
+  s.addNotes("Thiết bị dùng 4G nên không phụ thuộc WiFi tại ngã tư. Firmware chạy lần lượt các lệnh AT: kiểm tra SIM, đo sóng, đăng ký LTE, mở kết nối dữ liệu, rồi kết nối MQTT và gửi bản tin, chia thành cụm 64 byte. Bên phải là cách xử lý mất kết nối: mất GPS thì giữ vị trí cuối; đầu vào LSTM mặc định không nội suy và đã bỏ hoàn toàn việc bù bằng Open-Meteo để giữ trung thực số đo (chỉ nội suy khe tối đa 2 giờ khi bật cờ cấu hình); quá 120 giây không có bản tin thì trạm chuyển Offline.");
 
   // ===== 11. Backend, bảo mật, MySQL =====
   s = content("Backend Flask, bảo mật quản trị và cơ sở dữ liệu MySQL", "THIẾT KẾ HỆ THỐNG", SEC[1]);
   const cols = [
-    ["FaServer", "Backend Flask", BLUE, ["Nhận MQTT (on_message): kiểm tra JSON, lọc nhiễu, lưu số đo và chẩn đoán", "REST API cho Web/App: trạm, lịch sử, dự báo, thời tiết, tìm đường, trợ lý", "SSE: đẩy số đo và cảnh báo mới ngay lập tức", "8 trạm mô phỏng ESP32_11…18 (khóa MySQL GET_LOCK), gắn nhãn «Mô phỏng», không gửi bot"]],
-    ["FaShieldHalved", "Bảo mật trang /admin", ORANGE, ["Mật khẩu băm bằng Werkzeug, không lưu mật khẩu gốc", "Cookie phiên HttpOnly + SameSite=Lax", "CSRF token bắt buộc cho thao tác thay đổi dữ liệu (sai → 403)", "Một địa chỉ sai quá 10 lần trong 15 phút → HTTP 429", "Tài khoản lấy từ biến môi trường hoặc instance/admin.json"]],
+    ["FaServer", "Backend Flask", BLUE, ["Nhận MQTT (on_message): kiểm tra JSON, lọc nhiễu, lưu số đo và chẩn đoán", "REST API cho Web/App: trạm, lịch sử, dự báo, thời tiết, tìm đường, trợ lý Gemini", "SSE: đẩy số đo và cảnh báo trạm thật ngay lập tức", "8 trạm mô phỏng ESP32_11…18 gắn nhãn rõ, tự dừng khi trạm thật tắt, không gửi bot"]],
+    ["FaShieldHalved", "Bảo mật & tài khoản", ORANGE, ["Trang /admin: mật khẩu băm Werkzeug, cookie HttpOnly + SameSite=Lax, CSRF token (sai → 403)", "Tài khoản người dùng (SĐT + mật khẩu ≥ 8 ký tự, Bearer token 30 ngày) cho cảnh báo Telegram/Zalo", "Chống dò mật khẩu: sai 10 lần/15 phút → HTTP 429; không lộ SĐT đã đăng ký", "Quên mật khẩu qua mã 6 số từ bot hoặc admin đặt lại mật khẩu tạm"]],
   ];
   for (let i = 0; i < 2; i++) {
     const cx = 0.6 + i * 4.12;
     card(s, cx, 1.45, 3.92, 5.3);
     await badge(s, cols[i][0], cx + 0.22, 1.62, 0.58, cols[i][2]);
     T(s, cols[i][1], cx + 0.95, 1.62, 2.85, 0.58, { fontSize: 14.5, bold: true, color: NAVY, valign: "middle" });
-    T(s, bullets(cols[i][3], { gap: 12 }), cx + 0.22, 2.45, 3.52, 4.2, { fontSize: 13, color: INK });
+    T(s, bullets(cols[i][3], { gap: 10 }), cx + 0.22, 2.42, 3.52, 4.2, { fontSize: 12.2, color: INK });
   }
   card(s, 8.84, 1.45, 3.89, 5.3);
   await badge(s, "FaDatabase", 9.06, 1.62, 0.58, TEAL);
-  T(s, "MySQL: 3 bảng", 9.79, 1.62, 2.8, 0.58, { fontSize: 14.5, bold: true, color: NAVY, valign: "middle" });
+  T(s, "MySQL: 6 bảng", 9.79, 1.62, 2.8, 0.58, { fontSize: 14.5, bold: true, color: NAVY, valign: "middle" });
   const tbls = [
-    ["devices", ["device_id (PK), name", "latitude, longitude, location_source", "enabled, gps_valid, satellites"]],
-    ["sensor_logs", ["id (PK), device_id → devices", "temperature, humidity, heat_index", "rain_detected, dust_ug_m3, created_at"]],
-    ["device_diagnostics", ["device_id (PK)", "payload: khối hw dạng JSON, updated_at"]],
+    ["devices", ["device_id (PK), name, enabled", "latitude, longitude, location_source, gps_valid"]],
+    ["sensor_logs", ["id (PK), device_id → devices, created_at", "temperature, humidity, heat_index, rain, dust"]],
+    ["device_diagnostics", ["device_id (PK), payload (JSON hw), updated_at"]],
+    ["user_accounts · sessions · notify_links", ["Tài khoản SĐT (hash), phiên Bearer 30 ngày", "Liên kết kênh Telegram / Zalo theo tài khoản"]],
   ];
-  let ty = 2.38;
+  let ty = 2.34;
   tbls.forEach(([n, f]) => {
-    const h = 0.32 + f.length * 0.22 + 0.08;
+    const h = 0.28 + f.length * 0.2 + 0.08;
     rect(s, 9.06, ty, 3.45, h, WHITE, { line: TEAL });
-    rect(s, 9.06, ty, 3.45, 0.32, TEAL);
-    T(s, n, 9.16, ty, 3.3, 0.32, { fontFace: MONO, fontSize: 11, bold: true, color: WHITE, valign: "middle" });
-    T(s, f.join("\n"), 9.16, ty + 0.36, 3.3, f.length * 0.22, { fontSize: 10, color: INK });
-    ty += h + 0.16;
+    rect(s, 9.06, ty, 3.45, 0.28, TEAL);
+    T(s, n, 9.15, ty, 3.3, 0.28, { fontFace: MONO, fontSize: 9.8, bold: true, color: WHITE, valign: "middle" });
+    T(s, f.join("\n"), 9.15, ty + 0.31, 3.3, f.length * 0.2, { fontSize: 9.5, color: INK });
+    ty += h + 0.1;
   });
-  rect(s, 9.06, 5.72, 3.45, 0.86, LTEAL, { round: 0.06 });
-  T(s, [{ text: "71.103", options: { bold: true, color: TEAL } }, { text: " bản ghi sensor_logs\n", options: {} }, { text: "5.962", options: { bold: true, color: TEAL } }, { text: " bản ghi của ESP32_01 (29/10–09/12/2026)", options: {} }],
-    9.18, 5.72, 3.25, 0.86, { fontSize: 11, color: NAVY, valign: "middle" });
-  s.addNotes("Backend Flask nhận bản tin MQTT, kiểm tra và lọc nhiễu trước khi lưu, cung cấp REST API và đẩy SSE thời gian thực. Trang quản trị được bảo vệ bằng mật khẩu băm, cookie HttpOnly, CSRF token và giới hạn đăng nhập sai: quá 10 lần trong 15 phút thì trả mã 429. Cơ sở dữ liệu có ba bảng chính; hiện bảng sensor_logs có hơn 71 nghìn bản ghi, trong đó trạm thật ESP32_01 có 5.962 bản ghi.");
+  rect(s, 9.06, 5.82, 3.45, 0.78, LTEAL, { round: 0.06 });
+  T(s, [{ text: "71.103+", options: { bold: true, color: TEAL } }, { text: " bản ghi sensor_logs\n", options: {} }, { text: "5.962+", options: { bold: true, color: TEAL } }, { text: " bản ghi trạm thật ESP32_01", options: {} }],
+    9.18, 5.82, 3.25, 0.78, { fontSize: 11, color: NAVY, valign: "middle" });
+  s.addNotes("Backend Flask nhận bản tin MQTT, kiểm tra và lọc nhiễu trước khi lưu, cung cấp REST API và đẩy SSE thời gian thực; 8 trạm mô phỏng tự dừng khi trạm thật tắt. Về bảo mật, trang quản trị dùng mật khẩu băm, cookie HttpOnly, CSRF và giới hạn đăng nhập sai; ngoài ra hệ thống bổ sung tài khoản người dùng bằng số điện thoại và token Bearer 30 ngày cho tính năng nhận cảnh báo Telegram, Zalo. Cơ sở dữ liệu gồm 6 bảng chính trên MySQL.");
 
   // ===== 12. Heat Index =====
   pres.addSection({ title: SEC[2] });
@@ -485,14 +486,14 @@ async function build() {
   const ex = ["T_F = 1,8 × 32 + 32 = 89,6 °F", "HI_S = 91,55 °F ≥ 80 → dùng Rothfusz", "HI_R ≈ 104,74 °F", "HI_C = (104,74 − 32) / 1,8"];
   ex.forEach((t, i) => T(s, sub(t), 9.05, 2.5 + i * 0.47, 3.5, 0.4, { fontSize: 12.5, color: "D6E4F2", valign: "middle" }));
   T(s, "≈ 40,4 °C", 9.05, 4.45, 3.45, 0.8, { fontFace: HEAD, fontSize: 40, bold: true, color: ORANGE });
-  T(s, "Thuộc mức ≥ 38 °C: Cực kỳ nguy hiểm (cảm nhận cao hơn nhiệt độ đo 8,4 °C).", 9.05, 5.4, 3.45, 0.9, { fontSize: 11.5, color: SOFT });
+  T(s, "Thuộc mức 32–41 °C: Rất thận trọng theo thang NOAA (cảm nhận cao hơn nhiệt độ đo 8,4 °C).", 9.05, 5.4, 3.45, 0.9, { fontSize: 11.5, color: SOFT });
   s.addNotes("Chỉ số nóng bức được tính bốn bước. Đổi nhiệt độ sang độ F, tính nhanh theo Steadman. Nếu kết quả từ 80 độ F trở lên thì dùng phương trình hồi quy Rothfusz 9 hạng tử của Cơ quan Khí tượng Mỹ. Cuối cùng đổi lại độ C. Ví dụ 32 độ C và độ ẩm 70 phần trăm cho kết quả khoảng 40,4 độ C. Cùng một hàm chạy trên ESP32 và trên máy chủ.");
 
   // ===== 13. Hai nguồn dữ liệu =====
   s = content("Hai nguồn dữ liệu huấn luyện và bài toán thích nghi địa phương", "MÔ HÌNH HỌC SÂU", SEC[2]);
   const src = [
-    ["NGUỒN 1 · PRE-TRAINING", TEAL, "279.660 giờ", "Dữ liệu khí tượng dài hạn do GVHD cung cấp", "220.867", "55.217", "Học quy luật chu kỳ ngày – đêm, mùa và quán tính nhiệt."],
-    ["NGUỒN 2 · FINE-TUNING VÀ ĐÁNH GIÁ", ORANGE, "1.080 giờ (45 ngày)", "Tọa độ Phú Hòa – Thủ Dầu Một: lịch sử Open-Meteo + dao động cục bộ mô phỏng (AR(1))", "851", "213", "Tập test là 20 % cuối chuỗi theo thời gian, không dùng khi huấn luyện."],
+    ["NGUỒN 1 · PRE-TRAINING (V1)", TEAL, "279.660 giờ", "Dữ liệu khí tượng dài hạn do GVHD cung cấp (không rõ khung thời gian gốc)", "220.867", "55.217", "Học quy luật chu kỳ ngày – đêm, mùa và quán tính nhiệt."],
+    ["NGUỒN 2 · TẬP MÔ PHỎNG PHÚ HÒA", ORANGE, "1.080 giờ (45 ngày)", "Tập mô phỏng Open-Meteo + dao động AR(1) (KHÔNG phải đo thật SHT31)", "851", "213", "723 mẫu cập nhật + 128 val nội bộ; 213 test đối chứng (chưa kiểm chứng trạm thật)."],
   ];
   src.forEach(([tag, c, big, sub, tr, te, note], i) => {
     const cx = 0.6 + i * 6.17;
@@ -512,17 +513,17 @@ async function build() {
   T(s, "Vì sao phải thích nghi địa phương?", 0.85, 5.28, 5.5, 0.34, { fontSize: 13, bold: true, color: NAVY });
   T(s, "Mô hình nền đưa thẳng vào tập test Phú Hòa: R² giảm từ 0,77 (+1h) xuống 0,23 (+3h) và −0,28 (+5h). Phân phối khí hậu địa phương khác dữ liệu nền.", 0.85, 5.64, 5.5, 1.05, { fontSize: 11.5, color: INK });
   card(s, 6.77, 5.18, 5.96, 1.57, { fill: LOR, line: LOR });
-  T(s, "Dữ liệu trạm thật ESP32_01", 7.02, 5.28, 5.5, 0.34, { fontSize: 13, bold: true, color: NAVY });
-  T(s, "5.962 bản ghi (29/10–09/12/2026) nhưng mới ≈ 40 giờ có số đo, đoạn liên tục dài nhất 6 giờ (cần 17 giờ cho một cửa sổ). auto_finetune.py tinh chỉnh lại mỗi 30 ngày khi đủ dữ liệu.", 7.02, 5.64, 5.5, 1.05, { fontSize: 11.5, color: INK });
-  s.addNotes("Em dùng hai nguồn dữ liệu. Nguồn một là 279.660 giờ dữ liệu khí tượng dài hạn do thầy hướng dẫn cung cấp, dùng để huấn luyện mô hình nền. Nguồn hai là 1.080 giờ, tức 45 ngày, tại tọa độ Phú Hòa. Em nói rõ: đây là lịch sử Open-Meteo tại tọa độ trạm cộng thêm dao động cục bộ mô phỏng, vì trạm thật mới chạy chưa đủ dài. Trạm thật hiện có gần 6 nghìn bản ghi nhưng chỉ khoảng 40 giờ có số đo, chưa đủ để tạo cửa sổ huấn luyện; công cụ auto_finetune sẽ tự tinh chỉnh định kỳ khi đủ dữ liệu.");
+  T(s, "Dữ liệu trạm thật ESP32_01 & nghiên cứu v2", 7.02, 5.28, 5.5, 0.34, { fontSize: 13, bold: true, color: NAVY });
+  T(s, "ESP32_01 mới có ≈ 41 giờ rời rạc (tối đa 6 giờ liên tục; cần ≥ 152 cửa sổ 17 giờ để chấm thật qua script đánh giá). Đã huấn luyện riêng v2 trên 5 năm ERA5-Land (43.183 giờ), giữ tách biệt chưa thay v1.", 7.02, 5.64, 5.5, 1.05, { fontSize: 10.6, color: INK });
+  s.addNotes("Em dùng hai nguồn dữ liệu cho mô hình v1 đang chạy. Nguồn một là 279.660 giờ dữ liệu khí tượng dài hạn do thầy hướng dẫn cung cấp để huấn luyện mô hình nền. Nguồn hai là 1.080 giờ mô phỏng từ Open-Meteo cộng dao động AR(1) tại tọa độ Phú Hòa, không phải số đo thật SHT31. Ngoài ra em đã nghiên cứu thu thập 5 năm tái phân tích ERA5-Land (43.183 giờ) và đối chiếu NOAA Tân Sơn Nhất để huấn luyện thử nghiệm LSTM v2 tách biệt, chưa thay v1 cho đến khi ESP32_01 chạy liên tục đủ 7 ngày để kiểm định trực tiếp bằng evaluate_real_station.py.");
 
   // ===== 14. Transfer Learning =====
   s = content("Phương pháp Transfer Learning: Pre-training → Fine-tuning", "MÔ HÌNH HỌC SÂU", SEC[2]);
   const tl = [
     ["FaDatabase", "Pre-train", "Huấn luyện trên 279.660 giờ dữ liệu nền (Adam, EarlyStopping patience 6)", TEAL],
     ["FaKey", "Lưu trọng số và scaler", "Lưu mô hình nền .keras; giữ nguyên MinMaxScaler, không fit lại", BLUE],
-    ["FaSliders", "Fine-tune", "Học tiếp 851 cửa sổ Phú Hòa: lr = 3·10⁻⁴, shuffle = False, patience 5", ORANGE],
-    ["FaListCheck", "Đánh giá", "So sánh trước/sau trên 213 cửa sổ test; auto_finetune chỉ giữ mô hình mới nếu tốt hơn", NAVY],
+    ["FaSliders", "Fine-tune", "Học tiếp trên tập mô phỏng 45 ngày (723 train / 128 val): lr = 3·10⁻⁴, patience 5", ORANGE],
+    ["FaListCheck", "Đánh giá", "Đối chiếu trên 213 cửa sổ test mô phỏng; khi đủ 7 ngày thật sẽ chấm lại bằng evaluate_real_station.py", NAVY],
   ];
   for (let i = 0; i < 4; i++) {
     const cx = 0.6 + i * 3.0933;
@@ -574,15 +575,15 @@ async function build() {
     T(s, d, 9.5, y, 3.1, 0.54, { fontSize: 11, color: c, valign: "middle", align: "right" });
   });
   T(s, [{ text: "Tổng 29.925 tham số", options: { bold: true, color: NAVY } }, { text: " · tối ưu Adam · hàm mất mát MSE", options: { color: MUTED } }], 7.6, 6.2, 5.13, 0.4, { fontSize: 12, align: "center", valign: "middle" });
-  s.addNotes("LSTM là mạng hồi quy có ô nhớ và ba cổng: cổng quên quyết định bỏ bớt thông tin cũ, cổng vào chọn thông tin mới, cổng ra tạo trạng thái ẩn. Nhờ vậy LSTM nhớ được xu hướng nhiều giờ trước, tốt hơn RNN thường. Mô hình của em nhận 12 giờ chỉ số nóng bức gần nhất, qua hai tầng LSTM 64 và 32 đơn vị xen Dropout 0,2, rồi hai tầng Dense, cho ra 5 giá trị từ +1 đến +5 giờ. Tổng cộng 29.925 tham số. Dự báo mưa không do LSTM mà lấy từ Open-Meteo.");
+  s.addNotes("LSTM là mạng hồi quy có ô nhớ và ba cổng: cổng quên quyết định bỏ bớt thông tin cũ, cổng vào chọn thông tin mới, cổng ra tạo trạng thái ẩn. Nhờ vậy LSTM nhớ được xu hướng nhiều giờ trước, tốt hơn RNN thường. Mô hình của em nhận 12 giờ chỉ số nóng bức gần nhất, qua hai tầng LSTM 64 và 32 đơn vị xen Dropout 0,2, rồi hai tầng Dense, cho ra 5 giá trị từ +1 đến +5 giờ. Tổng cộng 29.925 tham số. HeatWatch không dự báo mưa; LSTM chỉ dự báo chỉ số nóng bức, còn cảm biến mưa chỉ báo mưa thực tế tại trạm thật.");
 
   // ===== 16. Tiền xử lý & huấn luyện =====
   s = content("Tiền xử lý, chuẩn hóa Min-Max và huấn luyện", "MÔ HÌNH HỌC SÂU", SEC[2]);
   const prep = [
     ["Làm sạch", "Giữ T ∈ [−20; 80] °C, RH ∈ [0; 100] %; loại bản ghi lỗi"],
-    ["Gom theo giờ", "Lấy trung bình mỗi giờ; nội suy khe trống ≤ 2 giờ"],
+    ["Gom theo giờ", "Trung bình mỗi giờ; runtime mặc định KHÔNG nội suy (chỉ nội suy khe ≤ 2 giờ khi bật cờ)"],
     ["Cửa sổ trượt liên tục", "12 giờ vào → 5 giờ ra; bỏ cửa sổ có giờ bị đứt"],
-    ["Chia theo thời gian", "80 % đầu huấn luyện, 20 % cuối kiểm tra; không xáo trộn nên không rò rỉ tương lai"],
+    ["Chia theo thời gian", "80 % train / 20 % test (v1); nghiên cứu v2 ERA5-Land chia trên giờ gốc 70/15/15, 0 rò rỉ"],
     ["Chuẩn hóa Min-Max", "Fit trên tập train rồi áp cho test; fine-tune giữ scaler của pre-train"],
     ["Huấn luyện", "MSE + Adam, EarlyStopping (patience 6 / 5), validation_split 0,15, shuffle = False"],
   ];
@@ -659,15 +660,15 @@ async function build() {
   const hd = (t) => ({ text: t, options: { bold: true, color: WHITE, fill: { color: NAVY }, align: "center" } });
   const rowOpt = (fill, bold = false, color = INK, italic = false) => (t, i) => ({ text: t, options: { fill: { color: fill }, bold, color, italic, align: i ? "center" : "left" } });
   const rows19 = [
-    ["Mô hình (cùng tập test Phú Hòa, 1.065 điểm dự báo)", "MAE (°C)", "RMSE (°C)", "R²", "≤ 1 °C", "≤ 1,5 °C", "≤ 2 °C"].map(hd),
+    ["Mô hình (tập test mô phỏng Phú Hòa, 1.065 điểm)", "MAE (°C)", "RMSE (°C)", "R²", "≤ 1 °C", "≤ 1,5 °C", "≤ 2 °C"].map(hd),
     [{ text: [{ text: "Persistence (ŷ = y" }, { text: "t", options: { subscript: true } }, { text: ")" }], options: { fill: { color: WHITE }, color: INK } },
       ...["2,82", "3,86", "0,0939", "32,30 % (344)", "43,38 % (462)", "52,11 % (555)"].map((t) => ({ text: t, options: { fill: { color: WHITE }, color: INK, align: "center" } }))],
     ["LSTM chưa fine-tune (pre-train)", "2,69", "3,54", "0,2371", "26,76 % (285)", "36,71 % (391)", "47,51 % (506)"].map(rowOpt("F7FAFD")),
-    ["LSTM sau fine-tune (đề xuất)", "1,90", "2,52", "0,6132", "35,02 % (373)", "50,89 % (542)", "64,04 % (682)"].map(rowOpt(LOR, true, NAVY)),
-    ["(Tham chiếu) Pre-train trên tập nền 55.217 mẫu", "1,01", "1,40", "0,7682", "—", "—", "—"].map(rowOpt(WHITE, false, MUTED, true)),
+    ["LSTM v1 sau fine-tune (đang chạy)", "1,90", "2,52", "0,6132", "35,02 % (373)", "50,89 % (542)", "64,04 % (682)"].map(rowOpt(LOR, true, NAVY)),
+    ["(Tham chiếu) Nghiên cứu v2 trên test ERA5 2026", "1,49", "2,01", "0,7770", "46,86 %", "61,07 %", "72,41 %"].map(rowOpt(WHITE, false, MUTED, true)),
   ];
   s.addTable(rows19, { x: 0.6, y: 1.42, w: 12.13, colW: [4.0, 1.15, 1.15, 1.05, 1.6, 1.6, 1.58], rowH: 0.34, fontFace: BODY, fontSize: 11.5, valign: "middle", border: { type: "solid", pt: 0.75, color: LINE }, margin: [0.02, 0.08, 0.02, 0.08] });
-  T(s, "Số trong ngoặc: số điểm đạt ngưỡng trên 1.065 điểm (213 cửa sổ × 5 mốc).", 0.6, 3.2, 12.13, 0.26, { fontSize: 10.5, color: MUTED, italic: true });
+  T(s, "Lưu ý trung thực: bảng trên đo trên tập mô phỏng (chưa kiểm chứng cảm biến thật ESP32_01); số trong ngoặc là số điểm / 1.065 điểm.", 0.6, 3.2, 12.13, 0.26, { fontSize: 10.2, color: MUTED, italic: true });
   fitImage(s, BD("c1_so_sanh_3_mo_hinh.png"), 2468, 880, 0.6, 3.5, 12.13, 3.25, { frame: WHITE });
   s.addNotes("Trên cùng tập test Phú Hòa gồm 213 cửa sổ, tức 1.065 điểm dự báo. Persistence có MAE 2,82 độ. Mô hình nền chưa tinh chỉnh chỉ tốt hơn một chút, 2,69 độ. Sau fine-tune, MAE còn 1,90 độ, RMSE 2,52, R² 0,6132. Với ngưỡng sai số 1 độ C, 35,02 phần trăm điểm dự báo đạt; với ngưỡng 2 độ C là 64,04 phần trăm. Em nhấn mạnh đây là tỷ lệ đạt ngưỡng, không phải độ chính xác.");
 
@@ -676,7 +677,7 @@ async function build() {
   fitImage(s, BD("c6_nguong_va_mae_theo_moc.png"), 1367, 649, 0.6, 1.42, 5.96, 2.83, { frame: WHITE });
   fitImage(s, BD("c7_du_bao_vs_thuc_te_nho.png"), 1368, 649, 6.77, 1.42, 5.96, 2.83, { frame: WHITE });
   const rows20 = [
-    ["Mốc (213 mẫu/mốc)", "MAE (°C)", "RMSE (°C)", "R²", "≤ 1 °C", "≤ 1,5 °C", "≤ 2 °C"].map(hd),
+    ["Mốc (213 mẫu mô phỏng/mốc)", "MAE (°C)", "RMSE (°C)", "R²", "≤ 1 °C", "≤ 1,5 °C", "≤ 2 °C"].map(hd),
     ["+1 giờ", "1,22", "1,64", "0,8333", "52,58 % (112)", "68,54 % (146)", "82,16 % (175)"].map(rowOpt(LOR, true, NAVY)),
     ["+2 giờ", "1,72", "2,26", "0,6861", "38,97 % (83)", "56,34 % (120)", "67,14 % (143)"].map(rowOpt(WHITE)),
     ["+3 giờ", "2,05", "2,65", "0,5738", "32,86 % (70)", "46,95 % (100)", "58,22 % (124)"].map(rowOpt("F7FAFD")),
@@ -692,13 +693,13 @@ async function build() {
   s = content("Website công khai “/” và trang quản trị “/admin”", "ỨNG DỤNG", SEC[3]);
   fitImage(s, A("web_cong_khai_dau.png"), 2160, 1350, 0.6, 1.45, 5.96, 3.73, { frame: WHITE });
   fitImage(s, A("admin_dau.png"), 2160, 1350, 6.77, 1.45, 5.96, 3.73, { frame: WHITE });
-  [["Trang công khai “/”", ["Bản đồ vệ tinh Esri giữ nhãn Hoàng Sa – Trường Sa, vùng nhiệt quanh trạm", "Thời tiết hiện tại, dự báo 5 giờ, lịch sử", "Tìm đường tránh nóng bức và hạn chế mưa"]],
-    ["Trang quản trị “/admin”", ["Đăng nhập phiên + CSRF; tổng quan trạm và cảnh báo", "Quản lý thiết bị, chẩn đoán phần cứng, lịch sử, xuất CSV", "Bảng chỉ số LSTM (MAE, RMSE, R² theo mốc)"]]].forEach(([t, items], i) => {
+  [["Trang công khai “/”", ["Bản đồ vệ tinh Esri giữ nhãn Hoàng Sa – Trường Sa, 5 màu NOAA, nhãn trạm mô phỏng", "Thời tiết từ trạm đo (bán kính 3 km), chọn 5 mốc dự báo LSTM (+1h…+5h)", "Lịch sử, biểu đồ, xuất CSV và cảnh báo theo đợt (chỉ trạm thật)"]],
+    ["Trang quản trị “/admin”", ["Đăng nhập phiên + CSRF; quản lý thiết bị và mục Người dùng (tài khoản Telegram/Zalo)", "Chẩn đoán phần cứng, lịch sử, xuất CSV và thẻ tiến độ dữ liệu trạm thật", "Bảng chỉ số LSTM (ghi rõ dữ liệu mô phỏng, chưa kiểm chứng trên cảm biến thật)"]]].forEach(([t, items], i) => {
     const cx = 0.6 + i * 6.17;
-    T(s, t, cx, 5.35, 5.96, 0.36, { fontSize: 14, bold: true, color: NAVY });
-    T(s, bullets(items, { gap: 3 }), cx, 5.75, 5.96, 1.05, { fontSize: 11.5, color: INK });
+    T(s, t, cx, 5.32, 5.96, 0.34, { fontSize: 14, bold: true, color: NAVY });
+    T(s, bullets(items, { gap: 3 }), cx, 5.7, 5.96, 1.15, { fontSize: 11, color: INK });
   });
-  s.addNotes("Đây là ảnh chụp thật. Bên trái là trang công khai: bản đồ vệ tinh Esri vẫn giữ nhãn Hoàng Sa, Trường Sa, có vùng nhiệt quanh trạm, thời tiết, dự báo 5 giờ và tìm đường. Bên phải là trang quản trị sau khi đăng nhập: tổng quan trạm, quản lý thiết bị, chẩn đoán phần cứng, lịch sử, xuất CSV và bảng đánh giá mô hình LSTM.");
+  s.addNotes("Đây là giao diện website. Bên trái là trang công khai: bản đồ vệ tinh Esri giữ nhãn Hoàng Sa, Trường Sa, tô 5 màu theo thang NOAA và gắn nhãn rõ trạm mô phỏng; hiển thị thời tiết trực tiếp từ trạm đo trong bán kính 3 km, bộ chọn 5 mốc dự báo LSTM từ +1 đến +5 giờ, lịch sử và cảnh báo theo đợt. Phần tìm đường đã đưa riêng lên app di động. Bên phải là trang quản trị sau khi đăng nhập: quản lý thiết bị, mục Người dùng quản lý tài khoản Telegram/Zalo, chẩn đoán phần cứng, thẻ theo dõi dữ liệu trạm thật và bảng chỉ số LSTM.");
 
   // ===== 22. Flutter =====
   s = content("Ứng dụng di động đa nền tảng Flutter", "ỨNG DỤNG", SEC[3]);
@@ -708,102 +709,102 @@ async function build() {
     fitImage(s, A(f), 1030, 2230, cx, 1.42, 1.96, 4.25, { frame: "C9D6E3" });
     T(s, t, cx - 0.15, 5.76, 2.26, 0.32, { fontSize: 12.5, bold: true, color: NAVY, align: "center" });
   });
-  ["4 tab", "Sáng / Tối", "Tiếng Việt / English", "Đổi địa chỉ máy chủ", "Thông báo nền Android", "«Xin chào trợ lý AI»"].forEach((t, i) => {
+  ["4 tab · 5 màu NOAA", "Tài khoản SĐT", "Sáng/Tối · VI/EN", "Tìm đường tránh nóng", "Thông báo nền Android", "«Xin chào trợ lý»"].forEach((t, i) => {
     const cx = 0.6 + i * 2.045;
     rect(s, cx, 6.25, 1.9, 0.48, i % 2 ? LTEAL : LBLUE, { round: 0.08 });
-    T(s, t, cx, 6.25, 1.9, 0.48, { fontSize: 11, bold: true, color: i % 2 ? TEAL : BLUE, align: "center", valign: "middle" });
+    T(s, t, cx, 6.25, 1.9, 0.48, { fontSize: 10.5, bold: true, color: i % 2 ? TEAL : BLUE, align: "center", valign: "middle" });
   });
-  s.addNotes("Ứng dụng viết bằng Flutter nên chạy được trên Android, Web và iOS. Có bốn tab: Thời tiết, Bản đồ, Cảnh báo, Cài đặt; có giao diện Sáng, Tối, song ngữ Việt Anh, đổi được địa chỉ máy chủ. Trên Android có thông báo nền. Người dùng có thể gọi trợ lý bằng câu Xin chào trợ lý AI hoặc Hey trợ lý AI.");
+  s.addNotes("Ứng dụng viết bằng Flutter nên chạy được trên Android, Web và iOS. Có bốn tab: Thời tiết (với chọn 5 mốc dự báo +1h đến +5h), Bản đồ (kèm tìm đường tránh nóng và dẫn đường xe máy), Cảnh báo (gộp theo đợt, chỉ trạm thật), Cài đặt (có thẻ Tài khoản ở trên cùng để đăng ký/đăng nhập bằng số điện thoại cho Telegram/Zalo). Hỗ trợ Sáng, Tối, song ngữ Việt Anh, thông báo nền Android và gọi trợ lý bằng câu Xin chào trợ lý hoặc Hey trợ lý.");
 
   // ===== 23. Tìm đường =====
-  s = content("Tìm đường tránh mưa/nóng bức và dẫn đường từng bước", "ỨNG DỤNG", SEC[3]);
+  s = content("Tìm đường tránh nóng (trên App) và dẫn đường từng bước", "ỨNG DỤNG", SEC[3]);
   const mp = fitImage(s, A("web_tim_duong_ban_do_cat.png"), 1108, 717, 0.6, 1.42, 5.6, 3.62, { frame: WHITE });
-  T(s, "Ảnh chụp thật trên web: 3 tuyến Valhalla, tuyến cam được đề xuất (4,5 km · 14 phút).", 0.6, mp.y + mp.h + 0.1, 5.6, 0.3, { fontSize: 10, italic: true, color: MUTED });
+  T(s, "Minh họa 3 tuyến Valhalla xe máy; tính năng tìm & dẫn đường hiện đặt riêng trên App Flutter.", 0.6, mp.y + mp.h + 0.1, 5.6, 0.3, { fontSize: 10, italic: true, color: MUTED });
   card(s, 0.6, 5.55, 5.6, 1.2);
   formula(s, "f_diem_tuyen", 0.8, 5.6, 0.5);
-  T(s, "E = 0,6 × phút phơi nhiễm nóng + 0,4 × phút mưa. Nóng: 0 khi HI < 32 °C, 0,35 + 0,65·(HI − 32)/6 khi HI ≥ 32 (tối đa 1).", 0.8, 6.15, 5.25, 0.56, { fontSize: 10.5, color: INK });
+  T(s, "E = phút phơi nhiễm nóng bức (đã bỏ trọng số mưa 40 %). Nóng: 0 khi HI < 32 °C, 0,35 + 0,65·(HI − 32)/9 khi HI ≥ 32 (tối đa 1 ở 41 °C).", 0.8, 6.15, 5.25, 0.56, { fontSize: 10.2, color: INK });
   const rt = [
-    ["FaRoute", "Valhalla tìm tối đa 3 tuyến", "Xe máy: tuyến mặc định, tuyến ngắn nhất, tuyến tránh cao tốc, trạm thu phí, phà"],
+    ["FaRoute", "Valhalla tìm tối đa 3 tuyến xe máy", "Tuyến mặc định, tuyến ngắn nhất, tuyến tránh cao tốc, trạm thu phí, phà; chọn tuyến trên App"],
     ["FaSliders", "Chia đoạn theo thời gian di chuyển", "Số đoạn = min(24, max(1, ⌈km/2⌉, ⌈giây/300⌉)): mỗi đoạn ≤ 2 km hoặc 5 phút"],
-    ["FaTemperatureHigh", "HI và mưa đúng giờ xe đi qua", "HI: trạm ESP32 ≤ 2 km, số đo ≤ 15 phút → dự báo LSTM 1–5 h → Open-Meteo. Mưa: Open-Meteo"],
-    ["FaBullseye", "Xếp hạng 3 tuyến", "S nhỏ nhất → Đề xuất; E nhỏ nhất → Ít nguy cơ nhất; quãng đường ngắn nhất → Ngắn nhất"],
-    ["FaMotorcycle", "Dẫn đường từng bước", "Đọc hướng dẫn bằng giọng nói; lệch tuyến 2 lần định vị liên tiếp → tự tìm lại đường; khởi hành tối đa sau 5 giờ"],
+    ["FaTemperatureHigh", "HI từ trạm IoT & báo mưa thực tế", "Ưu tiên trạm thật ≤ 2 km (số đo ≤ 15 phút → LSTM 1–5 h), sau đó mới trạm mô phỏng; KHÔNG Open-Meteo. Trạm thật báo mưa → thông báo"],
+    ["FaBullseye", "Xếp hạng chỉ theo nóng bức", "S nhỏ nhất → Đề xuất; E nhỏ nhất → Ít nóng nhất; ngắn nhất → Ngắn nhất. Thiếu dữ liệu → nêu rõ lý do & tỉ lệ đoạn có số liệu"],
+    ["FaMotorcycle", "Dẫn đường từng bước trên App", "Icon xe máy + cờ đích, đọc hướng dẫn giọng nói; lệch tuyến 2 lần → tự tìm lại; giờ khởi hành tối đa +5 giờ"],
   ];
   for (let i = 0; i < rt.length; i++) {
     const y = 1.42 + i * 1.07;
     card(s, 6.45, y, 6.28, 0.97);
     await badge(s, rt[i][0], 6.6, y + 0.21, 0.55, i === 3 ? ORANGE : (i % 2 ? TEAL : BLUE));
-    T(s, rt[i][1], 7.3, y + 0.07, 5.3, 0.32, { fontSize: 12.5, bold: true, color: NAVY });
-    T(s, rt[i][2], 7.3, y + 0.4, 5.3, 0.55, { fontSize: 11, color: MUTED });
+    T(s, rt[i][1], 7.3, y + 0.07, 5.3, 0.3, { fontSize: 12.2, bold: true, color: NAVY });
+    T(s, rt[i][2], 7.3, y + 0.38, 5.3, 0.57, { fontSize: 10.5, color: MUTED });
   }
-  s.addNotes("Tính năng mở rộng: tìm đường tránh mưa và nóng bức. Valhalla trả về tối đa ba tuyến cho xe máy. Mỗi tuyến được chia đoạn tối đa 2 km hoặc 5 phút, và ở mỗi đoạn em lấy chỉ số nóng bức và khả năng mưa đúng giờ xe đi qua: ưu tiên trạm ESP32 thật trong bán kính 2 km, rồi dự báo LSTM, cuối cùng là Open-Meteo. Điểm xếp hạng gồm 60 phần trăm mức phơi nhiễm, 25 phần trăm thời gian, 15 phần trăm quãng đường. Khi dẫn đường, ứng dụng đọc giọng nói và tự tìm lại đường nếu đi lệch.");
+  s.addNotes("Tính năng mở rộng trên ứng dụng Flutter: tìm đường tránh nóng và dẫn đường từng bước cho xe máy. Valhalla trả tối đa ba tuyến. Mỗi tuyến chia đoạn tối đa 2 km hoặc 5 phút và lấy chỉ số nóng bức đúng giờ xe đi qua: luôn ưu tiên trạm thật ESP32 trong bán kính 2 km (số đo hiện tại rồi dự báo LSTM 1 đến 5 giờ), chỉ dùng trạm mô phỏng khi không có trạm thật, không còn dùng Open-Meteo. Xếp hạng tuyến chỉ tính theo mức phơi nhiễm nóng bức (60 phần trăm), thời gian (25 phần trăm) và quãng đường (15 phần trăm); cảm biến mưa của trạm thật quanh tuyến chỉ dùng để hiện thông báo mưa thực tế, không dự báo mưa.");
 
   // ===== 24. Trợ lý giọng nói =====
-  s = content("Trợ lý giọng nói AI: kiến trúc lai bộ luật + Claude", "ỨNG DỤNG", SEC[3]);
-  const va = [["FaMicrophone", "Gọi «Xin chào trợ lý AI»", "hoặc bấm nút mic"], ["FaWaveSquare", "Nhận giọng nói", "speech_to_text trên máy"], ["FaPaperPlane", "Gửi /api/assistant", "kèm ngữ cảnh hội thoại"]];
+  s = content("Trợ lý giọng nói AI: kiến trúc lai bộ luật + Gemini", "ỨNG DỤNG", SEC[3]);
+  const va = [["FaMicrophone", "Gọi «Xin chào trợ lý»", "hoặc «Hey trợ lý» / nút mic"], ["FaWaveSquare", "Nhận giọng nói", "speech_to_text trên máy"], ["FaPaperPlane", "Gửi /api/assistant", "kèm ngữ cảnh (không gửi SĐT/token)"]];
   for (let i = 0; i < 3; i++) {
     const cx = 0.6 + i * 3.2;
     card(s, cx, 1.45, 2.95, 0.88);
     await badge(s, va[i][0], cx + 0.15, 1.6, 0.56, BLUE);
-    T(s, va[i][1], cx + 0.82, 1.5, 2.05, 0.4, { fontSize: 12, bold: true, color: NAVY, valign: "middle" });
-    T(s, va[i][2], cx + 0.82, 1.88, 2.05, 0.35, { fontSize: 10.5, color: MUTED });
+    T(s, va[i][1], cx + 0.82, 1.5, 2.05, 0.4, { fontSize: 11.8, bold: true, color: NAVY, valign: "middle" });
+    T(s, va[i][2], cx + 0.82, 1.88, 2.05, 0.35, { fontSize: 10.2, color: MUTED });
     if (i < 2) arrow(s, cx + 2.97, 1.89, cx + 3.18, 1.89, BLUE, { width: 2 });
   }
-  card(s, 0.6, 2.58, 4.5, 1.75, { fill: LBLUE, line: BLUE });
-  T(s, "1. Bộ luật tiếng Việt (chạy trước)", 0.8, 2.66, 4.2, 0.36, { fontSize: 12.5, bold: true, color: BLUE });
-  T(s, bullets(["Từ chối câu ngoài phạm vi, việc ngoài app", "Chưa rõ ý → hỏi lại: intent, confirm_route, confirm_weather, plan_time, confirm_origin", "Không tự đoán chỉ vì nghe tên địa điểm"], { gap: 3 }), 0.8, 3.05, 4.15, 1.5, { fontSize: 11, color: INK });
-  card(s, 5.4, 2.58, 4.5, 1.75, { fill: LOR, line: ORANGE });
-  T(s, "2. Claude API (claude-opus-5-5)", 5.6, 2.66, 4.2, 0.36, { fontSize: 12.5, bold: true, color: ORANGE });
-  T(s, bullets(["System prompt được cache, 75 câu mẫu kiểm thử chéo", "Đề xuất của Claude được bộ luật kiểm tra lại", "Lỗi hoặc mất mạng → tự dùng bộ luật"], { gap: 3 }), 5.6, 3.05, 4.15, 1.5, { fontSize: 11, color: INK });
-  arrow(s, 5.1, 3.45, 5.38, 3.45, NAVY, { width: 2 });
-  T(s, "8 thao tác điều khiển app", 0.6, 4.5, 5, 0.3, { fontSize: 12, bold: true, color: NAVY });
+  card(s, 0.6, 2.58, 4.5, 1.8, { fill: LBLUE, line: BLUE });
+  T(s, "1. Bộ luật tiếng Việt (chạy trước)", 0.8, 2.66, 4.2, 0.34, { fontSize: 12.5, bold: true, color: BLUE });
+  T(s, bullets(["Từ chối câu ngoài phạm vi, việc ngoài app", "Chưa rõ ý → hỏi lại (intent, confirm_route, confirm_weather, plan_time, confirm_origin)", "Mở Cài đặt khi nhờ bật cảnh báo Telegram/Zalo"], { gap: 3 }), 0.8, 3.04, 4.15, 1.3, { fontSize: 10.6, color: INK });
+  card(s, 5.4, 2.58, 4.5, 1.8, { fill: LOR, line: ORANGE });
+  T(s, "2. Gemini API (gemini-3.5-flash-lite)", 5.6, 2.66, 4.2, 0.34, { fontSize: 12.2, bold: true, color: ORANGE });
+  T(s, bullets(["REST API (gói miễn phí), đầu ra JSON theo schema, 78 câu mẫu nghiệp vụ", "Mọi đề xuất qua _enforce kiểm tra; lỗi / 429 tự dùng bộ luật", "Đánh giá thật 284 câu: 78/78 mẫu (100 %), tổng 253/284 (89,1 %)"], { gap: 3 }), 5.6, 3.04, 4.15, 1.3, { fontSize: 10.6, color: INK });
+  arrow(s, 5.1, 3.48, 5.38, 3.48, NAVY, { width: 2 });
+  T(s, "8 thao tác điều khiển app", 0.6, 4.54, 5, 0.28, { fontSize: 12, bold: true, color: NAVY });
   ["rain_route", "weather_at", "open_tab", "locate_me", "nav_start", "nav_stop", "reroute", "answer"].forEach((t, i) => {
-    const cx = 0.6 + (i % 4) * 2.34, cy = 4.86 + Math.floor(i / 4) * 0.42;
+    const cx = 0.6 + (i % 4) * 2.34, cy = 4.88 + Math.floor(i / 4) * 0.42;
     rect(s, cx, cy, 2.2, 0.34, WHITE, { round: 0.05, line: LINE });
     T(s, t, cx, cy, 2.2, 0.34, { fontFace: MONO, fontSize: 10.5, bold: true, color: TEAL, align: "center", valign: "middle" });
   });
   rect(s, 0.6, 5.85, 9.3, 0.9, LTEAL, { round: 0.06 });
   s.addImage({ data: await icon("FaVolumeHigh", TEAL), x: 0.78, y: 6.12, w: 0.36, h: 0.36 });
-  T(s, "Giọng đọc máy chủ: Edge TTS (vi-VN-HoaiMyNeural), mất mạng tự chuyển Piper offline. Tự tắt sau 12 s im lặng; quên ngữ cảnh sau 5 phút.", 1.25, 5.85, 8.55, 0.9, { fontSize: 11.5, color: NAVY, valign: "middle" });
+  T(s, "Giọng đọc máy chủ: Edge TTS (vi-VN-HoaiMyNeural), mất mạng tự chuyển Piper offline. Giới hạn 20 câu/phút; tự tắt sau 12 s im lặng; quên ngữ cảnh sau 5 phút.", 1.25, 5.85, 8.55, 0.9, { fontSize: 11.2, color: NAVY, valign: "middle" });
   fitImage(s, A("app_tro_ly_tra_loi.png"), 1030, 2230, 10.15, 1.42, 2.58, 5.33, { frame: "C9D6E3" });
-  s.addNotes("Trợ lý giọng nói dùng kiến trúc lai. Câu nói đi qua bộ luật tiếng Việt trước: câu ngoài phạm vi bị từ chối, câu chưa rõ ý thì trợ lý hỏi lại. Khi rõ ý, Claude phân tích câu nói, nhưng mọi đề xuất của Claude lại được bộ luật kiểm tra; nếu Claude lỗi hay mất mạng thì dùng bộ luật. Trợ lý điều khiển được 8 thao tác trong app. Có 75 câu mẫu để kiểm thử nghiệp vụ. Giọng đọc dùng Edge TTS, mất mạng thì chuyển sang Piper chạy offline.");
+  s.addNotes("Trợ lý giọng nói dùng kiến trúc lai giữa bộ luật tiếng Việt và Gemini API (mặc định gemini-3.5-flash-lite, gói miễn phí). Câu nói đi qua bộ luật trước để từ chối câu ngoài phạm vi và hỏi lại khi chưa rõ ý; không bao giờ gửi số điện thoại hay token tài khoản ra ngoài. Sau đó Gemini đề xuất thao tác dưới dạng JSON theo schema kèm 78 câu mẫu nghiệp vụ, và lớp _enforce trên máy chủ kiểm tra lại để tránh bịa số đo hay thực hiện sai điều kiện. Đánh giá thực tế trên 284 câu với Gemini thật đạt 78/78 câu mẫu (100 phần trăm) và tổng 253/284 câu đúng (89,1 phần trăm); nếu lỗi mạng hoặc 429 thì tự chuyển về bộ luật (284/284). Giọng đọc dùng Edge TTS, mất mạng chuyển sang Piper offline.");
 
   // ===== 25. Cảnh báo =====
-  s = content("Phân cấp và cảnh báo đa kênh", "ỨNG DỤNG", SEC[3]);
+  s = content("Thang 5 mức NOAA và cảnh báo đa kênh theo tài khoản", "ỨNG DỤNG", SEC[3]);
   card(s, 0.6, 1.45, 7.55, 5.3);
   const X = (t) => 0.95 + (t - 20) * (6.85 / 40);
-  T(s, "Thang NOAA (5 mức): cơ sở lý thuyết", 0.85, 1.58, 7, 0.34, { fontSize: 13, bold: true, color: NAVY });
-  const noaa = [[20, 27, "8DB596", "Bình thường"], [27, 32, "F2C94C", "Thận trọng"], [32, 41, "F2994A", "Rất thận trọng"], [41, 54, "E2553F", "Nguy hiểm"], [54, 60, "9B1C1C", "Cực kỳ nguy hiểm"]];
+  T(s, "Thang NOAA / NWS (5 mức — thống nhất toàn hệ thống)", 0.85, 1.58, 7.1, 0.34, { fontSize: 13, bold: true, color: NAVY });
+  const noaa = [[20, 27, "0D9488", "An toàn"], [27, 32, "CA8A04", "Thận trọng"], [32, 41, "EA580C", "Rất thận trọng"], [41, 54, "DC2626", "Nguy hiểm"], [54, 60, "9F1239", "Cực kỳ nguy hiểm"]];
   noaa.forEach(([a, b, c, t]) => {
     rect(s, X(a), 2.0, X(b) - X(a), 0.5, c, { line: WHITE, lw: 1 });
-    T(s, t, X(a), 2.55, X(b) - X(a), 0.45, { fontSize: 10, color: MUTED, align: "center" });
+    T(s, t, X(a) - 0.04, 2.54, X(b) - X(a) + 0.08, 0.44, { fontSize: 9.5, color: INK, align: "center" });
   });
-  T(s, "HeatWatch (3 mức thực thi trong code)", 0.85, 3.2, 7, 0.34, { fontSize: 13, bold: true, color: NAVY });
-  const hw3 = [[20, 32, GREEN, "An toàn"], [32, 38, AMBER, "Cảnh báo"], [38, 60, RED, "Cực kỳ nguy hiểm"]];
-  hw3.forEach(([a, b, c, t]) => {
-    rect(s, X(a), 3.62, X(b) - X(a), 0.5, c, { line: WHITE, lw: 1 });
-    T(s, t, X(a), 3.62, X(b) - X(a), 0.5, { fontSize: 11, bold: true, color: WHITE, align: "center", valign: "middle" });
+  T(s, "Ngưỡng kích hoạt cảnh báo trong HeatWatch", 0.85, 3.18, 7.1, 0.34, { fontSize: 13, bold: true, color: NAVY });
+  const triggers = [[20, 32, "0D9488", "Theo dõi bình thường"], [32, 41, "EA580C", "Tab Cảnh báo · Chuông · App nền"], [41, 60, "DC2626", "Đẩy Bot Telegram & Zalo (mặc định)"]];
+  triggers.forEach(([a, b, c, t]) => {
+    rect(s, X(a), 3.6, X(b) - X(a), 0.5, c, { line: WHITE, lw: 1 });
+    T(s, t, X(a) + 0.04, 3.6, X(b) - X(a) - 0.08, 0.5, { fontSize: 9.6, bold: true, color: WHITE, align: "center", valign: "middle" });
   });
-  [27, 32, 38, 41, 54].forEach((t) => {
-    if (t === 32 || t === 38) [[1.93, 0.64], [3.55, 0.64]].forEach(([y0, h0]) => s.addShape(S.LINE, { x: X(t), y: y0, w: 0, h: h0, line: { color: NAVY, width: 1.5, dashType: "dash" } }));
-    T(s, `${t}`, X(t) - 0.3, 4.2, 0.6, 0.26, { fontSize: 10.5, bold: t === 32 || t === 38, color: t === 32 || t === 38 ? NAVY : MUTED, align: "center" });
+  [27, 32, 41, 54].forEach((t) => {
+    if (t === 32 || t === 41) [[1.93, 0.64], [3.53, 0.64]].forEach(([y0, h0]) => s.addShape(S.LINE, { x: X(t), y: y0, w: 0, h: h0, line: { color: NAVY, width: 1.5, dashType: "dash" } }));
+    T(s, `${t}`, X(t) - 0.3, 4.18, 0.6, 0.26, { fontSize: 10.5, bold: t === 32 || t === 41, color: t === 32 || t === 41 ? NAVY : MUTED, align: "center" });
   });
-  T(s, "°C", 7.45, 4.2, 0.5, 0.26, { fontSize: 10.5, color: MUTED });
-  T(s, bullets(["Rút gọn 3 mức cho dễ hiểu, phù hợp khí hậu nóng ẩm miền Nam, tránh «nhờn» cảnh báo", "32 °C trùng mốc NOAA; 38 °C nằm trong vùng «Rất thận trọng» để báo sớm trước vùng nguy hiểm", "Cùng ngưỡng trên ESP32, Web, App và bot"], { gap: 10 }), 0.85, 4.7, 7.1, 1.95, { fontSize: 13, color: INK });
+  T(s, "°C", 7.45, 4.18, 0.5, 0.26, { fontSize: 10.5, color: MUTED });
+  T(s, bullets(["Một nguồn chuẩn duy nhất (backend/heat_levels.py) dùng chung cho ESP32, Web (5 màu), App, trợ lý và bot", "Tab Cảnh báo, chuông và thông báo nền kích hoạt từ 32 °C (Rất thận trọng), gộp các bản tin liên tiếp thành đợt", "Telegram/Zalo gửi mặc định từ 41 °C (Nguy hiểm), đổi được qua ALERT_HEAT_INDEX trong .env"], { gap: 8 }), 0.85, 4.62, 7.1, 2.0, { fontSize: 12.2, color: INK });
   const ch = [
-    ["FaBolt", "SSE thời gian thực", "Web/App nhận số đo và cảnh báo ngay khi máy chủ lưu bản tin"],
-    ["FaMobileScreen", "Thông báo nền Android", "Workmanager kiểm tra định kỳ; cùng trạm không nhắc lại trong 60 phút"],
-    ["FaTelegram", "Telegram và Zalo", "Liên kết từng máy bằng mã 6 số; gửi khi HI ≥ 38 °C hoặc PM2.5 ≥ 55,5 µg/m³; giãn cách 30 phút"],
-    ["FaShieldHalved", "Chỉ trạm thật gửi bot", "Trạm mô phỏng không kích hoạt Telegram/Zalo"],
+    ["FaBolt", "SSE thời gian thực", "Web/App nhận số đo ngay; SSE bỏ qua trạm mô phỏng trừ khi đang xem đúng trạm đó"],
+    ["FaMobileScreen", "Thông báo nền Android", "Workmanager kiểm tra định kỳ (từ 32 °C, chỉ trạm thật); cùng trạm giãn cách 60 phút"],
+    ["FaTelegram", "Tài khoản & Telegram / Zalo", "Đăng ký SĐT + mật khẩu (token 30 ngày), liên kết mã 6 số, quên MK qua bot/admin; giãn cách 30 phút"],
+    ["FaShieldHalved", "Trung thực nguồn cảnh báo", "Chỉ trạm thật kích hoạt bot; cảm biến bụi chưa hiệu chuẩn (DUST_CALIBRATED=0) không gửi cảnh báo bụi"],
   ];
   for (let i = 0; i < ch.length; i++) {
     const y = 1.45 + i * 1.34;
     card(s, 8.4, y, 4.33, 1.22);
     await badge(s, ch[i][0], 8.55, y + 0.2, 0.55, i === 2 ? ORANGE : (i % 2 ? TEAL : BLUE));
-    T(s, ch[i][1], 9.25, y + 0.1, 3.35, 0.32, { fontSize: 12.5, bold: true, color: NAVY });
-    T(s, ch[i][2], 9.25, y + 0.43, 3.35, 0.75, { fontSize: 11, color: MUTED });
+    T(s, ch[i][1], 9.25, y + 0.1, 3.35, 0.3, { fontSize: 12.2, bold: true, color: NAVY });
+    T(s, ch[i][2], 9.25, y + 0.41, 3.35, 0.77, { fontSize: 10.6, color: MUTED });
   }
-  s.addNotes("Về lý thuyết, NOAA chia chỉ số nóng bức thành 5 mức. Hệ thống em rút gọn còn 3 mức trong code: dưới 32 độ là an toàn, từ 32 đến dưới 38 là cảnh báo nóng, từ 38 trở lên là cực kỳ nguy hiểm, để người dân dễ hiểu và không bị nhờn cảnh báo. Cảnh báo đi qua SSE thời gian thực, thông báo nền Android và bot Telegram, Zalo liên kết bằng mã 6 số; bot gửi khi chỉ số nóng bức từ 38 độ hoặc bụi PM2.5 từ 55,5 trở lên, cách nhau ít nhất 30 phút.");
+  s.addNotes("Hệ thống áp dụng thống nhất thang 5 mức chuẩn NOAA từ một nguồn duy nhất trong backend/heat_levels.py cho cả ESP32, Web, App, trợ lý và bot: dưới 27 là An toàn, 27 đến 32 Thận trọng, 32 đến 41 Rất thận trọng, 41 đến 54 Nguy hiểm và từ 54 trở lên Cực kỳ nguy hiểm. Tab Cảnh báo, chuông và thông báo nền Android kích hoạt từ 32 độ và gộp bản tin liên tiếp thành đợt. Riêng bot Telegram và Zalo yêu cầu đăng nhập tài khoản số điện thoại, gửi mặc định từ 41 độ kèm tên trạm, tọa độ và giờ đo; chỉ trạm thật mới gửi bot và không cảnh báo bụi khi chưa hiệu chuẩn.");
 
   // ===== 26. Kết quả triển khai =====
   pres.addSection({ title: SEC[4] });
@@ -812,21 +813,21 @@ async function build() {
     ["6/6", "module hoạt động: SHT31, OLED, 4G, GPS, mưa, bụi", TEAL],
     ["31/31", "CSQ: cường độ sóng 4G tối đa", BLUE],
     ["19", "vệ tinh GPS · HDOP 0,6", TEAL],
-    ["5.962", "bản ghi ESP32_01 (29/10–09/12/2026)", BLUE],
-    ["306", "test backend Python đạt (15 bộ test)", ORANGE],
-    ["237", "test Flutter đạt", ORANGE],
+    ["89,1 %", "trợ lý Gemini thật (253/284; 78/78 mẫu)", BLUE],
+    ["410", "test backend Python đạt (18 bộ test)", ORANGE],
+    ["272", "test Flutter đạt (+2 bỏ qua, analyze sạch)", ORANGE],
   ];
   st.forEach(([v, l, c], i) => {
     const cx = 0.6 + (i % 3) * 2.68, cy = 1.45 + Math.floor(i / 3) * 1.72;
     card(s, cx, cy, 2.52, 1.58);
-    T(s, v, cx + 0.1, cy + 0.12, 2.32, 0.72, { fontFace: HEAD, fontSize: 32, bold: true, color: c, align: "center", valign: "middle" });
-    T(s, l, cx + 0.15, cy + 0.88, 2.22, 0.62, { fontSize: 11, color: MUTED, align: "center" });
+    T(s, v, cx + 0.1, cy + 0.12, 2.32, 0.72, { fontFace: HEAD, fontSize: 30, bold: true, color: c, align: "center", valign: "middle" });
+    T(s, l, cx + 0.15, cy + 0.88, 2.22, 0.62, { fontSize: 10.6, color: MUTED, align: "center" });
   });
   card(s, 0.6, 4.98, 7.88, 1.77, { fill: LBLUE, line: LBLUE });
-  T(s, bullets(["75 câu mẫu nghiệp vụ trợ lý được kiểm thử tự động cùng bộ backend", "Kiểm thử nghiệm thu 8 trạm mô phỏng và các kịch bản biên (mất GPS, module lỗi, dữ liệu sai)", "Chạy thử thực tế Web và App trên trình duyệt; ảnh trong báo cáo là ảnh chụp thật"], { gap: 10 }), 0.85, 5.15, 7.45, 1.5, { fontSize: 13, color: NAVY });
+  T(s, bullets(["Trợ lý Gemini (gemini-3.5-flash-lite): 100 % đúng trên 78 câu mẫu nghiệp vụ; bộ luật dự phòng đạt 284/284", "Kiểm thử tự động đầy đủ tài khoản SĐT, thang 5 mức NOAA, tìm đường tránh nóng, trạm mô phỏng & kịch bản biên", "Đã nạp firmware thang NOAA lên ESP32_01, kiểm tra Web/Admin/App bản web trên Chrome và build APK release"], { gap: 8 }), 0.85, 5.1, 7.45, 1.55, { fontSize: 11.8, color: NAVY });
   fitImage(s, A("admin_chan_doan_cat.png"), 1166, 1235, 8.75, 1.45, 3.98, 4.6, { frame: WHITE });
-  T(s, "Hộp thoại chẩn đoán trạm ESP32_01 trên trang quản trị, số liệu lúc 16:18:45 ngày 09/12/2026.", 8.75, 6.2, 3.98, 0.55, { fontSize: 10, italic: true, color: MUTED, align: "center" });
-  s.addNotes("Trạm thật ESP32_01 chạy ổn định cả 6 module. Ảnh chụp lúc 16 giờ 18 ngày 09/12/2026 cho thấy sóng 4G đạt CSQ 31 trên 31, GPS bắt 19 vệ tinh với HDOP 0,6. Trạm đã gửi 5.962 bản ghi từ 29/10 đến 09/12/2026. Về kiểm thử tự động, backend có 306 test Python và ứng dụng có 237 test Flutter, tất cả đều đạt.");
+  T(s, "Hộp thoại chẩn đoán trạm ESP32_01 trên trang quản trị (CSQ 31/31, 19 vệ tinh GPS).", 8.75, 6.2, 3.98, 0.55, { fontSize: 10, italic: true, color: MUTED, align: "center" });
+  s.addNotes("Trạm thật ESP32_01 chạy ổn định cả 6 module, đã nạp firmware mới theo thang 5 mức NOAA, sóng 4G đạt CSQ 31 trên 31, GPS bắt 19 vệ tinh với HDOP 0,6. Về kiểm thử tự động, toàn bộ hệ thống đạt 410 test backend (18 bộ test) và 272 test Flutter, flutter analyze không báo lỗi. Đánh giá trực tiếp trợ lý dùng Gemini thật (gemini-3.5-flash-lite) đạt 78 trên 78 câu mẫu nghiệp vụ và tổng 253 trên 284 câu đúng (89,1 phần trăm).");
 
   // ===== 27. Đối chiếu đề cương =====
   s = content("Đối chiếu kết quả đạt được với đề cương", "KẾT QUẢ VÀ KẾT LUẬN", SEC[4]);
@@ -834,21 +835,21 @@ async function build() {
   const c27 = (t, o = {}) => ({ text: t, options: { color: INK, ...o } });
   const rows27 = [
     ["", "Nội dung theo đề cương", "Kết quả đạt được", "Đánh giá"].map(hd),
-    [c27("01", { bold: true, color: ORANGE, align: "center" }), c27("Thiết bị IoT đo nhiệt độ, độ ẩm tại khu vực đèn tín hiệu"), c27("ESP32_01 chạy ổn định 6/6 module, truyền 4G; thêm mưa, bụi mịn, GPS, vỏ in 3D"), stCell("Đạt + mở rộng", TEAL)],
-    [c27("02", { bold: true, color: ORANGE, align: "center" }), c27("Tính chỉ số nóng bức, mức cảnh báo, hiển thị OLED"), c27("Steadman + Rothfusz trên ESP32; OLED hiển thị nhiệt độ, độ ẩm, chỉ số nóng bức"), stCell("Đạt", BLUE)],
-    [c27("03", { bold: true, color: ORANGE, align: "center" }), c27("Truyền Internet, lưu MySQL, LSTM dự báo 5 giờ"), c27("4G/MQTT → Flask → MySQL; LSTM + Transfer Learning, tự fine-tune mỗi 30 ngày"), stCell("Đạt", BLUE)],
-    [c27("04", { bold: true, color: ORANGE, align: "center" }), c27("Website quản lý, theo dõi, dự báo, cảnh báo"), c27("Trang công khai + trang quản trị bảo mật, chẩn đoán phần cứng, xuất CSV"), stCell("Đạt", BLUE)],
-    [c27("05", { bold: true, color: ORANGE, align: "center" }), c27("Ứng dụng di động xem điểm đo, dự báo, cảnh báo"), c27("Flutter 4 tab + tìm đường tránh mưa/nóng, dẫn đường, trợ lý giọng nói"), stCell("Vượt đề cương", ORANGE)],
-    [c27("06", { bold: true, color: ORANGE, align: "center" }), c27("Đánh giá MAE, RMSE, R², tỷ lệ ≤ 1 °C; kiểm thử"), c27("MAE 1,90 °C (Persistence 2,82 °C); +1h: R² 0,8333, 52,58 % điểm ≤ 1 °C; 543 test tự động"), stCell("Đạt", BLUE)],
+    [c27("01", { bold: true, color: ORANGE, align: "center" }), c27("Thiết bị IoT đo nhiệt độ, độ ẩm tại khu vực đèn tín hiệu"), c27("ESP32_01 ổn định 6/6 module, 4G, GPS, mưa, bụi (ghi rõ chưa hiệu chuẩn), vỏ in 3D"), stCell("Đạt + mở rộng", TEAL)],
+    [c27("02", { bold: true, color: ORANGE, align: "center" }), c27("Tính chỉ số nóng bức, mức cảnh báo, hiển thị OLED"), c27("Steadman + Rothfusz và thang 5 mức NOAA đồng bộ từ ESP32 đến Web, App, bot"), stCell("Đạt", BLUE)],
+    [c27("03", { bold: true, color: ORANGE, align: "center" }), c27("Truyền Internet, lưu MySQL, LSTM dự báo 5 giờ"), c27("4G/MQTT → Flask → MySQL 6 bảng; LSTM v1 đang chạy + nghiên cứu v2 ERA5-Land 5 năm"), stCell("Đạt", BLUE)],
+    [c27("04", { bold: true, color: ORANGE, align: "center" }), c27("Website quản lý, theo dõi, dự báo, cảnh báo"), c27("Trang công khai 5 màu NOAA + /admin bảo mật, quản lý người dùng, tiến độ dữ liệu thật"), stCell("Đạt", BLUE)],
+    [c27("05", { bold: true, color: ORANGE, align: "center" }), c27("Ứng dụng di động xem điểm đo, dự báo, cảnh báo"), c27("Flutter 4 tab + tìm đường tránh nóng, dẫn đường, trợ lý Gemini, tài khoản Telegram/Zalo"), stCell("Vượt đề cương", ORANGE)],
+    [c27("06", { bold: true, color: ORANGE, align: "center" }), c27("Đánh giá MAE, RMSE, R², tỷ lệ ≤ 1 °C; kiểm thử"), c27("MAE 1,90 °C trên tập mô phỏng (Persistence 2,82 °C); 682 test tự động; Gemini 253/284"), stCell("Đạt", BLUE)],
   ];
-  s.addTable(rows27, { x: 0.6, y: 1.45, w: 12.13, colW: [0.65, 3.75, 5.93, 1.8], rowH: [0.42, 0.72, 0.72, 0.72, 0.72, 0.72, 0.72], fontFace: BODY, fontSize: 12, valign: "middle", border: { type: "solid", pt: 0.75, color: LINE }, fill: { color: WHITE }, margin: [0.03, 0.1, 0.03, 0.1] });
-  s.addNotes("Đối chiếu với đề cương, cả sáu nội dung đều đạt. Nội dung 01 đạt và mở rộng thêm cảm biến mưa, bụi, GPS. Nội dung 05 vượt đề cương với tìm đường, dẫn đường và trợ lý giọng nói. Nội dung 06: MAE tổng thể 1,90 độ, thấp hơn Persistence 2,82 độ; mốc +1 giờ có R² 0,8333 và 52,58 phần trăm điểm dự báo sai số không quá 1 độ C.");
+  s.addTable(rows27, { x: 0.6, y: 1.45, w: 12.13, colW: [0.65, 3.75, 5.93, 1.8], rowH: [0.42, 0.72, 0.72, 0.72, 0.72, 0.72, 0.72], fontFace: BODY, fontSize: 11.8, valign: "middle", border: { type: "solid", pt: 0.75, color: LINE }, fill: { color: WHITE }, margin: [0.03, 0.1, 0.03, 0.1] });
+  s.addNotes("Đối chiếu với đề cương, cả sáu nội dung đều đạt. Nội dung 01 đạt và mở rộng thêm mưa, bụi, GPS. Nội dung 02 thống nhất thang 5 mức NOAA toàn hệ thống. Nội dung 05 vượt đề cương với tìm đường tránh nóng, dẫn đường từng bước, trợ lý giọng nói Gemini và tài khoản cảnh báo Telegram, Zalo. Nội dung 06 đạt 682 test tự động (410 backend, 272 Flutter) cùng đánh giá mô hình LSTM và đánh giá thực tế trợ lý Gemini.");
 
   // ===== 28. Hạn chế & hướng phát triển =====
   s = content("Hạn chế thực tế và hướng phát triển", "KẾT QUẢ VÀ KẾT LUẬN", SEC[4]);
   const lim = [
-    ["FaTriangleExclamation", "Hạn chế", ORANGE, ["Dữ liệu fine-tune địa phương là lịch sử Open-Meteo + dao động mô phỏng; trạm thật mới có ≈ 40 giờ dữ liệu theo giờ", "LSTM đơn biến: sai số tăng theo mốc, tỷ lệ |sai số| ≤ 1 °C giảm từ 52,58 % (+1h) xuống 21,60 % (+5h)", "Mới 1 trạm thật; 8 trạm mô phỏng chỉ để minh họa mạng lưới", "Mạch cắm rời, dùng adapter nguồn"]],
-    ["FaSeedling", "Hướng phát triển", TEAL, ["Thu thập dữ liệu thật nhiều mùa, chạy auto_finetune.py định kỳ", "LSTM đa biến hoặc Transformer: thêm mây, gió, bức xạ, mưa", "Thiết kế PCB chống nhiễu, pin LiFePO4 + năng lượng mặt trời, vỏ IP65", "Nhân rộng trạm thật tại nhiều nút giao có đèn tín hiệu", "Lắp cảm biến UV mới để cảnh báo tia cực tím tại chỗ"]],
+    ["FaTriangleExclamation", "Hạn chế", ORANGE, ["Tập fine-tune v1 là mô phỏng Open-Meteo + AR(1); trạm thật ESP32_01 chưa chạy đủ 7 ngày liên tục để kiểm định độc lập", "Cảm biến bụi GP2Y1010 chưa hiệu chuẩn (chỉ tham khảo); chưa ghi nhận thử nghiệm thực tế trên điện thoại thật (mic, GPS, nền)", "LSTM đơn biến; mới 1 trạm thật (8 trạm mô phỏng chỉ minh họa, tự dừng khi trạm thật tắt)", "MQTT đang dùng broker công khai; bộ đếm chống dò & mã quên mật khẩu lưu trong RAM Flask"]],
+    ["FaSeedling", "Hướng phát triển", TEAL, ["Chạy ESP32_01 liên tục ≥ 7 ngày rồi chấm đối đầu v1 vs v2 bằng evaluate_real_station.py", "Hiệu chuẩn cảm biến bụi, nâng cấp LSTM đa biến (thêm gió, mưa, giờ trong ngày)", "Thiết kế PCB chống nhiễu, pin LiFePO4 + năng lượng mặt trời, vỏ IP65 và nhân rộng trạm thật", "Chuyển bộ đếm tài khoản sang MySQL, triển khai HTTPS và broker MQTT riêng có xác thực TLS"]],
   ];
   for (let i = 0; i < 2; i++) {
     const cx = 0.6 + i * 6.17;
@@ -856,29 +857,29 @@ async function build() {
     await badge(s, lim[i][0], cx + 0.25, 1.65, 0.62, lim[i][2]);
     T(s, lim[i][1], cx + 1.05, 1.65, 4.6, 0.62, { fontSize: 17, bold: true, color: NAVY, valign: "middle" });
     s.addShape(S.LINE, { x: cx + 0.25, y: 2.47, w: 5.46, h: 0, line: { color: lim[i][2], width: 1.5 } });
-    T(s, bullets(lim[i][3], { gap: 16 }), cx + 0.25, 2.72, 5.5, 3.9, { fontSize: 14.5, color: INK });
+    T(s, bullets(lim[i][3], { gap: 12 }), cx + 0.25, 2.68, 5.5, 3.95, { fontSize: 13.2, color: INK });
   }
-  s.addNotes("Em xin nêu thẳng các hạn chế. Dữ liệu fine-tune địa phương chủ yếu là lịch sử Open-Meteo cộng dao động mô phỏng, vì trạm thật mới có khoảng 40 giờ dữ liệu. LSTM đơn biến nên sai số tăng ở mốc xa. Mới có một trạm thật. Mạch còn cắm rời. Hướng phát triển là thu thập dữ liệu thật nhiều mùa để tự fine-tune, nâng lên mô hình đa biến, làm PCB với pin mặt trời và vỏ IP65, rồi nhân rộng mạng lưới trạm.");
+  s.addNotes("Em xin nêu thẳng các hạn chế hiện tại. Tập fine-tune của mô hình v1 là dữ liệu mô phỏng Open-Meteo cộng AR(1), còn trạm thật ESP32_01 chưa chạy đủ 7 ngày liên tục để kiểm định độc lập. Cảm biến bụi chưa hiệu chuẩn nên chỉ hiển thị tham khảo; các tính năng micro, dẫn đường GPS và thông báo nền chưa được thử ghi nhận trên điện thoại thật. Ngoài ra MQTT đang dùng broker công khai và bộ đếm đăng nhập sai tạm nằm trong RAM. Hướng phát triển là chạy trạm thật liên tục để chấm lại v1 và v2, hiệu chuẩn bụi, hoàn thiện PCB năng lượng mặt trời và triển khai broker MQTT riêng có TLS cùng HTTPS.");
 
   // ===== 29. Kết luận =====
   s = pres.addSlide({ masterName: "NEN_TOI", sectionTitle: SEC[4] });
   s.addShape(S.OVAL, { x: 10.6, y: -2.6, w: 4.4, h: 4.4, fill: { color: TEAL, transparency: 84 }, line: { color: TEAL, transparency: 60, width: 1 } });
   T(s, "KẾT LUẬN", 0.75, 0.8, 6, 0.4, { fontSize: 14, bold: true, color: ORANGE, charSpacing: 3 });
   const kl = [
-    "Hoàn thành hệ thống end-to-end: trạm ESP32 4G → máy chủ Flask/MySQL → Website và ứng dụng Flutter.",
-    "LSTM + Transfer Learning trên tập test Phú Hòa: MAE 1,90 °C (Persistence 2,82 °C); mốc +1h MAE 1,22 °C, R² 0,8333.",
-    "Mở rộng tìm đường tránh mưa/nóng, dẫn đường từng bước, trợ lý giọng nói và cảnh báo đa kênh.",
+    "Hoàn thành hệ thống end-to-end: trạm ESP32 4G (thang 5 mức NOAA) → Flask/MySQL → Website và ứng dụng Flutter.",
+    "LSTM v1 đạt MAE 1,90 °C trên tập đối chứng mô phỏng (Persistence 2,82 °C); tách riêng nghiên cứu LSTM v2 trên 5 năm ERA5-Land.",
+    "Mở rộng tìm đường tránh nóng, dẫn đường từng bước, trợ lý giọng nói Gemini (89,1 % trên 284 câu) và tài khoản cảnh báo Telegram/Zalo.",
   ];
   for (let i = 0; i < kl.length; i++) {
     const y = 1.45 + i * 1.32;
     await badge(s, "FaCheck", 0.75, y + 0.05, 0.55, TEAL);
-    T(s, kl[i], 1.55, y, 6.5, 1.15, { fontSize: 15, color: WHITE });
+    T(s, kl[i], 1.55, y, 6.5, 1.15, { fontSize: 14.5, color: WHITE });
   }
   T(s, "Em xin chân thành cảm ơn!", 8.6, 2.3, 4.2, 1.4, { fontFace: HEAD, fontSize: 32, bold: true, color: WHITE });
   T(s, "Kính mong nhận được ý kiến đóng góp của Quý Thầy Cô trong Hội đồng.", 8.6, 3.8, 4.1, 0.9, { fontSize: 15, color: SOFT });
   rect(s, 8.6, 4.85, 1.2, 0.06, ORANGE);
   T(s, "Lê Đức Tiến · 2224802010896 · D22CNTT03\nGVHD: ThS. Trần Nhật Nam", 8.6, 5.05, 4.2, 0.7, { fontSize: 12, color: SOFT });
-  s.addNotes("Tóm lại, em đã hoàn thành hệ thống từ trạm đo đến ứng dụng; mô hình LSTM với Transfer Learning giảm sai số từ 2,82 xuống 1,90 độ so với Persistence; và có thêm các tính năng mở rộng. Em xin chân thành cảm ơn thầy Trần Nhật Nam và Quý Thầy Cô trong Hội đồng đã lắng nghe. Em rất mong nhận được ý kiến đóng góp.");
+  s.addNotes("Tóm lại, em đã hoàn thành hệ thống từ trạm đo ESP32 4G áp dụng thang 5 mức NOAA đến máy chủ, website và ứng dụng di động; xây dựng mô hình LSTM dự báo 5 giờ và kiểm chứng bổ sung với 5 năm dữ liệu ERA5-Land; cùng các tính năng mở rộng như tìm đường tránh nóng, dẫn đường từng bước, trợ lý giọng nói dùng Gemini API và tài khoản cảnh báo Telegram, Zalo. Em xin chân thành cảm ơn thầy Trần Nhật Nam và Quý Thầy Cô trong Hội đồng đã lắng nghe.");
 
   await pres.writeFile({ fileName: OUT });
   await applyTheme(OUT, THEME);

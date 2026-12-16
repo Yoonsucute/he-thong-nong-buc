@@ -95,6 +95,20 @@ void main() {
       }
     });
 
+    test('Android Live only accepts Xin chào trợ lý at the start', () {
+      expect(isLiveWakePhrase('Xin chào trợ lý!'), isTrue);
+      expect(isLiveWakePhrase('Xin chào trợ lí AI.'), isTrue);
+      for (final heard in [
+        '',
+        'trợ lý ơi',
+        'chào trợ lý',
+        'Xin chào bạn',
+        'bạn vừa nói xin chào trợ lý',
+      ]) {
+        expect(isLiveWakePhrase(heard), isFalse, reason: heard);
+      }
+    });
+
     test('returns what was said after the call', () {
       expect(matchWakePhrase('xin chào trợ lý'), '');
       expect(matchWakePhrase('hey trợ lý'), '');
@@ -147,6 +161,8 @@ void main() {
         'heat index hôm nay bao nhiêu',
         'chỉ số nóng bức ở Huế',
         'cho tôi xem cảnh báo',
+        'tôi vừa nói xin chào trợ lý',
+        'bạn bảo tôi nói trợ lý ơi',
       ];
       for (final heard in talk) {
         expect(matchWakePhrase(heard), isNull, reason: heard);

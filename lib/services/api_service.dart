@@ -33,10 +33,46 @@ class ApiService {
   static String get defaultBaseUrl {
     const configured = String.fromEnvironment('API_BASE_URL');
     if (configured.isNotEmpty) return configured;
+    if (kIsWeb) {
+      final fromQuery = Uri.base.queryParameters['api']?.trim() ?? '';
+      if (fromQuery.isNotEmpty) {
+        try {
+          return normalizeUrl(fromQuery);
+        } on ApiException {
+          // Bỏ qua tham số không hợp lệ, dùng mặc định bên dưới.
+        }
+      }
+    }
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       return 'http://10.0.2.2:5000';
     }
     return 'http://127.0.0.1:5000';
+  }
+
+  /// Địa chỉ dự phòng khi không vào được [defaultBaseUrl] (ví dụ điện thoại
+  /// không cùng Wi-Fi với máy tính thì dùng link ngrok).
+  static String get fallbackBaseUrl =>
+      const String.fromEnvironment('API_FALLBACK_URL');
+
+  /// Máy chủ ở [url] có trả lời trong [timeout] không.
+  static Future<bool> reachable(
+    String url, {
+    Duration timeout = const Duration(milliseconds: 1500),
+  }) async {
+    final client = http.Client();
+    try {
+      final resp = await client
+          .get(
+            Uri.parse('${normalizeUrl(url)}/api/assistant/status'),
+            headers: const {'ngrok-skip-browser-warning': 'true'},
+          )
+          .timeout(timeout);
+      return resp.statusCode == 200;
+    } catch (_) {
+      return false;
+    } finally {
+      client.close();
+    }
   }
 
   static String normalizeUrl(String value) {
@@ -61,8 +97,10 @@ class ApiService {
   void close() => _client.close();
 
   /// Token đăng nhập gửi kèm (chỉ các API tài khoản và Telegram/Zalo cần).
-  static Map<String, String>? _auth(String? token) =>
-      token == null ? null : {'Authorization': 'Bearer $token'};
+  static Map<String, String> _auth(String? token) => {
+    'ngrok-skip-browser-warning': 'true',
+    if (token != null) 'Authorization': 'Bearer $token',
+  };
 
   Future<dynamic> _get(
     String path, [
@@ -253,10 +291,15 @@ class ApiService {
     '$baseUrl/api/tts',
   ).replace(queryParameters: {'text': text, 'lang': language}).toString();
 
+  /// Địa chỉ gửi âm thanh micro trực tiếp lên máy chủ để nhận dạng tiếng Việt
+  /// khi điện thoại không có Google Speech Services (ví dụ ROM Xiaomi nội địa).
+  String sttUrl() => '$baseUrl/api/stt';
+
   /// Gửi câu nói đã nhận dạng cho trợ lý; máy chủ trả về một thao tác.
   Future<AssistantCommand> assistant(
     String text, {
     Map<String, dynamic>? context,
+    String? session,
   }) async {
     dynamic body;
     int status;
@@ -264,8 +307,15 @@ class ApiService {
       final response = await _client
           .post(
             Uri.parse('$baseUrl/api/assistant'),
-            headers: const {'Content-Type': 'application/json'},
-            body: jsonEncode({'text': text, 'context': ?context}),
+            headers: const {
+              'Content-Type': 'application/json',
+              'ngrok-skip-browser-warning': 'true',
+            },
+            body: jsonEncode({
+              'text': text,
+              'context': ?context,
+              'session': ?session,
+            }),
           )
           .timeout(const Duration(seconds: 30));
       status = response.statusCode;
@@ -304,15 +354,19 @@ class ApiService {
     try {
       final request = http.Request(method, Uri.parse('$baseUrl$path'))
         ..headers['Content-Type'] = 'application/json'
-        ..headers.addAll(_auth(token) ?? const {})
+        ..headers.addAll(_auth(token))
         ..body = jsonEncode(body);
       final response = await http.Response.fromStream(
-        await _client.send(request).timeout(const Duration(seconds: 15)),
+        await _client.send(request).timeout(const Duration(seconds: 20)),
       );
       status = response.statusCode;
       data = jsonDecode(utf8.decode(response.bodyBytes));
     } on FormatException {
       throw const ApiException('Máy chủ trả về dữ liệu không hợp lệ.');
+    } on TimeoutException {
+      throw const ApiException(
+        'Máy chủ phản hồi quá lâu. Vui lòng thử lại sau ít phút.',
+      );
     } catch (_) {
       throw const ApiException(
         'Không kết nối được máy chủ. Kiểm tra địa chỉ và mạng Wi-Fi.',
@@ -369,6 +423,22 @@ class ApiService {
     }),
   );
 
+  Future<AccountAuth> registerWithEmail({
+    required String fullName,
+    required String email,
+    required String password,
+    required String confirm,
+    required bool termsAccepted,
+  }) async => _parseAuth(
+    await _send('POST', '/api/account/register', {
+      'full_name': fullName,
+      'email': email,
+      'password': password,
+      'password_confirm': confirm,
+      'terms_accepted': termsAccepted,
+    }),
+  );
+
   Future<AccountAuth> login(String phone, String password) async => _parseAuth(
     await _send('POST', '/api/account/login', {
       'phone': phone,
@@ -376,11 +446,43 @@ class ApiService {
     }),
   );
 
+  Future<AccountAuth> loginWithEmail(String email, String password) async =>
+      _parseAuth(
+        await _send('POST', '/api/account/login', {
+          'email': email,
+          'password': password,
+        }),
+      );
+
+  Future<AccountAuth> loginWithGoogle(String idToken) async => _parseAuth(
+    await _send('POST', '/api/account/google', {'id_token': idToken}),
+  );
+
+  Future<String> forgotPasswordEmail(String email) async {
+    final data = await _send('POST', '/api/account/forgot', {'email': email});
+    return '${data['message'] ?? ''}';
+  }
+
+  Future<String> resendVerification(String token) async {
+    final data = await _send(
+      'POST',
+      '/api/account/resend-verification',
+      const {},
+      token: token,
+    );
+    return '${data['message'] ?? ''}';
+  }
+
   Future<void> logout(String token) =>
       _send('POST', '/api/account/logout', const {}, token: token);
 
   Future<AccountUser> me(String token) async {
-    final data = await _get('/api/account/me', null, const Duration(seconds: 12), token);
+    final data = await _get(
+      '/api/account/me',
+      null,
+      const Duration(seconds: 12),
+      token,
+    );
     final user = data is Map
         ? AccountUser.tryParse(Map<String, dynamic>.from(data))
         : null;
@@ -446,10 +548,15 @@ class ApiService {
     ];
   }
 
-  /// Xin mã 6 số để gửi cho bot [channel].
-  Future<NotifyLink> notifyLink(String channel, String token) async {
+  /// Xin link_token mở bot Telegram (hoặc gửi lại mã nếu resend=true).
+  Future<NotifyLink> notifyLink(
+    String channel,
+    String token, {
+    bool resend = false,
+  }) async {
     final data = await _send('POST', '/api/notify/link', {
       'channel': channel,
+      if (resend) 'resend': true,
     }, token: token);
     final link = NotifyLink.tryParse(data);
     if (link == null) {
@@ -457,6 +564,20 @@ class ApiService {
     }
     return link;
   }
+
+  /// Xác nhận mã 6 số nhận từ bot Telegram.
+  Future<Map<String, dynamic>> notifyVerify(String code, String token) =>
+      _send('POST', '/api/notify/verify', {'code': code}, token: token);
+
+  /// Gửi yêu cầu hỗ trợ từ màn hình Cài đặt.
+  Future<Map<String, dynamic>> submitSupport({
+    required String category,
+    required String description,
+    String? token,
+  }) => _send('POST', '/api/support', {
+    'category': category,
+    'description': description,
+  }, token: token);
 
   /// Trạng thái mã: pending, linked, expired, replaced.
   Future<NotifyLinkStatus> notifyLinkStatus(String code, String token) async {

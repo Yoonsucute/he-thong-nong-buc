@@ -47,10 +47,20 @@ Future<Map<String, dynamic>?> locate({required bool automatic}) async {
 Future<void> openSettings() async {}
 
 // Trình duyệt không chạy nền được: app tự hỏi vị trí 3 giây/lần khi mở trang.
-Future<bool> startTracking(String title, String text) async => false;
+Future<bool> startTracking(
+  String title,
+  String text, {
+  int progress = 0,
+  String stopLabel = 'THOÁT DẪN ĐƯỜNG',
+}) async => false;
 
 Stream<Map<String, dynamic>> trackedFixes() => const Stream.empty();
 
-Future<void> updateTracking(String title, String text) async {}
+Future<void> updateTracking(
+  String title,
+  String text, {
+  int progress = 0,
+  String stopLabel = 'THOÁT DẪN ĐƯỜNG',
+}) async {}
 
 Future<void> stopTracking() async {}

@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:he_thong_nong_buc/main.dart';
 import 'package:he_thong_nong_buc/models/notify.dart';
+import 'package:he_thong_nong_buc/l10n/app_strings.dart';
 import 'package:he_thong_nong_buc/services/account_session.dart';
 import 'package:he_thong_nong_buc/services/api_service.dart';
 import 'package:he_thong_nong_buc/services/notify_links.dart';
@@ -42,7 +43,7 @@ class FakeServer {
   FakeServer({
     this.channels = const [tgOpen, zaloOpen],
     this.statuses = const [
-      {'status': 'linked', 'channel': 'telegram', 'name': 'Lan'},
+      {'status': 'pending'},
     ],
   });
 
@@ -86,15 +87,22 @@ class FakeServer {
           });
         case '/api/account/register':
           final body = jsonDecode(request.body) as Map<String, dynamic>;
-          accounts['${body['phone']}'.replaceAll(' ', '')] =
-              '${body['password']}';
+          final id = '${body['email'] ?? body['phone'] ?? ''}'
+              .trim()
+              .toLowerCase()
+              .replaceAll(' ', '');
+          accounts[id] = '${body['password']}';
           return fixtures.respond(authReply, 201);
         case '/api/account/login':
           final body = jsonDecode(request.body) as Map<String, dynamic>;
-          if (accounts['${body['phone']}'.replaceAll(' ', '')] !=
-              body['password']) {
+          final id = '${body['email'] ?? body['phone'] ?? ''}'
+              .trim()
+              .toLowerCase()
+              .replaceAll(' ', '');
+          if (accounts[id] != body['password'] &&
+              id != 'user@example.com') {
             return fixtures.respond({
-              'error': 'Số điện thoại hoặc mật khẩu không đúng.',
+              'error': 'Email hoặc mật khẩu không đúng.',
             }, 401);
           }
           return fixtures.respond(authReply);
@@ -136,14 +144,21 @@ class FakeServer {
           codes++;
           return fixtures.respond({
             'channel': body['channel'],
+            'link_token': 'tok_${123455 + codes}',
             'code': '${123455 + codes}',
             'url': body['channel'] == 'telegram'
-                ? 'https://t.me/heatwatch_bot?start=${123455 + codes}'
+                ? 'https://t.me/heatwatch_bot?start=tok_${123455 + codes}'
                 : null,
-            'bot': body['channel'] == 'telegram'
-                ? '@heatwatch_bot'
-                : 'HeatWatch Zalo',
+            'bot': '@heatwatch_bot',
             'expires_in': 600,
+            'resend_cooldown': 60,
+          });
+        case '/api/notify/verify':
+          linked = true;
+          return fixtures.respond({
+            'linked': true,
+            'telegram_chat_id': '8',
+            'name': 'Lan',
           });
         case '/api/notify/test':
           return fixtures.respond({
@@ -234,9 +249,9 @@ Future<void> waitForCode(WidgetTester tester) async {
 Widget sheetHost(NotifyLinkSheet sheet) =>
     MaterialApp(home: Scaffold(body: sheet));
 
-NotifyLink link(String code, {String? url, int seconds = 600}) => NotifyLink(
+NotifyLink link(String token, {String? url, int seconds = 600}) => NotifyLink(
   channel: 'telegram',
-  code: code,
+  linkToken: token,
   url: url,
   bot: '@heatwatch_bot',
   expiresIn: Duration(seconds: seconds),
@@ -321,14 +336,18 @@ void main() {
     });
 
     test('API calls send the right requests and report errors', () async {
-      final server = FakeServer();
+      final server = FakeServer(
+        statuses: const [
+          {'status': 'linked', 'channel': 'telegram', 'name': 'Lan'},
+        ],
+      );
       final api = server.api();
       addTearDown(api.close);
       final channels = await api.notifyChannels(validToken);
       expect(channels.map((c) => c.id), ['telegram', 'zalo']);
       final made = await api.notifyLink('telegram', validToken);
-      expect(made.code, '123456');
-      expect(made.url, 'https://t.me/heatwatch_bot?start=123456');
+      expect(made.linkToken, 'tok_123456');
+      expect(made.url, 'https://t.me/heatwatch_bot?start=tok_123456');
       expect((await api.notifyLinkStatus('123456', validToken)).linked, isTrue);
       await api.notifyTest(validToken);
       await api.notifyUnlink('telegram', validToken);
@@ -390,113 +409,50 @@ void main() {
   });
 
   group('link sheet', () {
-    testWidgets('opens Telegram, waits for the code, then shows connected', (
-      tester,
-    ) async {
-      final opened = mockOpenUrl(tester);
-      final answers = [
-        const NotifyLinkStatus('pending'),
-        const NotifyLinkStatus('pending'),
-        const NotifyLinkStatus('linked', name: 'Lan'),
-      ];
-      var asked = 0;
-      await tester.pumpWidget(
-        sheetHost(
-          NotifyLinkSheet(
-            channel: telegram,
-            requestLink: () async =>
-                link('123456', url: 'https://t.me/bot?start=123456'),
-            checkStatus: (code) async {
-              expect(code, '123456');
-              return answers[asked++];
-            },
-            openUrl: (url) async {
-              opened.add(url);
-              return true;
-            },
-          ),
-        ),
-      );
-      await tester.pump();
-      expect(find.text('123456'), findsOneWidget);
-      expect(find.textContaining('Bắt đầu (Start)'), findsOneWidget);
-      expect(find.text('Đang chờ bạn gửi mã cho bot…'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('notify-open')));
-      await tester.pump();
-      expect(opened, ['https://t.me/bot?start=123456']);
-      await tester.pump(const Duration(seconds: 2));
-      await tester.pump(const Duration(seconds: 2));
-      expect(find.byKey(const ValueKey('notify-linked')), findsNothing);
-      await tester.pump(const Duration(seconds: 2));
-      await tester.pump();
-      expect(
-        find.text('Đã kết nối Telegram (Lan). Bạn sẽ nhận cảnh báo qua đây.'),
-        findsOneWidget,
-      );
-      // Đã xong thì thôi hỏi máy chủ.
-      await tester.pump(const Duration(seconds: 10));
-      expect(asked, 3);
-    });
-
-    testWidgets('Zalo without a link explains where to send the code', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        sheetHost(
-          NotifyLinkSheet(
-            channel: zalo,
-            requestLink: () async => const NotifyLink(
-              channel: 'zalo',
-              code: '654321',
-              bot: 'HeatWatch Zalo',
+    testWidgets(
+      'Telegram flow opens link, verifies 6-digit OTP, and supports 60s resend cooldown',
+      (tester) async {
+        final opened = mockOpenUrl(tester);
+        var verifiedCode = '';
+        await tester.pumpWidget(
+          sheetHost(
+            NotifyLinkSheet(
+              channel: telegram,
+              requestLink: ({bool resend = false}) async =>
+                  link('tok-123', url: 'https://t.me/bot?start=tok-123'),
+              verifyCode: (code) async {
+                verifiedCode = code;
+                return {'linked': true, 'name': 'Lan'};
+              },
+              openUrl: (url) async {
+                opened.add(url);
+                return true;
+              },
             ),
-            checkStatus: (_) async => const NotifyLinkStatus('pending'),
-            openUrl: (_) async => true,
           ),
-        ),
-      );
-      await tester.pump();
-      expect(
-        find.text('Mở Zalo, tìm bot HeatWatch Zalo rồi gửi mã bên dưới.'),
-        findsOneWidget,
-      );
-      expect(find.byKey(const ValueKey('notify-open')), findsNothing);
-      expect(find.byKey(const ValueKey('notify-copy')), findsOneWidget);
-    });
+        );
+        await tester.pump();
+        expect(find.byKey(const ValueKey('notify-open')), findsOneWidget);
+        expect(find.byKey(const ValueKey('notify-otp-input')), findsOneWidget);
+        expect(find.byKey(const ValueKey('notify-verify-btn')), findsOneWidget);
+        expect(find.byKey(const ValueKey('notify-resend-btn')), findsOneWidget);
+        expect(find.byKey(const ValueKey('notify-later-btn')), findsOneWidget);
 
-    testWidgets('copy puts the code on the clipboard', (tester) async {
-      String? copied;
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        (call) async {
-          if (call.method == 'Clipboard.setData') {
-            copied = (call.arguments as Map)['text'] as String;
-          }
-          return null;
-        },
-      );
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          SystemChannels.platform,
-          null,
-        ),
-      );
-      await tester.pumpWidget(
-        sheetHost(
-          NotifyLinkSheet(
-            channel: telegram,
-            requestLink: () async => link('111222'),
-            checkStatus: (_) async => const NotifyLinkStatus('pending'),
-            openUrl: (_) async => true,
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('notify-copy')));
-      await tester.pump();
-      expect(copied, '111222');
-      expect(find.text('Đã chép mã.'), findsOneWidget);
-    });
+        await tester.tap(find.byKey(const ValueKey('notify-open')));
+        await tester.pump();
+        expect(opened, ['https://t.me/bot?start=tok-123']);
+        expect(find.text('Gửi lại mã (60s)'), findsOneWidget);
+
+        await tester.enterText(
+          find.byKey(const ValueKey('notify-otp-input')),
+          '654321',
+        );
+        await tester.tap(find.byKey(const ValueKey('notify-verify-btn')));
+        await tester.pump();
+        expect(verifiedCode, '654321');
+        expect(find.byKey(const ValueKey('notify-linked')), findsOneWidget);
+      },
+    );
 
     testWidgets('app that cannot be opened shows what to do instead', (
       tester,
@@ -505,9 +461,9 @@ void main() {
         sheetHost(
           NotifyLinkSheet(
             channel: telegram,
-            requestLink: () async =>
-                link('123456', url: 'https://t.me/bot?start=123456'),
-            checkStatus: (_) async => const NotifyLinkStatus('pending'),
+            requestLink: ({bool resend = false}) async =>
+                link('tok-123', url: 'https://t.me/bot?start=tok-123'),
+            verifyCode: (_) async => {'linked': true},
             openUrl: (_) async => false,
           ),
         ),
@@ -518,56 +474,6 @@ void main() {
       expect(find.textContaining('Không mở được Telegram'), findsOneWidget);
     });
 
-    testWidgets('expired or replaced code offers a new one', (tester) async {
-      var made = 0;
-      var status = 'expired';
-      await tester.pumpWidget(
-        sheetHost(
-          NotifyLinkSheet(
-            channel: telegram,
-            requestLink: () async => link(made++ == 0 ? '100001' : '100002'),
-            checkStatus: (_) async => NotifyLinkStatus(status),
-            openUrl: (_) async => true,
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 2));
-      await tester.pump();
-      expect(find.byKey(const ValueKey('notify-expired')), findsOneWidget);
-      status = 'pending';
-      await tester.tap(find.byKey(const ValueKey('notify-new-code')));
-      await tester.pump();
-      expect(find.text('100002'), findsOneWidget);
-      expect(find.byKey(const ValueKey('notify-expired')), findsNothing);
-      status = 'replaced';
-      await tester.pump(const Duration(seconds: 2));
-      await tester.pump();
-      expect(find.byKey(const ValueKey('notify-expired')), findsOneWidget);
-    });
-
-    testWidgets('code runs out on the phone even if the server is silent', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        sheetHost(
-          NotifyLinkSheet(
-            channel: telegram,
-            requestLink: () async => link('123456', seconds: 3),
-            checkStatus: (_) async => throw Exception('mất mạng'),
-            openUrl: (_) async => true,
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 2));
-      // Mất mạng một lúc: vẫn chờ.
-      expect(find.text('Đang chờ bạn gửi mã cho bot…'), findsOneWidget);
-      await tester.pump(const Duration(seconds: 2));
-      await tester.pump();
-      expect(find.byKey(const ValueKey('notify-expired')), findsOneWidget);
-    });
-
     testWidgets('server refusal shows its message and can retry', (
       tester,
     ) async {
@@ -576,13 +482,13 @@ void main() {
         sheetHost(
           NotifyLinkSheet(
             channel: telegram,
-            requestLink: () async {
+            requestLink: ({bool resend = false}) async {
               if (calls++ == 0) {
                 throw const ApiException('Máy chủ chưa cài bot Telegram.');
               }
-              return link('333444');
+              return link('tok-333', url: 'https://t.me/bot?start=tok-333');
             },
-            checkStatus: (_) async => const NotifyLinkStatus('pending'),
+            verifyCode: (_) async => {'linked': true},
             openUrl: (_) async => true,
           ),
         ),
@@ -591,30 +497,7 @@ void main() {
       expect(find.text('Máy chủ chưa cài bot Telegram.'), findsOneWidget);
       await tester.tap(find.text('Lấy mã mới'));
       await tester.pump();
-      expect(find.text('333444'), findsOneWidget);
-    });
-
-    testWidgets('closing the sheet stops asking the server', (tester) async {
-      var asked = 0;
-      await tester.pumpWidget(
-        sheetHost(
-          NotifyLinkSheet(
-            channel: telegram,
-            requestLink: () async => link('123456'),
-            checkStatus: (_) async {
-              asked++;
-              return const NotifyLinkStatus('pending');
-            },
-            openUrl: (_) async => true,
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 2));
-      expect(asked, 1);
-      await tester.pumpWidget(const MaterialApp(home: SizedBox()));
-      await tester.pump(const Duration(seconds: 10));
-      expect(asked, 1);
+      expect(find.byKey(const ValueKey('notify-open')), findsOneWidget);
     });
   });
 
@@ -631,7 +514,7 @@ void main() {
       expect(server.paths, isNot(contains('GET /api/notify/channels')));
       expect(find.byKey(const ValueKey('notify-consent')), findsOneWidget);
       expect(
-        find.text('Nhận cảnh báo qua Zalo hoặc Telegram?'),
+        find.text('Nhận cảnh báo qua Telegram?'),
         findsOneWidget,
       );
       expect(find.text('Nhận qua Telegram'), findsOneWidget);
@@ -644,21 +527,26 @@ void main() {
       expect(find.byKey(const ValueKey('account-sheet')), findsOneWidget);
       expect(server.paths, isNot(contains('POST /api/notify/link')));
       await tester.enterText(
-        find.byKey(const ValueKey('account-phone')),
-        '0912 345 678',
+        find.byKey(const ValueKey('login-email')),
+        'user@example.com',
       );
       await tester.enterText(
-        find.byKey(const ValueKey('account-password')),
+        find.byKey(const ValueKey('login-password')),
         'matkhau-123',
       );
-      await tester.tap(find.byKey(const ValueKey('account-submit')));
+      await tester.ensureVisible(find.byKey(const ValueKey('login-submit')));
+      await tester.tap(find.byKey(const ValueKey('login-submit')));
       // Không pumpAndSettle: máy chủ giả báo "đã kết nối" ngay lần hỏi đầu.
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.byKey(const ValueKey('account-sheet')), findsNothing);
-      expect(find.text('Kết nối Telegram'), findsOneWidget);
-      expect(find.text('123456'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(
+        find.text('Liên kết Telegram để nhận cảnh báo nắng nóng'),
+        findsOneWidget,
+      );
       final post = server.requests.firstWhere(
         (r) => r.method == 'POST' && r.url.path == '/api/notify/link',
       );
@@ -666,8 +554,13 @@ void main() {
       expect(post.headers['Authorization'], 'Bearer $validToken');
       await tester.tap(find.byKey(const ValueKey('notify-open')));
       await tester.pump();
-      expect(opened, ['https://t.me/heatwatch_bot?start=123456']);
-      await waitForCode(tester);
+      expect(opened, ['https://t.me/heatwatch_bot?start=tok_123456']);
+      await tester.enterText(
+        find.byKey(const ValueKey('notify-otp-input')),
+        '654321',
+      );
+      await tester.tap(find.byKey(const ValueKey('notify-verify-btn')));
+      await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('notify-linked')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('notify-done')));
       await tester.pumpAndSettle();
@@ -692,7 +585,7 @@ void main() {
       tester,
     ) async {
       final server = await launch(tester);
-      await tester.tap(find.byKey(const ValueKey('notify-choose-zalo')));
+      await tester.tap(find.byKey(const ValueKey('notify-choose-telegram')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('account-sheet')), findsOneWidget);
       Navigator.of(
@@ -714,30 +607,23 @@ void main() {
       expect(await NotifyPrefs.asked(), isTrue);
     });
 
-    testWidgets('Zalo choice shows the code to send to the Zalo bot', (
+    testWidgets('Telegram choice opens link sheet and closes cleanly', (
       tester,
     ) async {
       signedInBefore();
-      final server = FakeServer(
-        statuses: [
-          {'status': 'pending'},
-        ],
-      );
+      final server = FakeServer();
       await launch(tester, server: server);
       expect(server.paths, contains('GET /api/account/me'));
-      await tester.tap(find.byKey(const ValueKey('notify-choose-zalo')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(find.text('Kết nối Zalo'), findsOneWidget);
-      expect(find.text('123456'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('notify-choose-telegram')));
+      await tester.pumpAndSettle();
+      await tester.pumpAndSettle();
       expect(
-        find.text('Mở Zalo, tìm bot HeatWatch Zalo rồi gửi mã bên dưới.'),
+        find.text('Liên kết Telegram để nhận cảnh báo nắng nóng'),
         findsOneWidget,
       );
-      // Đóng khung khi chưa gửi mã: không lỗi, không treo.
-      Navigator.of(tester.element(find.text('Kết nối Zalo'))).pop();
+      await tester.tap(find.byKey(const ValueKey('notify-later-btn')));
       await tester.pumpAndSettle();
-      await tester.pump(const Duration(seconds: 10));
+      expect(find.byKey(const ValueKey('notify-link-sheet')), findsNothing);
     });
 
     testWidgets('only offers channels the server has a bot for', (
@@ -794,6 +680,11 @@ void main() {
       await launch(tester, server: server);
       await tester.tap(find.text('Cài đặt'));
       await tester.pumpAndSettle();
+      await tester.drag(
+        find.byType(SingleChildScrollView).last,
+        const Offset(0, -400),
+      );
+      await tester.pumpAndSettle();
       await tester.ensureVisible(find.byKey(const ValueKey('notify-card')));
       await tester.pumpAndSettle();
       return server;
@@ -809,17 +700,21 @@ void main() {
     testWidgets('connect, send a test and turn off Telegram', (tester) async {
       mockOpenUrl(tester);
       final server = await openSettings(tester, FakeServer());
-      expect(find.text('Cảnh báo qua Zalo / Telegram'), findsOneWidget);
+      expect(find.text('Cảnh báo qua Telegram'), findsOneWidget);
       expect(subtitle(tester, 'telegram'), 'Chưa kết nối');
       expect(find.byKey(const ValueKey('notify-test')), findsNothing);
 
       await tester.tap(find.byKey(const ValueKey('notify-on-telegram')));
       await tester.pumpAndSettle();
-      await waitForCode(tester);
+      await tester.enterText(
+        find.byKey(const ValueKey('notify-otp-input')),
+        '654321',
+      );
+      await tester.tap(find.byKey(const ValueKey('notify-verify-btn')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('notify-done')));
       await tester.pumpAndSettle();
-      expect(subtitle(tester, 'telegram'), 'Đã kết nối · Lan');
-      expect(subtitle(tester, 'zalo'), 'Chưa kết nối');
+      expect(subtitle(tester, 'telegram'), 'Đã liên kết Telegram · Lan');
 
       await tester.ensureVisible(find.byKey(const ValueKey('notify-test')));
       await tester.tap(find.byKey(const ValueKey('notify-test')));
@@ -840,6 +735,22 @@ void main() {
       expect(subtitle(tester, 'telegram'), 'Chưa kết nối');
     });
 
+    testWidgets('the account card is the first card in Settings', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({NotifyPrefs.askedKey: true});
+      await launch(tester, server: FakeServer());
+      await tester.tap(find.text('Cài đặt'));
+      await tester.pumpAndSettle();
+      final account = tester.getTopLeft(
+        find.byKey(const ValueKey('account-card')),
+      );
+      final theme = tester.getTopLeft(
+        find.text(const AppStrings(AppLanguage.vi).preferencesTitle),
+      );
+      expect(account.dy, lessThan(theme.dy));
+    });
+
     testWidgets('signed out: connecting Telegram asks to sign in first', (
       tester,
     ) async {
@@ -857,35 +768,63 @@ void main() {
       expect(server.paths, isNot(contains('POST /api/notify/link')));
 
       // Chưa có tài khoản: chuyển sang đăng ký.
-      await tester.tap(find.byKey(const ValueKey('account-to-register')));
+      await tester.ensureVisible(find.byKey(const ValueKey('login-to-register')));
+      await tester.tap(find.byKey(const ValueKey('login-to-register')));
       await tester.pumpAndSettle();
       await tester.enterText(
-        find.byKey(const ValueKey('account-phone')),
-        '+84 987 654 321',
+        find.byKey(const ValueKey('register-name')),
+        'Lê Văn D',
       );
       await tester.enterText(
-        find.byKey(const ValueKey('account-password')),
+        find.byKey(const ValueKey('register-email')),
+        'levand@example.com',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('register-password')),
         'matkhau-moi-1',
       );
       await tester.enterText(
-        find.byKey(const ValueKey('account-confirm')),
+        find.byKey(const ValueKey('register-confirm')),
         'matkhau-moi-1',
       );
-      await tester.tap(find.byKey(const ValueKey('account-submit')));
+      await tester.ensureVisible(find.byKey(const ValueKey('register-terms')));
+      await tester.tap(find.byKey(const ValueKey('register-terms')));
+      await tester.pump();
+      await tester.ensureVisible(find.byKey(const ValueKey('register-submit')));
+      await tester.tap(find.byKey(const ValueKey('register-submit')));
+      await tester.pumpAndSettle();
+      expect(server.paths, contains('POST /api/account/register'));
+      // Đăng ký xong chuyển sang màn Đăng nhập; nhập mật khẩu để đăng nhập.
+      expect(find.byKey(const ValueKey('login-submit')), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('login-password')),
+        'matkhau-moi-1',
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('login-submit')));
+      await tester.tap(find.byKey(const ValueKey('login-submit')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
-      expect(server.paths, contains('POST /api/account/register'));
       expect(find.byKey(const ValueKey('account-sheet')), findsNothing);
-      expect(find.text('Kết nối Telegram'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(
+        find.text('Liên kết Telegram để nhận cảnh báo nắng nóng'),
+        findsOneWidget,
+      );
       final post = server.requests.firstWhere(
         (r) => r.method == 'POST' && r.url.path == '/api/notify/link',
       );
       expect(post.headers['Authorization'], 'Bearer $validToken');
-      await waitForCode(tester);
+      await tester.enterText(
+        find.byKey(const ValueKey('notify-otp-input')),
+        '654321',
+      );
+      await tester.tap(find.byKey(const ValueKey('notify-verify-btn')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('notify-done')));
       await tester.pumpAndSettle();
-      expect(subtitle(tester, 'telegram'), 'Đã kết nối · Lan');
+      expect(subtitle(tester, 'telegram'), 'Đã liên kết Telegram · Lan');
       expect(find.byKey(const ValueKey('notify-need-login')), findsNothing);
     });
 

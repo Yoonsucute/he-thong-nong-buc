@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/foundation.dart';
 
 /// Thao tác trợ lý giọng nói trả về sau khi hiểu câu nói (POST /api/assistant).
@@ -139,7 +141,7 @@ class AssistantCommand {
       tab: text('tab'),
       awaiting: awaitingValues.contains(awaiting) ? awaiting : '',
       departMinutes: depart.clamp(0, maxDepartMinutes),
-      fromAi: text('source') == 'claude',
+      fromAi: const {'claude', 'gemini'}.contains(text('source')),
     );
   }
 }
@@ -177,6 +179,19 @@ class AssistantConversation extends ChangeNotifier {
   List<ChatTurn> get turns => List.unmodifiable(_turns);
   String get awaiting => _awaiting;
 
+  /// Mã phiên chat: tạo một lần cho mỗi cuộc trò chuyện, gửi kèm mọi câu để
+  /// máy chủ giữ hội thoại cho Gemini (nhớ ngữ cảnh). Cuộc trò chuyện mới
+  /// (quá lâu không nói) thì có mã mới.
+  String get sessionId => _sessionId;
+  String _sessionId = _newSessionId();
+
+  static String _newSessionId() {
+    const chars =
+        'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    final random = Random.secure();
+    return List.generate(24, (_) => chars[random.nextInt(chars.length)]).join();
+  }
+
   /// Nơi trợ lý vừa nhắc tới (vừa xem thời tiết, vừa tìm đường, vừa hỏi lại),
   /// để hiểu "đến đó", "ở đó" ở lượt sau.
   String? get lastPlace => _lastPlace;
@@ -193,6 +208,7 @@ class AssistantConversation extends ChangeNotifier {
       _awaiting = '';
       _trip = null;
       _lastPlace = null;
+      _sessionId = _newSessionId();
     }
     _lastAt = now;
   }
@@ -205,6 +221,7 @@ class AssistantConversation extends ChangeNotifier {
       _trip = null;
       _lastPlace = null;
       _lastAt = null;
+      _sessionId = _newSessionId();
       notifyListeners();
     }
   }
@@ -214,6 +231,15 @@ class AssistantConversation extends ChangeNotifier {
     _turns.add(ChatTurn.user(text));
     _trim();
     notifyListeners();
+  }
+
+  /// Gỡ câu người dùng vừa thêm khi gửi máy chủ thất bại (400/429/mất mạng),
+  /// tránh để câu lỗi không có câu đáp lọt vào context.history ở các lượt sau.
+  void removePendingUser(String text) {
+    if (_turns.isNotEmpty && _turns.last.fromUser && _turns.last.text == text) {
+      _turns.removeLast();
+      notifyListeners();
+    }
   }
 
   /// Câu trợ lý nói; [awaiting] là câu nó đang chờ người dùng trả lời,

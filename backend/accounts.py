@@ -17,11 +17,19 @@ Hai bảng cũ app_users / app_sessions không dùng và không bị đụng t�
 """
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
 from functools import wraps
 import hashlib
+import json as _json
+import os
 import re
 import secrets
+import smtplib
 import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
 
 from flask import Blueprint, g, jsonify, request
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -35,13 +43,17 @@ MAX_PASSWORD = 1024
 CHANNEL_NAMES = {"telegram": "Telegram", "zalo": "Zalo"}
 
 LOGIN_ERROR = "Số điện thoại hoặc mật khẩu không đúng."
+EMAIL_LOGIN_ERROR = "Email hoặc mật khẩu không đúng."
 LOCKED_ERROR = "Tài khoản đã bị khóa. Liên hệ quản trị viên."
-LOGIN_REQUIRED = "Cần đăng nhập tài khoản HeatWatch để nhận cảnh báo qua Telegram/Zalo."
+LOGIN_REQUIRED = "Cần đăng nhập tài khoản HeatWatch để nhận cảnh báo qua Telegram."
 SESSION_INVALID = "Phiên đăng nhập đã hết hạn hoặc không hợp lệ. Hãy đăng nhập lại."
 CHANGE_REQUIRED = "Bạn đang dùng mật khẩu tạm. Hãy đổi mật khẩu mới trước."
 FORGOT_MESSAGE = (
     "Nếu số này có tài khoản, mã đã được gửi qua Telegram/Zalo đã liên kết. "
     "Chưa liên kết kênh nào thì liên hệ quản trị viên để đặt lại mật khẩu."
+)
+EMAIL_FORGOT_MESSAGE = (
+    "Nếu email này đã được đăng ký, liên kết đặt lại mật khẩu đã được gửi tới hộp thư của bạn."
 )
 RESET_CODE_ERROR = "Mã không đúng hoặc đã hết hạn. Hãy xin mã mới."
 RESET_TEXT = ("HeatWatch: mã đặt lại mật khẩu của bạn là {code}. Mã hết hạn sau 10 phút. "
@@ -49,6 +61,7 @@ RESET_TEXT = ("HeatWatch: mã đặt lại mật khẩu của bạn là {code}. 
 
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,128}$")
 _PHONE_RE = re.compile(r"^0[35789]\d{8}$")
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _dummy_hash = generate_password_hash(secrets.token_urlsafe(24))
 
 
@@ -79,9 +92,63 @@ def normalize_phone(raw):
     return digits
 
 
+class EmailError(ValueError):
+    pass
+
+
+def normalize_email(raw):
+    """Chuẩn hóa email về chữ thường; sai định dạng thì EmailError."""
+    message = "Email không hợp lệ. Ví dụ: ten@gmail.com."
+    if not isinstance(raw, str) or len(raw.strip()) > 191:
+        raise EmailError(message)
+    email = raw.strip().lower()
+    if not _EMAIL_RE.match(email):
+        raise EmailError(message)
+    return email
+
+
+def mask_email(email):
+    """an.nguyen@gmail.com -> an****@gmail.com: hiện cho quản trị viên mà không lộ hết email."""
+    email = str(email or "")
+    if "@" not in email:
+        return ""
+    name, domain = email.split("@", 1)
+    return f"{name[:2]}****@{domain}"
+
+
 def mask_phone(phone):
     phone = str(phone or "")
+    if not phone:
+        return ""
     return f"{phone[:3]}****{phone[-3:]}" if len(phone) >= 7 else "****"
+
+
+def _send_email(to_email, subject, body_text):
+    """Gửi email qua Gmail SMTP cấu hình trong backend/.env."""
+    smtp_user = os.environ.get("SMTP_USER", "").strip()
+    smtp_password = os.environ.get("SMTP_PASSWORD", "").strip()
+    if not smtp_user or not smtp_password or not to_email:
+        return False
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = f"HeatWatch <{smtp_user}>"
+    msg["To"] = to_email
+    msg.set_content(body_text)
+    try:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=10) as smtp:
+            smtp.login(smtp_user, smtp_password)
+            smtp.send_message(msg)
+        return True
+    except Exception:
+        return False
+
+
+def _send_email_async(to_email, subject, body_text):
+    threading.Thread(
+        target=_send_email,
+        args=(to_email, subject, body_text),
+        daemon=True,
+    ).start()
 
 
 def _token_hash(token):
@@ -104,24 +171,47 @@ class MemoryAccountStore:
         self._links = []
         self._next = 1
 
-    def create_user(self, phone, password_hash):
+    def create_user(self, phone=None, password_hash="", *, email=None, full_name="",
+                    role="user", email_verified=False):
         with self._lock:
-            if any(u["phone"] == phone for u in self._users.values()):
+            if phone and any(u.get("phone") == phone for u in self._users.values()):
+                return None
+            if email and any(u.get("email") == email for u in self._users.values()):
                 return None
             uid = self._next
             self._next += 1
-            self._users[uid] = {"id": uid, "phone": phone, "password_hash": password_hash,
-                                "must_change_password": False, "locked": False, "created_at": now()}
+            self._users[uid] = {
+                "id": uid,
+                "uid": str(uuid.uuid4()),
+                "phone": phone,
+                "email": email,
+                "full_name": full_name or "",
+                "role": "user" if role != "admin" else "admin",
+                "email_verified": bool(email_verified),
+                "password_hash": password_hash,
+                "must_change_password": False,
+                "locked": False,
+                "created_at": now(),
+            }
             return uid
 
     def get_by_phone(self, phone):
         with self._lock:
-            return next((dict(u) for u in self._users.values() if u["phone"] == phone), None)
+            return next((dict(u) for u in self._users.values() if u.get("phone") == phone), None)
+
+    def get_by_email(self, email):
+        with self._lock:
+            return next((dict(u) for u in self._users.values() if u.get("email") == email), None)
 
     def get_by_id(self, uid):
         with self._lock:
             user = self._users.get(uid)
             return dict(user) if user else None
+
+    def set_email_verified(self, uid, verified=True):
+        with self._lock:
+            if uid in self._users:
+                self._users[uid]["email_verified"] = bool(verified)
 
     def list_users(self):
         with self._lock:
@@ -185,7 +275,12 @@ class MemoryAccountStore:
 SCHEMA_SQL = (
     """CREATE TABLE IF NOT EXISTS user_accounts (
         id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-        phone VARCHAR(15) NOT NULL UNIQUE,
+        uid VARCHAR(36) NULL UNIQUE,
+        full_name VARCHAR(120) NOT NULL DEFAULT '',
+        email VARCHAR(191) NULL UNIQUE,
+        phone VARCHAR(15) NULL UNIQUE,
+        role VARCHAR(16) NOT NULL DEFAULT 'user',
+        email_verified BOOLEAN NOT NULL DEFAULT FALSE,
         password_hash VARCHAR(255) NOT NULL,
         must_change_password BOOLEAN NOT NULL DEFAULT FALSE,
         locked BOOLEAN NOT NULL DEFAULT FALSE,
@@ -243,15 +338,32 @@ class MySQLAccountStore:
     def _user(row):
         if not row:
             return None
-        return {"id": row["id"], "phone": row["phone"], "password_hash": row["password_hash"],
-                "must_change_password": bool(row["must_change_password"]), "locked": bool(row["locked"]),
-                "created_at": _aware(row["created_at"])}
+        return {
+            "id": row["id"],
+            "uid": row.get("uid") or str(row["id"]),
+            "phone": row.get("phone"),
+            "email": row.get("email"),
+            "full_name": row.get("full_name") or "",
+            "role": row.get("role") or "user",
+            "email_verified": bool(row.get("email_verified", False)),
+            "password_hash": row["password_hash"],
+            "must_change_password": bool(row["must_change_password"]),
+            "locked": bool(row["locked"]),
+            "created_at": _aware(row["created_at"]),
+        }
 
-    def create_user(self, phone, password_hash):
+    def create_user(self, phone=None, password_hash="", *, email=None, full_name="",
+                    role="user", email_verified=False):
         import pymysql
         try:
-            uid, _ = self._run("INSERT INTO user_accounts (phone, password_hash, created_at) VALUES (%s, %s, %s)",
-                               (phone, password_hash, _naive(now())))
+            user_uid = str(uuid.uuid4())
+            safe_role = "user" if role != "admin" else "admin"
+            uid, _ = self._run(
+                "INSERT INTO user_accounts (uid, full_name, email, phone, role, email_verified, "
+                "password_hash, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                (user_uid, full_name or "", email, phone, safe_role, bool(email_verified),
+                 password_hash, _naive(now())),
+            )
             return uid
         except pymysql.err.IntegrityError:
             return None
@@ -259,8 +371,14 @@ class MySQLAccountStore:
     def get_by_phone(self, phone):
         return self._user(self._run("SELECT * FROM user_accounts WHERE phone=%s", (phone,), "one"))
 
+    def get_by_email(self, email):
+        return self._user(self._run("SELECT * FROM user_accounts WHERE email=%s", (email,), "one"))
+
     def get_by_id(self, uid):
         return self._user(self._run("SELECT * FROM user_accounts WHERE id=%s", (uid,), "one"))
+
+    def set_email_verified(self, uid, verified=True):
+        self._run("UPDATE user_accounts SET email_verified=%s WHERE id=%s", (bool(verified), uid))
 
     def list_users(self):
         return [self._user(r) for r in self._run("SELECT * FROM user_accounts ORDER BY id", (), "all")]
@@ -331,6 +449,24 @@ class MySQLAccountStore:
                 cursor.execute(f"DELETE FROM user_notify_links WHERE {where}", args)
             connection.commit()
         return gone
+
+
+def ensure_schema(cursor):
+    """Bổ sung cột uid, full_name, email, role, email_verified nếu bảng cũ chưa có."""
+    cursor.execute("SHOW COLUMNS FROM user_accounts")
+    cols = {r["Field"]: r for r in cursor.fetchall()}
+    if "uid" not in cols:
+        cursor.execute("ALTER TABLE user_accounts ADD COLUMN uid VARCHAR(36) NULL UNIQUE AFTER id")
+    if "full_name" not in cols:
+        cursor.execute("ALTER TABLE user_accounts ADD COLUMN full_name VARCHAR(120) NOT NULL DEFAULT '' AFTER uid")
+    if "email" not in cols:
+        cursor.execute("ALTER TABLE user_accounts ADD COLUMN email VARCHAR(191) NULL UNIQUE AFTER full_name")
+    if "role" not in cols:
+        cursor.execute("ALTER TABLE user_accounts ADD COLUMN role VARCHAR(16) NOT NULL DEFAULT 'user' AFTER phone")
+    if "email_verified" not in cols:
+        cursor.execute("ALTER TABLE user_accounts ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT FALSE AFTER role")
+    if "phone" in cols and cols["phone"].get("Null") == "NO":
+        cursor.execute("ALTER TABLE user_accounts MODIFY COLUMN phone VARCHAR(15) NULL")
 
 
 _STORE = None
@@ -446,11 +582,54 @@ class ResetCodes:
 RESET_CODES = ResetCodes()
 
 
+class _EmailTokenStore:
+    def __init__(self, ttl):
+        self._ttl = ttl
+        self._items = {}
+        self._lock = threading.Lock()
+
+    def create(self, uid):
+        token = secrets.token_urlsafe(32)
+        with self._lock:
+            current = now()
+            self._items = {k: v for k, v in self._items.items() if v["expires_at"] > current}
+            self._items[token] = {"uid": uid, "expires_at": current + self._ttl}
+        return token
+
+    def consume(self, token):
+        if not token:
+            return None
+        with self._lock:
+            row = self._items.pop(token, None)
+            if not row or row["expires_at"] <= now():
+                return None
+            return row["uid"]
+
+    def peek(self, token):
+        if not token:
+            return None
+        with self._lock:
+            row = self._items.get(token)
+            if not row or row["expires_at"] <= now():
+                return None
+            return row["uid"]
+
+    def reset(self):
+        with self._lock:
+            self._items.clear()
+
+
+EMAIL_VERIFY_TOKENS = _EmailTokenStore(timedelta(hours=24))
+EMAIL_RESET_TOKENS = _EmailTokenStore(timedelta(minutes=15))
+
+
 def reset_limits():
     """Cho test: xóa bộ đếm giới hạn và mã đặt lại."""
     for limiter in (LOGIN_BY_PHONE, LOGIN_BY_IP, REGISTER_BY_IP, FORGOT_BY_PHONE, FORGOT_BY_IP):
         limiter.reset()
     RESET_CODES.reset()
+    EMAIL_VERIFY_TOKENS.reset()
+    EMAIL_RESET_TOKENS.reset()
 
 
 # ---------------------------------------------------------------------------
@@ -466,8 +645,19 @@ def _error(message, status, code=None, **headers):
 
 
 def public_user(user):
-    return {"phone_masked": mask_phone(user["phone"]), "created_at": _iso(user.get("created_at")),
-            "must_change_password": bool(user.get("must_change_password"))}
+    tg_row = next((r for r in store().links(user["id"]) if r.get("channel") == "telegram"), None)
+    return {
+        "uid": user.get("uid") or str(user["id"]),
+        "full_name": user.get("full_name") or "",
+        "email": user.get("email") or "",
+        "role": user.get("role") or "user",
+        "email_verified": bool(user.get("email_verified", False)),
+        "phone_masked": mask_phone(user.get("phone")) if user.get("phone") else "",
+        "created_at": _iso(user.get("created_at")),
+        "must_change_password": bool(user.get("must_change_password")),
+        "telegram_chat_id": tg_row.get("chat_id") if tg_row else None,
+        "telegram_name": tg_row.get("name", "") if tg_row else "",
+    }
 
 
 def start_session(user):
@@ -582,6 +772,46 @@ def register():
     body = _body()
     if body is None:
         return _error("Dữ liệu gửi lên không hợp lệ.", 400)
+    if "email" in body or "phone" not in body:
+        full_name = body.get("full_name")
+        full_name = full_name.strip() if isinstance(full_name, str) else ""
+        if not full_name or len(full_name) > 120:
+            return _error("Vui lòng nhập họ và tên hợp lệ.", 400, "invalid_name")
+        try:
+            email = normalize_email(body.get("email"))
+        except EmailError as err:
+            return _error(str(err), 400, "invalid_email")
+        if body.get("terms_accepted") is not True:
+            return _error("Vui lòng đồng ý với điều khoản sử dụng.", 400, "terms_required")
+        problem = _password_problem(body.get("password"), body.get("password_confirm"))
+        if problem:
+            return _error(problem, 400, "invalid_password")
+        uid = store().create_user(
+            None,
+            generate_password_hash(body["password"]),
+            email=email,
+            full_name=full_name,
+            role="user",
+            email_verified=False,
+        )
+        if uid is None:
+            return _error("Email này đã được đăng ký. Hãy đăng nhập.", 409, "email_taken")
+        vtok = EMAIL_VERIFY_TOKENS.create(uid)
+        verify_url = f"{request.host_url.rstrip('/')}/api/account/verify-email?token={vtok}"
+        _send_email_async(
+            email,
+            "HeatWatch - Xác minh địa chỉ email",
+            f"Xin chào {full_name},\n\n"
+            f"Cảm ơn bạn đã đăng ký tài khoản HeatWatch.\n"
+            f"Vui lòng bấm vào liên kết sau để xác minh email của bạn (hiệu lực 24 giờ):\n"
+            f"{verify_url}\n\n"
+            f"Nếu bạn không thực hiện đăng ký này, vui lòng bỏ qua email này.",
+        )
+        payload = start_session(store().get_by_id(uid))
+        payload["verification_sent"] = True
+        response = jsonify(payload)
+        response.status_code = 201
+        return response
     try:
         phone = normalize_phone(body.get("phone"))
     except PhoneError as err:
@@ -589,7 +819,7 @@ def register():
     problem = _password_problem(body.get("password"), body.get("password_confirm"))
     if problem:
         return _error(problem, 400, "invalid_password")
-    uid = store().create_user(phone, generate_password_hash(body["password"]))
+    uid = store().create_user(phone, generate_password_hash(body["password"]), role="user")
     if uid is None:
         return _error("Số điện thoại này đã được đăng ký. Hãy đăng nhập.", 409, "phone_taken")
     response = jsonify(start_session(store().get_by_id(uid)))
@@ -602,16 +832,35 @@ def login():
     body = _body()
     if body is None:
         return _error("Dữ liệu gửi lên không hợp lệ.", 400)
+    ip = _client_ip()
+    password = body.get("password")
+    password = password if isinstance(password, str) and len(password) <= MAX_PASSWORD else ""
+    if "email" in body or "phone" not in body:
+        try:
+            email = normalize_email(body.get("email"))
+        except EmailError as err:
+            return _error(str(err), 400, "invalid_email")
+        if LOGIN_BY_PHONE.blocked(email) or LOGIN_BY_IP.blocked(ip):
+            return _error("Đăng nhập sai quá nhiều lần. Thử lại sau 15 phút.", 429, "too_many_attempts",
+                          Retry_After="900")
+        user = store().get_by_email(email)
+        correct = check_password_hash(user["password_hash"] if user else _dummy_hash, password) and user is not None
+        if not correct:
+            LOGIN_BY_PHONE.hit(email)
+            LOGIN_BY_IP.hit(ip)
+            return _error(EMAIL_LOGIN_ERROR, 401, "wrong_credentials")
+        LOGIN_BY_PHONE.clear(email)
+        LOGIN_BY_IP.clear(ip)
+        if user["locked"]:
+            return _error(LOCKED_ERROR, 403, "account_locked")
+        return jsonify(start_session(user))
     try:
         phone = normalize_phone(body.get("phone"))
     except PhoneError as err:
         return _error(str(err), 400, "invalid_phone")
-    ip = _client_ip()
     if LOGIN_BY_PHONE.blocked(phone) or LOGIN_BY_IP.blocked(ip):
         return _error("Đăng nhập sai quá nhiều lần. Thử lại sau 15 phút.", 429, "too_many_attempts",
                       Retry_After="900")
-    password = body.get("password")
-    password = password if isinstance(password, str) and len(password) <= MAX_PASSWORD else ""
     user = store().get_by_phone(phone)
     correct = check_password_hash(user["password_hash"] if user else _dummy_hash, password) and user is not None
     if not correct:
@@ -623,6 +872,94 @@ def login():
     if user["locked"]:
         return _error(LOCKED_ERROR, 403, "account_locked")
     return jsonify(start_session(user))
+
+
+@bp.post("/api/account/google")
+def google_login():
+    client_id = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+    if not client_id:
+        return _error(
+            "Đăng nhập bằng Google chưa được cấu hình trên máy chủ. Vui lòng dùng Email và mật khẩu.",
+            501,
+            "google_not_configured",
+        )
+    body = _body() or {}
+    id_token = body.get("id_token")
+    if not isinstance(id_token, str) or not id_token.strip():
+        return _error("Thiếu mã xác thực Google.", 400, "invalid_google_token")
+    url = "https://oauth2.googleapis.com/tokeninfo?" + urllib.parse.urlencode({"id_token": id_token.strip()})
+    try:
+        with urllib.request.urlopen(url, timeout=8) as resp:
+            info = _json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return _error("Không thể xác minh tài khoản Google. Vui lòng thử lại.", 401, "invalid_google_token")
+    if info.get("aud") != client_id or info.get("email_verified") not in (True, "true"):
+        return _error("Tài khoản Google chưa được xác minh hoặc không hợp lệ.", 401, "invalid_google_token")
+    try:
+        email = normalize_email(info.get("email"))
+    except EmailError:
+        return _error("Email Google không hợp lệ.", 400, "invalid_email")
+    user = store().get_by_email(email)
+    if user is None:
+        full_name = str(info.get("name") or email.split("@", 1)[0])[:120]
+        uid = store().create_user(
+            None,
+            generate_password_hash(secrets.token_urlsafe(32)),
+            email=email,
+            full_name=full_name,
+            role="user",
+            email_verified=True,
+        )
+        user = store().get_by_id(uid)
+    elif not user.get("email_verified"):
+        store().set_email_verified(user["id"], True)
+        user = store().get_by_id(user["id"])
+    if user["locked"]:
+        return _error(LOCKED_ERROR, 403, "account_locked")
+    return jsonify(start_session(user))
+
+
+@bp.get("/api/account/verify-email")
+def verify_email():
+    token = request.args.get("token", "").strip()
+    uid = EMAIL_VERIFY_TOKENS.consume(token)
+    if uid is None:
+        return (
+            "<!doctype html><html lang='vi'><meta charset='utf-8'>"
+            "<body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:40px;text-align:center'>"
+            "<h2>Liên kết không hợp lệ hoặc đã hết hạn</h2>"
+            "<p>Vui lòng mở app HeatWatch và yêu cầu gửi lại email xác minh.</p></body></html>",
+            400,
+            {"Content-Type": "text/html; charset=utf-8"},
+        )
+    store().set_email_verified(uid, True)
+    return (
+        "<!doctype html><html lang='vi'><meta charset='utf-8'>"
+        "<body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:40px;text-align:center'>"
+        "<h2>Xác minh email thành công!</h2>"
+        "<p>Tài khoản HeatWatch của bạn đã được xác minh. Bạn có thể quay lại ứng dụng.</p></body></html>",
+        200,
+        {"Content-Type": "text/html; charset=utf-8"},
+    )
+
+
+@bp.post("/api/account/resend-verification")
+@login_required(allow_temporary=True)
+def resend_verification():
+    email = g.account.get("email")
+    if not email:
+        return _error("Tài khoản này chưa có email.", 400, "no_email")
+    if g.account.get("email_verified"):
+        return jsonify({"message": "Email đã được xác minh."})
+    vtok = EMAIL_VERIFY_TOKENS.create(g.account["id"])
+    verify_url = f"{request.host_url.rstrip('/')}/api/account/verify-email?token={vtok}"
+    _send_email_async(
+        email,
+        "HeatWatch - Xác minh địa chỉ email",
+        f"Xin chào {g.account.get('full_name') or 'bạn'},\n\n"
+        f"Vui lòng bấm vào liên kết sau để xác minh email của bạn:\n{verify_url}\n",
+    )
+    return jsonify({"message": "Đã gửi lại email xác minh."})
 
 
 @bp.post("/api/account/logout")
@@ -676,11 +1013,35 @@ def forgot():
     body = _body()
     if body is None:
         return _error("Dữ liệu gửi lên không hợp lệ.", 400)
+    ip = _client_ip()
+    if "email" in body or "phone" not in body:
+        try:
+            email = normalize_email(body.get("email"))
+        except EmailError as err:
+            return _error(str(err), 400, "invalid_email")
+        if FORGOT_BY_PHONE.blocked(email) or FORGOT_BY_IP.blocked(ip):
+            return _error("Bạn đã yêu cầu quá nhiều lần. Thử lại sau 15 phút.", 429, "too_many_requests",
+                          Retry_After="900")
+        FORGOT_BY_PHONE.hit(email)
+        FORGOT_BY_IP.hit(ip)
+        user = store().get_by_email(email)
+        if user and not user["locked"]:
+            rtok = EMAIL_RESET_TOKENS.create(user["id"])
+            reset_url = f"{request.host_url.rstrip('/')}/api/account/reset-page?token={rtok}"
+            _send_email_async(
+                email,
+                "HeatWatch - Đặt lại mật khẩu",
+                f"Xin chào {user.get('full_name') or 'bạn'},\n\n"
+                f"Bạn đã yêu cầu đặt lại mật khẩu HeatWatch.\n"
+                f"Bấm vào liên kết sau để đặt mật khẩu mới (hiệu lực 15 phút):\n"
+                f"{reset_url}\n\n"
+                f"Nếu không phải bạn yêu cầu, vui lòng bỏ qua email này.",
+            )
+        return jsonify({"message": EMAIL_FORGOT_MESSAGE})
     try:
         phone = normalize_phone(body.get("phone"))
     except PhoneError as err:
         return _error(str(err), 400, "invalid_phone")
-    ip = _client_ip()
     if FORGOT_BY_PHONE.blocked(phone) or FORGOT_BY_IP.blocked(ip):
         return _error("Bạn đã xin mã quá nhiều lần. Thử lại sau 15 phút.", 429, "too_many_requests",
                       Retry_After="900")
@@ -693,6 +1054,65 @@ def forgot():
         for row in links:
             _hub().send(row["channel"], row["chat_id"], RESET_TEXT.format(code=code))
     return jsonify({"message": FORGOT_MESSAGE})
+
+
+@bp.route("/api/account/reset-page", methods=["GET", "POST"])
+def reset_page():
+    token = (request.args.get("token") or request.form.get("token") or "").strip()
+    if request.method == "GET":
+        if EMAIL_RESET_TOKENS.peek(token) is None:
+            return (
+                "<!doctype html><html lang='vi'><meta charset='utf-8'>"
+                "<body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:40px;text-align:center'>"
+                "<h2>Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn</h2></body></html>",
+                400,
+                {"Content-Type": "text/html; charset=utf-8"},
+            )
+        return (
+            "<!doctype html><html lang='vi'><meta charset='utf-8'>"
+            "<body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:40px;max-width:420px;margin:auto'>"
+            "<h2>Đặt lại mật khẩu HeatWatch</h2>"
+            "<form method='post'>"
+            f"<input type='hidden' name='token' value='{token}'>"
+            "<label>Mật khẩu mới (tối thiểu 8 ký tự)</label><br>"
+            "<input type='password' name='password' minlength='8' required style='width:100%;padding:10px;margin:8px 0'><br>"
+            "<label>Nhập lại mật khẩu</label><br>"
+            "<input type='password' name='confirm' minlength='8' required style='width:100%;padding:10px;margin:8px 0'><br>"
+            "<button type='submit' style='padding:10px 18px;background:#38bdf8;color:#0f172a;border:0;border-radius:8px;font-weight:bold'>Lưu mật khẩu</button>"
+            "</form></body></html>",
+            200,
+            {"Content-Type": "text/html; charset=utf-8"},
+        )
+    pw = request.form.get("password", "")
+    cf = request.form.get("confirm", "")
+    problem = _password_problem(pw, cf)
+    if problem:
+        return (
+            f"<!doctype html><html lang='vi'><meta charset='utf-8'>"
+            f"<body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:40px;text-align:center'>"
+            f"<h3>{problem}</h3><a href='javascript:history.back()' style='color:#38bdf8'>Quay lại</a></body></html>",
+            400,
+            {"Content-Type": "text/html; charset=utf-8"},
+        )
+    uid = EMAIL_RESET_TOKENS.consume(token)
+    if uid is None:
+        return (
+            "<!doctype html><html lang='vi'><meta charset='utf-8'>"
+            "<body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:40px;text-align:center'>"
+            "<h2>Liên kết đã hết hạn</h2></body></html>",
+            400,
+            {"Content-Type": "text/html; charset=utf-8"},
+        )
+    store().set_password(uid, generate_password_hash(pw), False)
+    store().delete_sessions(uid)
+    return (
+        "<!doctype html><html lang='vi'><meta charset='utf-8'>"
+        "<body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:40px;text-align:center'>"
+        "<h2>Đặt lại mật khẩu thành công!</h2>"
+        "<p>Bạn có thể mở app HeatWatch và đăng nhập bằng mật khẩu mới.</p></body></html>",
+        200,
+        {"Content-Type": "text/html; charset=utf-8"},
+    )
 
 
 @bp.post("/api/account/reset")
@@ -718,8 +1138,10 @@ def reset_password():
 
 # Endpoint POST/DELETE không cần phiên admin (tự kiểm tra token Bearer hoặc là đăng ký/đăng nhập).
 PUBLIC_ENDPOINTS = frozenset({
-    "accounts.register", "accounts.login", "accounts.logout", "accounts.change_password",
-    "accounts.delete_account", "accounts.forgot", "accounts.reset_password",
+    "accounts.register", "accounts.login", "accounts.google_login", "accounts.logout",
+    "accounts.change_password", "accounts.delete_account", "accounts.forgot",
+    "accounts.reset_password", "accounts.verify_email", "accounts.resend_verification",
+    "accounts.reset_page",
 })
 
 
@@ -740,7 +1162,8 @@ def init_admin_routes(app, admin_required):
         for row in store().links():
             links.setdefault(row["owner"], set()).add(row["channel"])
         return jsonify({"users": [{
-            "id": u["id"], "phone_masked": mask_phone(u["phone"]), "created_at": _iso(u["created_at"]),
+            "id": u["id"], "phone_masked": mask_phone(u.get("phone")), "created_at": _iso(u["created_at"]),
+            "full_name": u.get("full_name") or "", "email_masked": mask_email(u.get("email")),
             "locked": u["locked"], "must_change_password": u["must_change_password"],
             "links": {c: c in links.get(u["id"], set()) for c in CHANNEL_NAMES},
         } for u in store().list_users()]})

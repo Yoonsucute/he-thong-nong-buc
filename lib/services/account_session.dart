@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/account.dart';
 import 'api_service.dart';
@@ -12,6 +15,7 @@ class AccountSession extends ChangeNotifier {
     : _storage = storage ?? const FlutterSecureStorage();
 
   static const tokenKey = 'heatwatch_account_token';
+  static const userKey = 'heatwatch_account_user_v1';
 
   final FlutterSecureStorage _storage;
   String? _token;
@@ -34,16 +38,66 @@ class AccountSession extends ChangeNotifier {
     } catch (_) {
       saved = null;
     }
+    SharedPreferences? prefs;
+    try {
+      prefs = await SharedPreferences.getInstance();
+      if (saved == null || saved.isEmpty) {
+        saved = prefs.getString(tokenKey);
+      }
+      final cachedUser = prefs.getString(userKey);
+      if (cachedUser != null && cachedUser.isNotEmpty) {
+        final decoded = jsonDecode(cachedUser);
+        if (decoded is Map) {
+          _user = AccountUser.tryParse(Map<String, dynamic>.from(decoded));
+        }
+      }
+    } catch (_) {}
+
     if (saved != null && saved.isNotEmpty) {
       _token = saved;
       try {
         _user = await api.me(saved);
+        await _saveUserCache(prefs, _user);
       } on ApiException catch (error) {
         if (error.statusCode == 401) await clear(notify: false);
-      }
+      } catch (_) {}
+    } else {
+      _user = null;
     }
     _restored = true;
     notifyListeners();
+  }
+
+  Future<void> _saveUserCache(SharedPreferences? prefs, AccountUser? u) async {
+    if (prefs == null || u == null) return;
+    try {
+      await prefs.setString(
+        userKey,
+        jsonEncode({
+          'uid': u.uid,
+          'full_name': u.fullName,
+          'email': u.email,
+          'role': u.role,
+          'email_verified': u.emailVerified,
+          'phone_masked': u.phoneMasked,
+          'must_change_password': u.mustChangePassword,
+          'telegram_chat_id': u.telegramChatId,
+          'telegram_name': u.telegramName,
+        }),
+      );
+    } catch (_) {}
+  }
+
+  /// Làm mới thông tin tài khoản từ máy chủ (ví dụ sau khi xác minh email).
+  Future<void> refresh(ApiService api) async {
+    final token = _token;
+    if (token == null) return;
+    try {
+      _user = await api.me(token);
+      notifyListeners();
+    } on ApiException catch (error) {
+      if (error.statusCode == 401) await clear();
+    } catch (_) {}
   }
 
   Future<void> signIn(AccountAuth auth) async {
@@ -51,9 +105,12 @@ class AccountSession extends ChangeNotifier {
     _user = auth.user;
     try {
       await _storage.write(key: tokenKey, value: auth.token);
-    } catch (_) {
-      // Không lưu được (trình duyệt chặn...): phiên chỉ còn tới khi đóng app.
-    }
+    } catch (_) {}
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(tokenKey, auth.token);
+      await _saveUserCache(prefs, auth.user);
+    } catch (_) {}
     notifyListeners();
   }
 
@@ -73,6 +130,11 @@ class AccountSession extends ChangeNotifier {
     _user = null;
     try {
       await _storage.delete(key: tokenKey);
+    } catch (_) {}
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(tokenKey);
+      await prefs.remove(userKey);
     } catch (_) {}
     if (notify) notifyListeners();
   }

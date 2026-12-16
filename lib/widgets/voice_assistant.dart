@@ -72,7 +72,7 @@ enum _Phase { listening, thinking, speaking, idle }
 
 /// Người dùng đã nói câu đầu tiên mà sau đó im lặng chừng này (tính từ lúc
 /// trợ lý nói xong và bắt đầu nghe) thì trợ lý tự tắt.
-const assistantIdleClose = Duration(seconds: 12);
+const assistantIdleClose = Duration(seconds: 6);
 
 class VoiceAssistantSheet extends StatefulWidget {
   const VoiceAssistantSheet({
@@ -113,6 +113,7 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
     with TickerProviderStateMixin {
   /// Chỉ hiện vài câu gần nhất, như phụ đề.
   static const shownTurns = 4;
+  static const maxInputChars = 300;
 
   final _typed = TextEditingController();
   final _typedFocus = FocusNode();
@@ -244,12 +245,17 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
     final started = await widget.voice.listen(
       onWords: (words, done) {
         if (!mounted || _phase != _Phase.listening) return;
+        final voice = widget.voice;
         setState(() => _words = words);
         // Người dùng đang nói: thôi đếm giờ im lặng.
         if (words.trim().isNotEmpty) _stopIdle();
         if (!done) return;
         _pulse.stop();
         if (words.trim().isEmpty) {
+          if (voice is DeviceVoiceIO && voice.usesGeminiConversation) {
+            _closeIdle();
+            return;
+          }
           if (_idle != null && !_stoppedByUser) {
             // Còn trong giờ chờ: nghe tiếp, không báo "chưa nghe rõ".
             unawaited(_listenAgain(began));
@@ -266,19 +272,30 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
       onError: (error) {
         if (!mounted || _phase != _Phase.listening) return;
         _pulse.stop();
+        if (error == DeviceVoiceIO.serverSttUnavailable) {
+          _stopIdle();
+          setState(() {
+            _phase = _Phase.idle;
+            _words = '';
+            _message = s.voiceServerUnavailable;
+          });
+          return;
+        }
         final blocked = RegExp(
-          'permission|not-allowed|not_allowed|service-not-allowed|audio-capture',
+          'permission|not-allowed|not_allowed|service-not-allowed|audio-capture|speech_unavailable|speech-unavailable|insufficient',
           caseSensitive: false,
         ).hasMatch(error);
         if (!blocked && _idle != null && !_stoppedByUser) {
           unawaited(_listenAgain(began));
           return;
         }
-        // Micro bị chặn: để người dùng đọc lời báo, không tự tắt.
+        // Micro bị chặn hoặc dịch vụ giọng nói máy không hỗ trợ: mở sẵn ô gõ chữ.
         _stopIdle();
         setState(() {
           _phase = _Phase.idle;
           _words = '';
+          _micUnavailable = blocked;
+          if (blocked) _typing = true;
           _message = blocked ? s.voiceMicBlocked : s.voiceNotHeard;
         });
       },
@@ -302,9 +319,20 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
   Future<void> _ask(String text) async {
     final clean = text.trim();
     if (clean.isEmpty || _phase == _Phase.thinking) return;
+    if (clean.length > maxInputChars) {
+      await widget.voice.stopListening();
+      _pulse.stop();
+      setState(() {
+        _phase = _Phase.idle;
+        _words = '';
+        _message = AppStrings.of(context).voiceTooLong;
+      });
+      return;
+    }
     _spoke = true;
     _stopIdle();
     await widget.voice.stopListening();
+    await widget.voice.stopSpeaking();
     _pulse.stop();
     _typed.clear();
     _chat.addUser(clean);
@@ -317,6 +345,7 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
     try {
       command = await widget.ask(clean);
     } catch (error) {
+      _chat.removePendingUser(clean);
       if (!mounted) return;
       setState(() {
         _phase = _Phase.idle;
@@ -357,7 +386,12 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
     if (_phase == _Phase.listening) {
       _stoppedByUser = true;
       _stopIdle();
-      await widget.voice.stopListening();
+      final voice = widget.voice;
+      if (voice is DeviceVoiceIO && voice.usesGeminiConversation) {
+        voice.finishConversationSpeech();
+      } else {
+        await voice.stopListening();
+      }
       return;
     }
     if (_phase == _Phase.speaking) {
@@ -636,6 +670,7 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
                                 controller: _typed,
                                 focusNode: _typedFocus,
                                 enabled: !thinking,
+                                maxLength: maxInputChars,
                                 textInputAction: TextInputAction.send,
                                 onTap: () {
                                   // Đang gõ: dừng nghe, dừng đọc.
@@ -647,6 +682,7 @@ class _VoiceAssistantSheetState extends State<VoiceAssistantSheet>
                                 onSubmitted: _ask,
                                 style: const TextStyle(color: Colors.white),
                                 decoration: InputDecoration(
+                                  counterText: '',
                                   hintText: s.voiceTypeHint,
                                   hintStyle: const TextStyle(
                                     color: Colors.white54,

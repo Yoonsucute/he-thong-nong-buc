@@ -611,8 +611,11 @@ class ApiTests(TestCase):
         self.cursor.fetchall.side_effect = [
             [{"Field": "device_id"}, {"Field": "location_source"}],
             [{"Field": "device_id"}],
+            [{"Key_name": "PRIMARY"}, {"Key_name": "idx_sensor_device_id"},
+             {"Key_name": "idx_sensor_device_time"}, {"Key_name": "idx_sensor_created_id"}],
         ]
-        with patch.object(api, "_schema_ready", False):
+        with patch.object(api, "_schema_ready", False), \
+             patch.object(api.accounts, "ensure_schema"):
             api.ensure_schema(self.connection)
         statements = [call.args[0] for call in self.cursor.execute.call_args_list]
         alterations = [sql for sql in statements if sql.startswith("ALTER TABLE")]
@@ -626,12 +629,18 @@ class ApiTests(TestCase):
         self.assertFalse(any(sql.startswith("UPDATE sensor_logs") for sql in statements))
 
     def test_existing_metadata_columns_do_not_trigger_alter_or_timestamp_backfill(self):
-        self.cursor.fetchall.return_value = [{"Field": "device_id"}, {"Field": "location_source"},
-                                            {"Field": "location_updated_at"}, {"Field": "gps_valid"},
-                                            {"Field": "satellites"}, {"Field": "gps_reported_at"},
-                                            {"Field": "rain_detected"},
-                                            {"Field": "dust_ug_m3"}]
-        with patch.object(api, "_schema_ready", False):
+        fields = [{"Field": "device_id"}, {"Field": "location_source"},
+                  {"Field": "location_updated_at"}, {"Field": "gps_valid"},
+                  {"Field": "satellites"}, {"Field": "gps_reported_at"},
+                  {"Field": "rain_detected"}, {"Field": "dust_ug_m3"}]
+        self.cursor.fetchall.side_effect = [
+            fields,
+            fields,
+            [{"Key_name": "PRIMARY"}, {"Key_name": "idx_sensor_device_id"},
+             {"Key_name": "idx_sensor_device_time"}, {"Key_name": "idx_sensor_created_id"}],
+        ]
+        with patch.object(api, "_schema_ready", False), \
+             patch.object(api.accounts, "ensure_schema"):
             api.ensure_schema(self.connection)
         statements = [call.args[0] for call in self.cursor.execute.call_args_list]
         self.assertFalse(any(sql.startswith("ALTER TABLE") for sql in statements))
@@ -837,9 +846,10 @@ class ApiTests(TestCase):
         alerts_notifier._last_sent.clear()
         sent_messages = []
         # Chỉ khi cảm biến bụi đã hiệu chuẩn (DUST_CALIBRATED=1) thì bụi mới là căn cứ cảnh báo.
-        with patch.dict("os.environ", {"ZALO_WEBHOOK_URL": "https://zalo.test/hook", "DUST_CALIBRATED": "1"}), \
-             patch.object(alerts_notifier, "_http_post_json", side_effect=lambda u, p, **kw: sent_messages.append(p)), \
+        with patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN": "123:tg", "TELEGRAM_CHAT_ID": "999", "DUST_CALIBRATED": "1"}), \
+             patch.object(alerts_notifier.notify_hub(), "send", side_effect=lambda ch, cid, txt, **kw: sent_messages.append(txt) or True), \
              patch("backend.alerts_notifier.threading.Thread") as mock_thread:
+            alerts_notifier._user_level_sent.clear()
             mock_thread.side_effect = lambda target, **kw: MagicMock(start=target)
             # Trời mát (HI < 32°C) nhưng bụi = 62 >= 55.5 -> vẫn phải gửi cảnh báo chủ động.
             # Firmware cũ còn gửi UV: bỏ qua, không đưa vào tin.
@@ -850,17 +860,19 @@ class ApiTests(TestCase):
             }).encode("utf-8"))
             api.on_message(None, None, mild_msg)
         self.assertEqual(len(sent_messages), 1)
-        text = sent_messages[0]["message"]
+        text = sent_messages[0]
         self.assertNotIn("UV", text)
-        self.assertIn("Bụi mịn PM2.5: 62.0", text)
+        self.assertIn("Bụi mịn PM2.5: <b>62.0", text)
         self.assertIn("Phát hiện có mưa tại trạm", text)
 
     def test_uncalibrated_dust_never_triggers_or_appears_in_alerts(self):
         from . import alerts_notifier
         alerts_notifier._last_sent.clear()
+        alerts_notifier._user_level_sent.clear()
+        alerts_notifier._hot_devices.clear()
         sent_messages = []
-        with patch.dict("os.environ", {"ZALO_WEBHOOK_URL": "https://zalo.test/hook", "DUST_CALIBRATED": "0"}), \
-             patch.object(alerts_notifier, "_http_post_json", side_effect=lambda u, p, **kw: sent_messages.append(p)), \
+        with patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN": "123:tg", "TELEGRAM_CHAT_ID": "999", "DUST_CALIBRATED": "0"}), \
+             patch.object(alerts_notifier.notify_hub(), "send", side_effect=lambda ch, cid, txt, **kw: sent_messages.append(txt) or True), \
              patch("backend.alerts_notifier.threading.Thread") as mock_thread:
             mock_thread.side_effect = lambda target, **kw: MagicMock(start=target)
             # Bụi rất cao nhưng chưa hiệu chuẩn, trời mát: không gửi gì.
@@ -869,13 +881,13 @@ class ApiTests(TestCase):
             # Trời nguy hiểm: gửi cảnh báo nóng bức, nhưng không nhắc tới bụi chưa hiệu chuẩn.
             self.assertTrue(alerts_notifier.dispatch_alert_async(
                 "B", {"heat_index": 41.5, "temperature": 35.0, "humidity": 60.0, "dust_ug_m3": 120.0}))
-        self.assertEqual(len(sent_messages), 1)
-        self.assertNotIn("Bụi", sent_messages[0]["message"])
-        info = alerts_notifier.classify_pm25(120.0)
-        self.assertEqual(info["level"], "uncalibrated")
-        advisory = alerts_notifier.health_advisory(heat_index=30.0, pm2_5=120.0)
-        self.assertEqual(advisory["overall_level"], "caution")  # HI 30: Thận trọng (NOAA); bụi không nâng mức
-        self.assertFalse(any("Bụi" in item or "bụi" in item for item in advisory["recommendations"]))
+            self.assertEqual(len(sent_messages), 1)
+            self.assertNotIn("Bụi", sent_messages[0])
+            info = alerts_notifier.classify_pm25(120.0)
+            self.assertEqual(info["level"], "uncalibrated")
+            advisory = alerts_notifier.health_advisory(heat_index=30.0, pm2_5=120.0)
+            self.assertEqual(advisory["overall_level"], "caution")  # HI 30: Thận trọng (NOAA); bụi không nâng mức
+            self.assertFalse(any("Bụi" in item or "bụi" in item for item in advisory["recommendations"]))
 
     def test_reading_uses_the_noaa_scale_from_heat_levels(self):
         for heat, code, label in ((26.0, "safe", "AN TOÀN"), (30.0, "caution", "THẬN TRỌNG"),
@@ -911,6 +923,65 @@ class ApiTests(TestCase):
         advice = alerts_notifier.health_advisory(heat_index=45.0)["recommendations"][0]
         self.assertIn("Nguy hiểm", advice)
         self.assertNotIn("cực kỳ", advice.lower())
+
+    def test_ensure_schema_adds_missing_sensor_logs_indexes(self):
+        api._schema_ready = False
+        executed = []
+        cursor = MagicMock()
+        cursor.__enter__.return_value = cursor
+        cursor.fetchone.return_value = {"Field": "location_pending"}
+        # SHOW COLUMNS devices, SHOW COLUMNS sensor_logs, SHOW INDEX sensor_logs
+        cursor.fetchall.side_effect = [
+            [{"Field": c} for c in ("location_source", "location_updated_at", "gps_valid", "satellites", "gps_reported_at")],
+            [{"Field": c} for c in ("location_source", "location_updated_at", "gps_valid", "satellites", "rain_detected", "dust_ug_m3")],
+            [{"Key_name": "PRIMARY"}],
+        ]
+        cursor.execute.side_effect = lambda sql, *args: executed.append(sql)
+        connection = MagicMock()
+        connection.cursor.return_value = cursor
+        with patch.object(api.accounts, "ensure_schema"):
+            api.ensure_schema(connection)
+        added = [sql for sql in executed if "ALTER TABLE sensor_logs ADD INDEX" in sql]
+        self.assertEqual(len(added), 3)
+        self.assertTrue(any("idx_sensor_device_id" in sql for sql in added))
+        self.assertTrue(any("idx_sensor_device_time" in sql for sql in added))
+        self.assertTrue(any("idx_sensor_created_id" in sql for sql in added))
+
+    def test_web_and_admin_templates_and_scripts_regressions(self):
+        root = api.Path(__file__).resolve().parent
+        index_html = (root / "templates" / "index.html").read_text(encoding="utf-8")
+        dashboard_js = (root / "static" / "dashboard.js").read_text(encoding="utf-8")
+        weather_js = (root / "static" / "weather.js").read_text(encoding="utf-8")
+        # Bug B3: µg/m³ không bị text-transform: uppercase biến thành MG/M³.
+        self.assertIn('<span class="unit-preserve">µg/m³</span>', index_html)
+        # Bug B6 & B7: khung mật khẩu tạm copy được và cột Thao tác hiện rõ.
+        self.assertIn('id="user-temp-password"', index_html)
+        self.assertIn('<th scope="col">Thao tác</th>', index_html)
+        # Bug W1, W2/B4, B5: chuông chỉ đếm trạm thật đang kết nối, không lặp icon, không trộn trạm mô phỏng vào #alerts.
+        self.assertIn("!device.is_virtual && device.is_online && device.latest", dashboard_js)
+        self.assertIn("level.plainLabel || level.label", dashboard_js)
+        self.assertIn("if (isSimulated(reading.device_id)) return;", dashboard_js)
+        self.assertIn("Dữ liệu mô phỏng (CSV)", dashboard_js)
+        # Bug W3 & W4: weather.js có selectStation, nhãn SỐ ĐO CŨ khi offline, và ghi rõ trạm mô phỏng.
+        self.assertIn("selectStation(device, position)", weather_js)
+        self.assertIn('labelEl.textContent = isOffline', weather_js)
+        self.assertIn("Trạm mô phỏng · số liệu giả lập, không phải cảm biến thật", weather_js)
+
+# Bộ test không bao giờ gọi mô hình thật, kể cả khi backend/.env đã có GEMINI_API_KEY.
+_no_real_ai = None
+
+
+def setUpModule():
+    global _no_real_ai
+    import os as _os
+    from unittest.mock import patch as _patch
+    _no_real_ai = _patch.dict(_os.environ, {"GEMINI_API_KEY": ""})
+    _no_real_ai.start()
+
+
+def tearDownModule():
+    _no_real_ai.stop()
+
 
 if __name__ == "__main__":
     main()

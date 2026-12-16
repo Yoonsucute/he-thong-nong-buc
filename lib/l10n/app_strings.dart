@@ -135,12 +135,12 @@ class AppStrings {
       ? 'Kiểm tra máy chủ 15 phút/lần, báo khi trạm thật vượt ngưỡng nóng bức.'
       : 'Checks the server every 15 minutes and notifies when a real station is too hot.';
 
-  // Cảnh báo qua Telegram / Zalo
-  // Tài khoản (chỉ cần cho cảnh báo qua Zalo/Telegram)
+  // Cảnh báo qua Telegram
+  // Tài khoản (chỉ cần cho cảnh báo qua Telegram)
   String get accountCardTitle => isVi ? 'Tài khoản' : 'Account';
   String get accountSignedOutBody => isVi
-      ? 'Không cần tài khoản để xem thời tiết, bản đồ, tìm đường, dẫn đường hay dùng trợ lý. Chỉ nhận cảnh báo qua Zalo/Telegram mới cần đăng nhập.'
-      : 'Weather, map, routes, navigation and the assistant work without an account. Only Zalo/Telegram alerts need you to sign in.';
+      ? 'Không cần tài khoản để xem thời tiết, bản đồ, tìm đường, dẫn đường hay dùng trợ lý. Chỉ nhận cảnh báo qua Telegram mới cần đăng nhập.'
+      : 'Weather, map, routes, navigation and the assistant work without an account. Only Telegram alerts need you to sign in.';
   String accountSignedInAs(String phone) =>
       isVi ? 'Đã đăng nhập · $phone' : 'Signed in · $phone';
   String get accountLogin => isVi ? 'Đăng nhập' : 'Sign in';
@@ -154,9 +154,11 @@ class AppStrings {
       isVi ? 'Đăng ký tài khoản' : 'Create an account';
   String get accountForgotTitle => isVi ? 'Quên mật khẩu' : 'Forgot password';
   String get accountPhone => isVi ? 'Số điện thoại' : 'Phone number';
-  String get accountPhoneHint => isVi ? 'Ví dụ 0912 345 678' : 'e.g. 0912 345 678';
+  String get accountPhoneHint =>
+      isVi ? 'Ví dụ 0912 345 678' : 'e.g. 0912 345 678';
   String get accountPassword => isVi ? 'Mật khẩu' : 'Password';
-  String get accountPasswordHint => isVi ? 'Ít nhất 8 ký tự' : 'At least 8 characters';
+  String get accountPasswordHint =>
+      isVi ? 'Ít nhất 8 ký tự' : 'At least 8 characters';
   String get accountConfirm => isVi ? 'Nhập lại mật khẩu' : 'Repeat password';
   String get accountCurrent => isVi ? 'Mật khẩu hiện tại' : 'Current password';
   String get accountNew => isVi ? 'Mật khẩu mới' : 'New password';
@@ -167,8 +169,8 @@ class AppStrings {
   String get accountSendCode => isVi ? 'Gửi mã' : 'Send code';
   String get accountReset => isVi ? 'Đặt lại mật khẩu' : 'Reset password';
   String get accountForgotHint => isVi
-      ? 'Nhập số điện thoại đã đăng ký. Nếu tài khoản đã kết nối Telegram/Zalo, bot sẽ gửi mã 6 số (hết hạn sau 10 phút).'
-      : 'Enter your registered phone number. If the account is connected to Telegram/Zalo, the bot sends a 6-digit code (valid for 10 minutes).';
+      ? 'Nhập số điện thoại đã đăng ký. Nếu tài khoản đã kết nối Telegram, bot sẽ gửi mã 6 số (hết hạn sau 10 phút).'
+      : 'Enter your registered phone number. If the account is connected to Telegram, the bot sends a 6-digit code (valid for 10 minutes).';
   String get accountHaveAccount =>
       isVi ? 'Đã có tài khoản? Đăng nhập' : 'Have an account? Sign in';
   String get accountNoAccount =>
@@ -185,19 +187,19 @@ class AppStrings {
       ? 'Bạn đang dùng mật khẩu tạm do quản trị viên đặt. Hãy đặt mật khẩu mới để tiếp tục.'
       : 'You signed in with a temporary password from the administrator. Set a new password to continue.';
   String get accountNeedLogin => isVi
-      ? 'Đăng nhập hoặc đăng ký để kết nối Zalo/Telegram.'
-      : 'Sign in or register to connect Zalo/Telegram.';
+      ? 'Đăng nhập hoặc đăng ký để kết nối Telegram.'
+      : 'Sign in or register to connect Telegram.';
   String get accountDeleteBody => isVi
-      ? 'Xóa tài khoản sẽ xóa luôn kết nối Telegram/Zalo của tài khoản này. Nhập mật khẩu để xác nhận.'
-      : 'Deleting the account also removes its Telegram/Zalo connections. Enter your password to confirm.';
+      ? 'Xóa tài khoản sẽ xóa luôn kết nối Telegram của tài khoản này. Nhập mật khẩu để xác nhận.'
+      : 'Deleting the account also removes its Telegram connections. Enter your password to confirm.';
   String get accountDeleted => isVi ? 'Đã xóa tài khoản.' : 'Account deleted.';
   String get accountPasswordChanged =>
       isVi ? 'Đã đổi mật khẩu.' : 'Password changed.';
   String get accountSignedOut => isVi ? 'Đã đăng xuất.' : 'Signed out.';
   String get accountCancel => isVi ? 'Hủy' : 'Cancel';
   String get accountForgotSent => isVi
-      ? 'Nếu số này có tài khoản, mã đã được gửi qua Telegram/Zalo đã liên kết. Chưa liên kết kênh nào thì liên hệ quản trị viên để đặt lại mật khẩu.'
-      : 'If this number has an account, a code was sent through its connected Telegram/Zalo. With no channel connected, ask the administrator to reset the password.';
+      ? 'Nếu số này có tài khoản, mã đã được gửi qua Telegram đã liên kết. Chưa liên kết kênh nào thì liên hệ quản trị viên để đặt lại mật khẩu.'
+      : 'If this number has an account, a code was sent through its connected Telegram. With no channel connected, ask the administrator to reset the password.';
   String get accountResetDone => isVi
       ? 'Đã đặt lại mật khẩu. Hãy đăng nhập bằng mật khẩu mới.'
       : 'Password reset. Sign in with the new password.';
@@ -235,9 +237,8 @@ class AppStrings {
     return 'Something went wrong. Please try again.';
   }
 
-  String get notifyAskTitle => isVi
-      ? 'Nhận cảnh báo qua Zalo hoặc Telegram?'
-      : 'Get alerts on Zalo or Telegram?';
+  String get notifyAskTitle =>
+      isVi ? 'Nhận cảnh báo qua Telegram?' : 'Get alerts on Telegram?';
   String get notifyAskBody => isVi
       ? 'Khi trạm đo thấy nóng bức nguy hiểm hoặc bụi mịn cao, HeatWatch sẽ nhắn tin cho bạn qua ứng dụng bạn chọn, kể cả khi không mở app.'
       : 'When a station detects dangerous heat or high fine dust, HeatWatch messages you on the app you pick, even when HeatWatch is closed.';
@@ -276,7 +277,7 @@ class AppStrings {
       ? 'Không mở được $name trên máy này. Hãy tự mở $name và gửi mã cho bot.'
       : 'Could not open $name here. Open it yourself and send the code to the bot.';
   String get notifyCardTitle =>
-      isVi ? 'Cảnh báo qua Zalo / Telegram' : 'Alerts on Zalo / Telegram';
+      isVi ? 'Cảnh báo qua Telegram' : 'Alerts on Telegram';
   String get notifyNotOnServer =>
       isVi ? 'Máy chủ chưa cài bot' : 'Not set up on the server';
   String get notifyNotLinked => isVi ? 'Chưa kết nối' : 'Not connected';
@@ -291,8 +292,8 @@ class AppStrings {
   String get notifyTestSent =>
       isVi ? 'Đã gửi tin nhắn thử.' : 'Test message sent.';
   String get notifyNoChannels => isVi
-      ? 'Máy chủ chưa cài bot Telegram hay Zalo. Người quản trị cần thêm mã bot vào backend/.env.'
-      : 'The server has no Telegram or Zalo bot yet. The admin needs to add a bot token to backend/.env.';
+      ? 'Máy chủ chưa cài bot Telegram. Người quản trị cần thêm mã bot vào backend/.env.'
+      : 'The server has no Telegram bot yet. The admin needs to add a bot token to backend/.env.';
 
   // Dẫn đường chạy nền
   String navNotificationTitle(String destination) => isVi
@@ -368,7 +369,8 @@ class AppStrings {
 
   String activeCountText(int online) =>
       isVi ? '$online đang hoạt động' : '$online online';
-  String warningCountText(int hot) => isVi ? '$hot có cảnh báo' : '$hot alerts';
+  String warningCountText(int hot) =>
+      isVi ? '$hot có cảnh báo' : (hot == 1 ? '1 alert' : '$hot alerts');
   String get autoSyncNote =>
       isVi ? 'Tự động đồng bộ mỗi 15 giây' : 'Auto-syncs every 15 seconds';
 
@@ -399,13 +401,13 @@ class AppStrings {
   String get assistantClose => isVi ? 'Tắt trợ lý' : 'Close the assistant';
   String get assistantAsk => isVi ? 'Hỏi HeatWatch' : 'Ask HeatWatch';
   String get assistantWakeReply =>
-      isVi ? 'Mình đây! Bạn cần gì nào?' : 'I am here! What do you need?';
+      isVi ? 'Xin chào bạn!' : 'Hello!';
   String get wakeWordTitle => isVi
       ? 'Gọi trợ lý bằng câu "Xin chào trợ lý"'
-      : 'Wake the assistant with "Hey assistant"';
+      : 'Wake the assistant with "Xin chào trợ lý"';
   String get wakeWordSubtitle => isVi
-      ? 'Đang mở app thì nói "Xin chào trợ lý" hoặc "hey trợ lý" là trợ lý tự bật lên và nói chuyện, không cần bấm. Câu nói khác không làm trợ lý bật lên. Im lặng 12 giây thì trợ lý tự tắt. Chỉ nghe khi app đang mở trên màn hình.'
-      : 'While the app is open, say "Hey assistant" and the assistant pops up and talks. Anything else is ignored. It turns off after 12 seconds of silence. Listens only while the app is on screen.';
+      ? 'Nói "Xin chào trợ lý" khi HeatWatch đang mở. Trên Android, app gửi giọng nói đến Gemini để nhận câu gọi. Trợ lý chào khi nghe đúng câu gọi và tự đóng sau khoảng 6 giây im lặng.'
+      : 'Say "Xin chào trợ lý" while HeatWatch is on screen. On Android, the app sends speech to Gemini to detect the phrase. The assistant greets you when it hears the phrase and closes after about 6 seconds of silence.';
   String get wakeBlocked => isVi
       ? 'Đang không nghe được câu gọi: máy chưa cho dùng micro hoặc không có bộ nhận giọng nói. Cho phép micro rồi bấm "Thử lại".'
       : 'Not listening for the call: microphone not allowed or no speech recogniser. Allow the microphone, then tap Retry.';
@@ -426,8 +428,8 @@ class AppStrings {
           : h < 18
           ? 'Good afternoon'
           : 'Good evening';
-      return '$part! I am the HeatWatch AI assistant. How can I help you? '
-          'You can talk to me or type.';
+      return '$part! I am the HeatWatch AI assistant. '
+          'What can I do for you today?';
     }
     final part = h >= 4 && h < 11
         ? 'Chào buổi sáng'
@@ -436,8 +438,8 @@ class AppStrings {
         : h >= 13 && h < 18
         ? 'Chào buổi chiều'
         : 'Chào buổi tối';
-    return '$part! Mình là trợ lý AI HeatWatch. Bạn cần mình giúp gì nào? '
-        'Bạn cứ nói hoặc gõ chữ nhé.';
+    return '$part! Mình là trợ lý AI HeatWatch. '
+        'Hôm nay bạn cần mình giúp gì nào?';
   }
 
   String assistantGreetingNav(String destination) => isVi
@@ -453,6 +455,9 @@ class AppStrings {
   String get voiceHint => isVi
       ? 'Ví dụ: "Tìm đường tránh nóng đến chợ Bến Thành", "Thời tiết ở Đà Lạt", "Mở cảnh báo".'
       : 'Try: "Find a cooler route to Ben Thanh Market", "Weather in Da Lat", "Open alerts".';
+  String get voiceTooLong => isVi
+      ? 'Câu nói quá dài (tối đa 300 ký tự).'
+      : 'Message is too long (max 300 characters).';
   String get voiceThinking => isVi ? 'Đang hiểu câu nói…' : 'Understanding…';
   String get voiceTypeHint => isVi ? 'Hoặc gõ lệnh…' : 'Or type a command…';
   String get voiceSend => isVi ? 'Gửi' : 'Send';
@@ -462,6 +467,10 @@ class AppStrings {
   String get voiceUnavailable => isVi
       ? 'Thiết bị hoặc trình duyệt này chưa nhận được giọng nói (cần quyền micro; trên máy tính dùng Chrome hoặc Edge). Cho phép micro rồi bấm mic thử lại, hoặc gõ lệnh.'
       : 'Speech recognition is unavailable here (needs microphone access; use Chrome or Edge on desktop). Allow the microphone and tap the mic again, or type a command.';
+  String get voiceServerUnavailable => isVi
+      ? 'Gemini chưa nhận được giọng nói. Kiểm tra mạng và quyền micro rồi thử lại.'
+      : 'Speech transcription is unavailable. Check your connection and microphone permission, then try again.';
+
   String get voiceMicBlocked => isVi
       ? 'Micro đang bị chặn. Cho phép app hoặc trang web dùng micro rồi bấm mic lại, hoặc gõ lệnh.'
       : 'The microphone is blocked. Allow microphone access and tap the mic again, or type a command.';
@@ -565,14 +574,15 @@ class AppStrings {
   String get locatingStatus => isVi
       ? 'Đang kiểm tra quyền và lấy vị trí…'
       : 'Checking permission and fetching location…';
-  String get allStationsTooltip => 'Tất cả điểm đo';
+  String get allStationsTooltip => isVi ? 'Tất cả điểm đo' : 'All stations';
   String get zoomInTooltip => isVi ? 'Phóng to' : 'Zoom in';
   String get zoomOutTooltip => isVi ? 'Thu nhỏ' : 'Zoom out';
   String get openLocationSettings =>
       isVi ? 'Mở cài đặt quyền vị trí' : 'Open location settings';
   String get yourLocation => isVi ? 'Vị trí của bạn' : 'Your location';
-  String get mapAttribution =>
-      'Ảnh: Esri, Maxar, Earthstar Geographics, GIS User Community';
+  String get mapAttribution => isVi
+      ? 'Ảnh: Esri, Maxar, Earthstar Geographics, GIS User Community'
+      : 'Imagery: Esri, Maxar, Earthstar Geographics, GIS User Community';
   String stationsAwaitingGps(int count) => isVi
       ? '$count điểm đo đang định vị, chưa có tọa độ hợp lệ.'
       : '$count stations locating, awaiting valid coordinates.';
@@ -796,6 +806,18 @@ class AppStrings {
   String get forecastEmptyMessage => isVi
       ? 'Máy chủ chưa trả về kết quả dự báo.'
       : 'Server has not returned forecast values yet.';
+  String forecastErrorText(String? code, String fallback) {
+    if (isVi) return fallback;
+    return switch (code) {
+      'insufficient_data' =>
+        'At least 12 consecutive hourly readings are required to forecast the next 5 hours.',
+      'stale_data' =>
+        'Latest reading is older than 2 hours; waiting for fresh station data before forecasting.',
+      'model_unavailable' => 'Forecast model is temporarily unavailable.',
+      _ => fallback,
+    };
+  }
+
   String forecastGeneratedAt(DateTime? dt) =>
       isVi ? 'Tạo lúc ${displayTime(dt)}' : 'Generated ${displayTime(dt)}';
   String get forecastExperimentalFallback => isVi
@@ -865,9 +887,28 @@ class AppStrings {
 
   /// Trạm mất kết nối hoặc lâu không gửi: số đo hiện ra là số cũ, không phải hiện tại.
   String get staleReadingLabel => isVi ? 'Số đo cũ' : 'Old reading';
-  String staleReadingAt(String stationName, String when) => isVi
-      ? 'Trạm $stationName mất kết nối · số đo lúc $when'
-      : 'Station $stationName offline · measured $when';
+  String staleReadingAt(String stationName, String when) {
+    final trimmed = stationName.trim();
+    if (isVi) {
+      final hasPrefix = RegExp(
+        r'^trạm\b',
+        caseSensitive: false,
+      ).hasMatch(trimmed);
+      final label = trimmed.isEmpty
+          ? 'Trạm đo'
+          : (hasPrefix ? trimmed : 'Trạm $trimmed');
+      return '$label mất kết nối · số đo lúc $when';
+    }
+    final hasPrefix = RegExp(
+      r'^station\b',
+      caseSensitive: false,
+    ).hasMatch(trimmed);
+    final label = trimmed.isEmpty
+        ? 'Station'
+        : (hasPrefix ? trimmed : 'Station $trimmed');
+    return '$label offline · measured $when';
+  }
+
   // Cảm biến mưa của trạm chỉ báo có/không mưa (HeatWatch không dự báo mưa).
   String get stationRainLabel => isVi ? 'Mưa tại trạm' : 'Station rain';
   String stationRainValue(bool? raining) => switch (raining) {
@@ -991,7 +1032,19 @@ class AppStrings {
 /// Câu báo lỗi (thường từ máy chủ, viết tiếng Việt) khi người dùng nói tiếng
 /// Anh: đổi sang tiếng Anh để trợ lý trả lời đúng tiếng người dùng.
 String problemInEnglish(String text) {
+  final clean = text.trim();
+  final noStationNear = RegExp(
+    r'^Chưa có trạm đo gần (.+?)\.?$',
+    caseSensitive: false,
+  ).firstMatch(clean);
+  if (noStationNear != null) {
+    final where = noStationNear.group(1)!.trim();
+    final target = where.toLowerCase() == 'chỗ bạn' ? 'you' : where;
+    return 'There is no measuring station near $target yet.';
+  }
   const known = {
+    'Chưa có trạm đo đang hoạt động':
+        'There is no active measuring station within 3 km of this location.',
     'Hai điểm cần cách nhau':
         'The two places must be between 50 m and 500 km apart in a straight line.',
     'Không tìm thấy địa chỉ':
@@ -1019,8 +1072,11 @@ String problemInEnglish(String text) {
         'I could not get your location. Please allow location access.',
     'Không tải được thời tiết':
         'I could not load the weather. Please try again.',
+    'Câu nói quá dài': 'Message is too long (max 300 characters).',
+    'Bạn hỏi nhanh quá':
+        'You are asking too fast. Please wait a moment and try again.',
+    'Chưa nghe thấy câu nói': 'I did not hear anything. Please try again.',
   };
-  final clean = text.trim();
   for (final entry in known.entries) {
     if (clean.contains(entry.key)) return entry.value;
   }

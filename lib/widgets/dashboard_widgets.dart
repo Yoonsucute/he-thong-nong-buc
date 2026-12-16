@@ -364,7 +364,7 @@ class Metrics extends StatelessWidget {
                     border: Border.all(color: hw.cardBorder),
                   ),
                   child: Text(
-                    'Trạm',
+                    AppStrings.of(context).isVi ? 'Trạm' : 'Station',
                     style: TextStyle(
                       fontSize: 9,
                       fontWeight: FontWeight.w700,
@@ -557,30 +557,53 @@ class HeatIndexCard extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 6),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Flexible(
-                  child: Text(
-                    s.thresholdScaleSafe,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 10,
-                      color: Color(0xFFD0E7FF),
-                    ),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final width = constraints.maxWidth;
+                // Đặt từng nhãn mốc nhiệt đúng theo tỉ lệ tuyến tính 20..60 °C
+                // để khớp từng vạch phân đoạn màu và vị trí chấm chỉ báo.
+                return SizedBox(
+                  height: 15,
+                  width: width,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Positioned(
+                        left: 0,
+                        top: 0,
+                        child: Text(
+                          s.warningLabel(0),
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: Color(0xFFD0E7FF),
+                          ),
+                        ),
+                      ),
+                      for (final from in kHeatLevelThresholds)
+                        Positioned(
+                          left:
+                              ((from - _spectrumMin) /
+                                          (_spectrumMax - _spectrumMin) *
+                                          width -
+                                      14)
+                                  .clamp(0.0, math.max(0.0, width - 28)),
+                          top: 0,
+                          child: SizedBox(
+                            width: 28,
+                            child: Text(
+                              '${from.round()}°C',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 10,
+                                color: Color(0xFFD0E7FF),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-                ),
-                for (final from in kHeatLevelThresholds) ...[
-                  const SizedBox(width: 6),
-                  Text(
-                    '${from.round()}°C',
-                    style: const TextStyle(
-                      fontSize: 10,
-                      color: Color(0xFFD0E7FF),
-                    ),
-                  ),
-                ],
-              ],
+                );
+              },
             ),
           ],
         ],
@@ -968,35 +991,41 @@ class _TrendPainter extends CustomPainter {
 /// Huy hiệu "MÔ PHỎNG" cho trạm ảo (số liệu giả lập): viền nét xám, để không
 /// lẫn với trạm IoT thật ở danh sách, chi tiết trạm và bản đồ.
 class SimulatedBadge extends StatelessWidget {
-  const SimulatedBadge({super.key, this.fontSize = 11});
+  const SimulatedBadge({
+    super.key,
+    this.fontSize = 11,
+    this.semanticNote = true,
+  });
 
   final double fontSize;
+  final bool semanticNote;
 
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
     final hw = HeatWatchColors.of(context);
-    return Semantics(
-      label: s.simulatedStationNote,
-      child: Container(
-        key: const ValueKey('simulated-badge'),
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-        decoration: BoxDecoration(
-          color: hw.subtleSurface,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: hw.muted, width: 1.2),
-        ),
-        child: Text(
-          s.simulatedBadge,
-          style: TextStyle(
-            fontSize: fontSize,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 0.4,
-            color: hw.muted,
-          ),
+    final badge = Container(
+      key: const ValueKey('simulated-badge'),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: hw.subtleSurface,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: hw.muted, width: 1.2),
+      ),
+      child: Text(
+        s.simulatedBadge,
+        style: TextStyle(
+          fontSize: fontSize,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.4,
+          color: hw.muted,
         ),
       ),
     );
+    if (!semanticNote) {
+      return ExcludeSemantics(child: badge);
+    }
+    return Semantics(label: s.simulatedStationNote, child: badge);
   }
 }
 

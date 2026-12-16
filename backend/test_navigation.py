@@ -220,3 +220,19 @@ class DialogEndpointTests(unittest.TestCase):
         self.assertEqual(va._validated(dict(base, action="reroute"))["action"], "reroute")
         self.assertIn("awaiting", va.OUTPUT_SCHEMA["required"])
         self.assertIn("nav_start", va.OUTPUT_SCHEMA["properties"]["action"]["enum"])
+
+
+# Bộ test không bao giờ gọi mô hình thật, kể cả khi backend/.env đã có GEMINI_API_KEY.
+_no_real_ai = None
+
+
+def setUpModule():
+    global _no_real_ai
+    import os as _os
+    from unittest.mock import patch as _patch
+    _no_real_ai = _patch.dict(_os.environ, {"GEMINI_API_KEY": ""})
+    _no_real_ai.start()
+
+
+def tearDownModule():
+    _no_real_ai.stop()

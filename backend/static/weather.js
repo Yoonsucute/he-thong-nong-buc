@@ -14,6 +14,10 @@ window.HeatWatchWeather = (() => {
 
   const pad2 = (n) => String(n).padStart(2, "0");
   const timeLabel = (value) => value?.slice(11, 16) || "—";
+  const fullTimeLabel = (value) => {
+    if (typeof value !== "string" || value.length < 16) return timeLabel(value);
+    return `${value.slice(11, 16)} · ${value.slice(8, 10)}/${value.slice(5, 7)}/${value.slice(0, 4)}`;
+  };
   const hourKeyFromIso = (value) => (typeof value === "string" && value.length >= 13 ? value.slice(0, 13) : "");
   const hourKeyFromDate = (d) =>
     `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}`;
@@ -155,14 +159,32 @@ window.HeatWatchWeather = (() => {
     const labelEl = $("weather-now-label");
 
     if (espReading) {
-      if (labelEl) labelEl.textContent = "HIỆN TẠI";
+      const isOffline = !currentDevice?.is_online;
+      const isSimulated = Boolean(currentDevice?.is_virtual);
+      if (labelEl) {
+        labelEl.textContent = isOffline
+          ? "SỐ ĐO CŨ"
+          : (isSimulated ? "TRẠM MÔ PHỎNG" : "HIỆN TẠI");
+      }
       $("weather-temperature").textContent = measure(espReading.temperature, " °C");
       $("weather-humidity").textContent = measure(espReading.humidity, "%");
       $("weather-icon").textContent = espReading.rain_detected ? "🌧️" : "🌡️";
-      $("weather-description").textContent = espReading.rain_detected ? "Trạm ghi nhận có mưa" : "Đo trực tiếp từ cảm biến SHT31";
+      if (isOffline) {
+        $("weather-description").textContent = isSimulated
+          ? "Trạm mô phỏng (mất tín hiệu) · số liệu giả lập, không phải cảm biến thật"
+          : "Trạm mất tín hiệu · số đo gần nhất đã lưu";
+      } else if (isSimulated) {
+        $("weather-description").textContent = espReading.rain_detected
+          ? "Có mưa · Trạm mô phỏng (số liệu giả lập, không phải cảm biến thật)"
+          : "Trạm mô phỏng · số liệu giả lập, không phải cảm biến thật";
+      } else {
+        $("weather-description").textContent = espReading.rain_detected ? "Trạm ghi nhận có mưa" : "Đo trực tiếp từ cảm biến SHT31";
+      }
       $("weather-rain-label").textContent = "Cảm biến mưa";
       $("weather-rain").textContent = espReading.rain_detected === true ? "Có mưa" : espReading.rain_detected === false ? "Không mưa" : "—";
-      $("weather-time").textContent = `Cập nhật lúc ${timeLabel(espReading.created_at)}`;
+      $("weather-time").textContent = isOffline
+        ? `Số đo gần nhất lúc ${fullTimeLabel(espReading.created_at)} (trạm mất tín hiệu)`
+        : `Cập nhật lúc ${timeLabel(espReading.created_at)}`;
       $("weather-current").hidden = false;
       $("weather-status").hidden = true;
       return;
@@ -420,6 +442,21 @@ window.HeatWatchWeather = (() => {
         render(lastData);
       }
       void load();
+    },
+    selectStation(device, position) {
+      searchedPlace = null;
+      user = null;
+      if ($("weather-use-station")) $("weather-use-station").hidden = true;
+      if ($("weather-use-location")) $("weather-use-location").hidden = false;
+      if ($("weather-location-help")) $("weather-location-help").hidden = true;
+      currentDevice = device || null;
+      station = position
+        ? { ...position, label: device.name || device.device_id }
+        : (device ? { ...city, label: device.name || device.device_id } : city);
+      $("weather-location").textContent = shortLabel(station.label);
+      renderRecentPlaces();
+      render(lastData);
+      void load(true);
     },
     setUserPosition(position) {
       if (!position || searchedPlace) return;
