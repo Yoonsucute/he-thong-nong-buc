@@ -359,6 +359,22 @@ class _DashboardScreenState extends State<DashboardScreen>
       _loading = false;
       _refreshing = false;
     });
+    // Không tải được (ví dụ vừa rời Wi-Fi nhà): dò lại máy chủ, đổi sang link
+    // ngrok nếu địa chỉ trong mạng nhà không còn vào được.
+    if (results[0] is! List<Station>) unawaited(_reselectServer());
+  }
+
+  DateTime? _lastReselect;
+
+  Future<void> _reselectServer() async {
+    if (widget.api != null) return;
+    final now = DateTime.now();
+    final last = _lastReselect;
+    if (last != null && now.difference(last) < const Duration(seconds: 20)) {
+      return;
+    }
+    _lastReselect = now;
+    await _restoreServerUrl();
   }
 
   /// Hỏi một lần: có muốn nhận cảnh báo qua Telegram/Zalo không. Máy chủ chưa
@@ -486,23 +502,21 @@ class _DashboardScreenState extends State<DashboardScreen>
     } catch (_) {
       saved = null; // Không đọc được bộ nhớ máy: dùng địa chỉ mặc định.
     }
-    final fallback = ApiService.fallbackBaseUrl;
-    if (fallback.isEmpty) {
-      if (!mounted || saved == null || saved == _api.baseUrl) return;
-      await _switchServer(saved);
-      return;
-    }
-    // Có địa chỉ dự phòng: thử lần lượt địa chỉ người dùng tự nhập, máy chủ
-    // trong cùng Wi-Fi (nhanh nhất), rồi link ngrok. Cái nào trả lời trước
-    // thì dùng cái đó.
+    // Thử lần lượt: địa chỉ người dùng tự nhập (nếu còn vào được), địa chỉ mặc
+    // định (bản phát hành là link ngrok), rồi địa chỉ dự phòng nếu có. Địa chỉ
+    // cũ không còn vào được (ví dụ IP Wi-Fi nhà) thì bỏ qua.
     final defaultUrl = ApiService.defaultBaseUrl;
+    final fallback = ApiService.fallbackBaseUrl;
     final candidates = <String>[
       if (saved != null && saved != defaultUrl && saved != fallback) saved,
       defaultUrl,
-      fallback,
+      if (fallback.isNotEmpty && fallback != defaultUrl) fallback,
     ];
     for (final url in candidates) {
-      if (await ApiService.reachable(url)) {
+      if (await ApiService.reachable(
+        url,
+        timeout: const Duration(seconds: 4),
+      )) {
         if (!mounted) return;
         if (url != _api.baseUrl) await _switchServer(url);
         unawaited(
@@ -512,8 +526,8 @@ class _DashboardScreenState extends State<DashboardScreen>
       }
       if (!mounted) return;
     }
-    // Không cái nào trả lời: dùng link ngrok để app tự thử lại sau.
-    if (mounted && fallback != _api.baseUrl) await _switchServer(fallback);
+    // Không cái nào trả lời: dùng địa chỉ mặc định để app tự thử lại sau.
+    if (mounted && defaultUrl != _api.baseUrl) await _switchServer(defaultUrl);
   }
 
   Future<void> _switchServer(String newUrl) async {
@@ -1318,9 +1332,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     // Nếu đã vẽ sẵn tuyến xem trước cho đúng điểm đến này và người dùng bấm Bắt đầu:
     // vào dẫn đường ngay lập tức để vạch chỉ đường không bị nhấp nháy hay mất.
     final cachedPlan = _rainPlan;
-    if (startNow &&
-        cachedPlan != null &&
-        _previewedPlacePoint == place.point) {
+    if (startNow && cachedPlan != null && _previewedPlacePoint == place.point) {
       setState(() {
         _selectedPlace = null;
         _placeResults = const [];

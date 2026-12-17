@@ -1194,4 +1194,6 @@ if __name__ == "__main__":
     start_virtual_devices()
     start_notify_bots(app.logger)
     start_voice_warm_up(app.logger)
+    from ngrok_tunnel import start_ngrok
+    start_ngrok(int(os.getenv("PORT", "5000")), app.logger)
     app.run(host="0.0.0.0", port=int(os.getenv("PORT", "5000")), debug=os.getenv("FLASK_DEBUG", "0")=="1", use_reloader=False, threaded=True)

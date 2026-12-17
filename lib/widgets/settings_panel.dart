@@ -385,6 +385,35 @@ class _SettingsPanelState extends State<SettingsPanel> {
                   ),
                 ),
               ),
+              ListTile(
+                key: const ValueKey('settings-server'),
+                contentPadding: EdgeInsets.zero,
+                onTap: widget.onOpenServerSettings,
+                leading: Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: hw.blue.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Icon(Icons.dns_rounded, color: hw.blue),
+                ),
+                title: Text(
+                  s.serverSettingsTooltip,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                    color: hw.ink,
+                  ),
+                ),
+                subtitle: Text(
+                  widget.serverUrl,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: hw.muted),
+                ),
+                trailing: Icon(Icons.edit_rounded, size: 18, color: hw.muted),
+              ),
               if (widget.api != null) ...[
                 const SizedBox(height: 8),
                 SizedBox(

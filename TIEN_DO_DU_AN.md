@@ -4,6 +4,15 @@ Cập nhật: 17/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF
 
 ## ✅ Đã làm được
 
+### Điện thoại ở xa không vào được máy chủ (17/12/2026)
+- [x] Nguyên nhân: APK b7 chỉ có địa chỉ Wi-Fi nhà `192.168.1.24`, không có link ngrok dự phòng; Cài đặt không có nút đổi máy chủ (`onOpenServerSettings` truyền vào nhưng không dùng).
+- [x] Cài đặt › Hệ thống & Phiên bản có dòng **Kết nối máy chủ** (hiện địa chỉ đang dùng, bấm để đổi); có test.
+- [x] Bản phát hành (b9) luôn vào máy chủ qua link ngrok, không thử Wi-Fi nhà; địa chỉ cũ đã lưu mà không vào được thì bỏ qua; thông báo nền cũng bỏ địa chỉ mạng nhà. `BUILD_APK.bat` chỉ dùng link ngrok.
+- [x] Tải số liệu lỗi giữa chừng thì app tự dò lại máy chủ.
+- [x] Flask tự bật ngrok chạy ngầm khi khởi động (`backend/ngrok_tunnel.py`, tắt bằng `NGROK_AUTOSTART=0`); `CHAY_SERVER.bat` không mở cửa sổ ngrok riêng nữa.
+- [ ] Cài APK mới (b9) lên điện thoại: ở xa thì tải qua link ngrok `/api/app/download`, hoặc về nhà dùng nút Kiểm tra cập nhật.
+- [ ] Trạm ESP32_01 ngừng gửi số liệu từ 07:04 ngày 17/12 (broker MQTT không có tin): kiểm tra nguồn/4G của trạm.
+
 ### Kiểm tra toàn bộ luồng và sửa lỗi (17/12/2026)
 - [x] Chạy lại toàn bộ test: backend 432/432 đạt, Flutter 285 đạt (2 bỏ qua), `flutter analyze` sạch.
 - [x] Gọi thử 32 route GET của Flask, thời tiết, tìm địa chỉ (Nominatim), tìm đường (Valhalla, 2 tuyến), trợ lý 5 câu; mở trang công khai và app bản web trên trình duyệt: không lỗi console; đăng nhập sai báo đúng câu.

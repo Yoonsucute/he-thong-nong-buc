@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:he_thong_nong_buc/services/api_service.dart';
+import 'package:he_thong_nong_buc/services/background_alerts.dart';
 import 'package:he_thong_nong_buc/theme/app_theme.dart';
 import 'package:he_thong_nong_buc/widgets/settings_panel.dart';
 import 'package:http/http.dart' as http;
@@ -74,5 +75,42 @@ void main() {
       find.text('Đã gửi yêu cầu hỗ trợ. Quản trị viên sẽ sớm phản hồi!'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('Cài đặt hiện địa chỉ máy chủ, bấm vào thì mở hộp đổi máy chủ', (
+    tester,
+  ) async {
+    var opened = 0;
+    tester.view.physicalSize = const Size(1080, 4000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark(),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: SettingsPanel(
+              serverUrl: 'https://vi-du.ngrok-free.dev',
+              onOpenServerSettings: () => opened++,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final tile = find.byKey(const ValueKey('settings-server'));
+    expect(tile, findsOneWidget);
+    expect(find.text('https://vi-du.ngrok-free.dev'), findsOneWidget);
+    await tester.tap(tile);
+    expect(opened, 1);
+  });
+
+  test('Nhận ra địa chỉ Wi-Fi nhà để không dùng khi ở xa', () {
+    expect(BackgroundAlerts.isLanAddress('http://192.168.1.24:5000'), isTrue);
+    expect(BackgroundAlerts.isLanAddress('http://10.0.2.2:5000'), isTrue);
+    expect(BackgroundAlerts.isLanAddress('http://172.20.0.5:5000'), isTrue);
+    expect(BackgroundAlerts.isLanAddress(ApiService.defaultNgrokUrl), isFalse);
   });
 }

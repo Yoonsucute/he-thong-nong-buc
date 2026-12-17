@@ -109,11 +109,22 @@ class BackgroundAlerts {
     return plugin;
   }
 
+  /// Địa chỉ chỉ vào được trong mạng nội bộ (Wi-Fi nhà).
+  static bool isLanAddress(String url) {
+    final host = Uri.tryParse(url)?.host ?? '';
+    return RegExp(
+      r'^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|localhost$)',
+    ).hasMatch(host);
+  }
+
   /// Chạy trong tác vụ nền: kiểm tra cảnh báo và hiện thông báo nếu cần.
   static Future<void> runCheck() async {
     final prefs = await SharedPreferences.getInstance();
     if (!(prefs.getBool(enabledKey) ?? true)) return;
-    final url = prefs.getString(serverUrlKey);
+    var url = prefs.getString(serverUrlKey);
+    // Địa chỉ trong mạng nhà (192.168.x...) đã lưu từ bản cũ: ra ngoài không vào
+    // được, nên bản phát hành dùng link ngrok mặc định.
+    if (kReleaseMode && url != null && isLanAddress(url)) url = null;
     final api = ApiService(baseUrl: url);
     try {
       final results = await Future.wait<Object>([api.alerts(), api.devices()]);

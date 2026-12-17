@@ -44,6 +44,9 @@ class ApiService {
       }
     }
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      // Điện thoại mang đi khắp nơi: bản phát hành luôn vào máy chủ qua link
+      // ngrok cố định, không phụ thuộc Wi-Fi nhà.
+      if (kReleaseMode) return defaultNgrokUrl;
       return 'http://10.0.2.2:5000';
     }
     return 'http://127.0.0.1:5000';
@@ -53,6 +56,9 @@ class ApiService {
   /// không cùng Wi-Fi với máy tính thì dùng link ngrok).
   static String get fallbackBaseUrl =>
       const String.fromEnvironment('API_FALLBACK_URL');
+
+  static const defaultNgrokUrl =
+      'https://epiphloedal-lovably-charise.ngrok-free.dev';
 
   /// Máy chủ ở [url] có trả lời trong [timeout] không.
   static Future<bool> reachable(
