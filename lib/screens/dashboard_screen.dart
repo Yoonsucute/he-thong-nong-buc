@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -10,10 +11,10 @@ import '../models/rain_route.dart';
 import '../models/sensor.dart';
 import '../services/account_session.dart';
 import '../services/api_service.dart';
-import '../services/app_updater.dart';
 import '../services/background_alerts.dart';
 import '../services/navigation.dart';
 import '../services/notify_links.dart';
+import '../services/server_routes.dart';
 import '../services/user_location_service.dart';
 import '../services/voice_io.dart';
 import '../theme/app_theme.dart';
@@ -24,7 +25,11 @@ import '../widgets/dashboard_widgets.dart';
 import '../widgets/notify_consent.dart';
 import '../widgets/place_search_sheet.dart';
 import '../widgets/rain_route_panel.dart';
+import '../services/live_mic_stub.dart'
+    if (dart.library.io) '../services/live_mic_native.dart'
+    show allowWakeMicPrompt;
 import '../services/wake_word.dart';
+import '../services/wake_word_service.dart';
 import '../widgets/settings_panel.dart';
 import '../widgets/station_map.dart';
 import '../widgets/update_dialog.dart';
@@ -98,6 +103,8 @@ class _DashboardScreenState extends State<DashboardScreen>
   DateTime? _syncedAt;
   final _locations = UserLocationService();
   UserPosition? _userPosition;
+  DateTime? _userPositionAt;
+  Future<UserPosition?>? _locateTask;
   LatLng? _searchedPoint;
   String? _searchedLabel;
   LocationOutcome? _locationOutcome;
@@ -146,8 +153,9 @@ class _DashboardScreenState extends State<DashboardScreen>
       ? AppStrings.of(context)
       : AppStrings(_spokenEnglish! ? AppLanguage.en : AppLanguage.vi);
 
-  /// Câu gọi "Xin chào trợ lý AI": người dùng bật/tắt trong Cài đặt.
-  WakeWordListener? _wake;
+  /// Câu gọi "Xin chào trợ lý AI": người dùng bật/tắt trong Cài đặt. Bộ
+  /// nghe dùng chung cho cả app (theo vòng đời app, tự nghe lại).
+  final WakeWordService _wakeService = WakeWordService.instance;
   bool _wakeEnabled = false;
   bool get _wakeAllowed => widget.wakeWord;
   WakeListenState _wakeState = WakeListenState.idle;
@@ -191,6 +199,10 @@ class _DashboardScreenState extends State<DashboardScreen>
       // Xong hai hộp đó mới bật nghe câu gọi trợ lý (trình duyệt hỏi quyền
       // micro), để các hộp xin quyền không chồng lên nhau.
       unawaited(() async {
+        // Chờ GPS có thể hơn 10 giây: hiện đúng công tắc câu gọi ngay từ đầu.
+        final wakeEnabled = _wakeAllowed && await WakeWordPrefs.enabled();
+        if (!mounted) return;
+        setState(() => _wakeEnabled = wakeEnabled);
         try {
           await _locate(automatic: true);
         } catch (_) {
@@ -202,9 +214,6 @@ class _DashboardScreenState extends State<DashboardScreen>
         if (mounted) await _loadWakeWord();
         if (mounted && !_account.restored) await _account.restore(_api);
         if (mounted) await _askNotifyChannels();
-        if (mounted && widget.autoRefresh && AppUpdater.supported) {
-          await _checkAppUpdate();
-        }
       }());
     });
     if (widget.autoRefresh) {
@@ -213,17 +222,6 @@ class _DashboardScreenState extends State<DashboardScreen>
       });
       _connectAlertStream();
     }
-  }
-
-  Future<void> _checkAppUpdate() async {
-    final result = await AppUpdater.check(_api);
-    if (!mounted || result.update == null) return;
-    await showAppUpdateDialog(
-      context,
-      api: _api,
-      current: result.current,
-      release: result.update!,
-    );
   }
 
   void _connectAlertStream() {
@@ -259,12 +257,11 @@ class _DashboardScreenState extends State<DashboardScreen>
       _load();
       if (_account.signedIn) unawaited(_account.refresh(_api));
       if (widget.autoRefresh) _connectAlertStream();
-      _resumeWake();
+      // Câu gọi tự nghe lại: WakeWordService theo vòng đời app.
     } else {
-      // App ẩn thì tắt khung trò chuyện nhỏ và thôi nghe câu gọi (micro không
-      // chạy ngầm).
+      // App ẩn thì tắt khung trò chuyện nhỏ (micro không chạy ngầm); câu gọi
+      // do WakeWordService tự tạm dừng.
       if (_live) unawaited(_stopLive(resumeWake: false, quiet: false));
-      unawaited(_pauseWake());
     }
   }
 
@@ -277,7 +274,8 @@ class _DashboardScreenState extends State<DashboardScreen>
     _sseRetryTimer?.cancel();
     _alertSub?.cancel();
     _navSub?.cancel();
-    _wake?.dispose();
+    _wakeService.state.removeListener(_onWakeState);
+    _wakeService.detach(this);
     _liveRun++;
     _endLiveRest();
     if (_tracking) unawaited(_locations.stopTracking());
@@ -285,6 +283,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     _stationsSignal.dispose();
     _searchController.dispose();
     _placeSearchController.dispose();
+    UpdateGate.paused = false;
     _account.removeListener(_onAccountChanged);
     if (widget.account == null) _account.dispose();
     if (_ownsApi) _api.close();
@@ -360,7 +359,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       _refreshing = false;
     });
     // Không tải được (ví dụ vừa rời Wi-Fi nhà): dò lại máy chủ, đổi sang link
-    // ngrok nếu địa chỉ trong mạng nhà không còn vào được.
+    // công khai nếu địa chỉ trong mạng nhà không còn vào được.
     if (results[0] is! List<Station>) unawaited(_reselectServer());
   }
 
@@ -382,6 +381,8 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// nhập thì mở màn đăng ký/đăng nhập trước, xong quay lại bước kết nối.
   Future<void> _askNotifyChannels() async {
     if (!widget.askNotifyOnStart) return;
+    // Bản web xem không cần đăng nhập: không tự mở hộp dẫn tới đăng nhập.
+    if (kIsWeb && !_account.signedIn) return;
     try {
       if (await NotifyPrefs.asked()) return;
       final token = _account.token;
@@ -418,14 +419,34 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
   }
 
-  Future<UserPosition?> _locate({bool automatic = false}) async {
-    if (_locating) return null;
+  /// Vị trí vừa lấy trong 1 phút và đủ chính xác thì dùng lại; không thì định vị
+  /// lại, vì người dùng có thể đã đi chỗ khác từ lúc mở app. Không lấy được mới
+  /// dùng vị trí cũ.
+  Future<UserPosition?> _freshPosition({bool automatic = false}) async {
+    final known = _userPosition, at = _userPositionAt;
+    if (known != null &&
+        at != null &&
+        known.accuracy <= 100 &&
+        DateTime.now().difference(at) < const Duration(minutes: 1)) {
+      return known;
+    }
+    return await _locate(automatic: automatic) ?? _userPosition;
+  }
+
+  /// Đang định vị dở thì chờ chung kết quả, không hỏi máy lần nữa.
+  Future<UserPosition?> _locate({bool automatic = false}) => _locateTask ??=
+      _runLocate(automatic: automatic).whenComplete(() => _locateTask = null);
+
+  Future<UserPosition?> _runLocate({required bool automatic}) async {
     setState(() => _locating = true);
     final outcome = await _locations.locate(automatic: automatic);
     if (!mounted) return null;
     setState(() {
       _locating = false;
-      if (outcome.position != null) _userPosition = outcome.position;
+      if (outcome.position != null) {
+        _userPosition = outcome.position;
+        _userPositionAt = DateTime.now();
+      }
       _locationOutcome = outcome.status == 'unsupported' && automatic
           ? null
           : outcome;
@@ -488,7 +509,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       ),
     );
     // Dialog route finishes its closing animation after the future resolves.
-    if (!mounted || newUrl == null || newUrl == _api.baseUrl) return;
+    if (!mounted || newUrl == null || newUrl == _api.configuredUrl) return;
     // Lưu lại để lần mở sau và tác vụ thông báo nền dùng đúng máy chủ.
     unawaited(BackgroundAlerts.saveServerUrl(newUrl).catchError((Object _) {}));
     await _switchServer(newUrl);
@@ -503,7 +524,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       saved = null; // Không đọc được bộ nhớ máy: dùng địa chỉ mặc định.
     }
     // Thử lần lượt: địa chỉ người dùng tự nhập (nếu còn vào được), địa chỉ mặc
-    // định (bản phát hành là link ngrok), rồi địa chỉ dự phòng nếu có. Địa chỉ
+    // định (bản phát hành là link công khai), rồi địa chỉ dự phòng nếu có. Địa chỉ
     // cũ không còn vào được (ví dụ IP Wi-Fi nhà) thì bỏ qua.
     final defaultUrl = ApiService.defaultBaseUrl;
     final fallback = ApiService.fallbackBaseUrl;
@@ -515,10 +536,12 @@ class _DashboardScreenState extends State<DashboardScreen>
     for (final url in candidates) {
       if (await ApiService.reachable(
         url,
-        timeout: const Duration(seconds: 4),
+        timeout: const Duration(seconds: 9),
       )) {
         if (!mounted) return;
-        if (url != _api.baseUrl) await _switchServer(url);
+        if (!ServerRoutes.shared.same(url, _api.configuredUrl)) {
+          await _switchServer(url);
+        }
         unawaited(
           BackgroundAlerts.saveServerUrl(url).catchError((Object _) {}),
         );
@@ -527,7 +550,9 @@ class _DashboardScreenState extends State<DashboardScreen>
       if (!mounted) return;
     }
     // Không cái nào trả lời: dùng địa chỉ mặc định để app tự thử lại sau.
-    if (mounted && defaultUrl != _api.baseUrl) await _switchServer(defaultUrl);
+    if (mounted && !ServerRoutes.shared.same(defaultUrl, _api.configuredUrl)) {
+      await _switchServer(defaultUrl);
+    }
   }
 
   Future<void> _switchServer(String newUrl) async {
@@ -645,51 +670,52 @@ class _DashboardScreenState extends State<DashboardScreen>
     final enabled = await WakeWordPrefs.enabled();
     if (!mounted) return;
     setState(() => _wakeEnabled = enabled);
-    _resumeWake();
+    _wakeService
+      ..attach(
+        this,
+        voice: _voice,
+        onWake: _onWakeWord,
+        // Đang trò chuyện hoặc app đang đọc: chưa chờ câu gọi.
+        busy: () => _assistantOpen || _live || _playingSpeech,
+      )
+      ..state.removeListener(_onWakeState)
+      ..state.addListener(_onWakeState)
+      ..setEnabled(enabled);
   }
 
-  WakeWordListener _speechWake() {
-    final wake = WakeWordListener(voice: _voice, onWake: _onWakeWord);
-    wake.state.addListener(() {
-      if (mounted) setState(() => _wakeState = wake.state.value);
-    });
-    return wake;
+  void _onWakeState() {
+    if (mounted) setState(() => _wakeState = _wakeService.state.value);
   }
 
-  /// Bật lại nghe câu gọi nếu được phép, app đang mở và trợ lý đang tắt.
+  /// Về chế độ chờ câu gọi (sau một nhịp ngắn) nếu được phép.
   void _resumeWake() {
-    if (!mounted || !_wakeAllowed || !_wakeEnabled || !_active) return;
-    if (_assistantOpen || _live || _playingSpeech) return;
-    (_wake ??= _speechWake()).start();
+    if (!mounted || !_wakeAllowed) return;
+    _wakeService.resume();
   }
 
-  Future<void> _pauseWake() async {
-    await _wake?.stop();
-  }
+  Future<void> _pauseWake() => _wakeService.pause();
 
   Future<void> _setWakeWord(bool enabled) async {
     setState(() => _wakeEnabled = enabled);
     await WakeWordPrefs.setEnabled(enabled);
-    if (enabled) {
-      _resumeWake();
-    } else {
-      await _pauseWake();
-    }
+    if (enabled) await allowWakeMicPrompt();
+    _wakeService.setEnabled(enabled);
   }
 
   /// "Thử lại" khi micro bị chặn: hỏi quyền micro lại và nghe tiếp.
-  void _retryWake() {
+  void _retryWake({bool ask = true}) {
     setState(() => _wakeState = WakeListenState.listening);
-    unawaited(() async {
-      await _wake?.stop();
-      _resumeWake();
-    }());
+    unawaited(_wakeService.retry(ask: ask));
   }
 
   /// Nghe được "Xin chào trợ lý AI": trợ lý tự bật lên. Nói kèm câu hỏi thì
   /// trả lời luôn, chỉ gọi thì chào ngắn rồi nghe.
   void _onWakeWord(String rest) {
-    if (!mounted || _assistantOpen) return;
+    if (!mounted || _assistantOpen) {
+      // Không mở được trợ lý lúc này: về chờ câu gọi, không để micro "chết".
+      _wakeService.endCommand();
+      return;
+    }
     final voice = _voice;
     // Chờ câu hỏi sau lời chào để bắt đầu lượt hội thoại trên Android.
     final question = voice is DeviceVoiceIO && voice.usesGeminiConversation
@@ -706,10 +732,13 @@ class _DashboardScreenState extends State<DashboardScreen>
     final wasLiveSpeaking = _live && _livePhase == _LivePhase.speaking;
     if (_live) await _stopLive(resumeWake: false, quiet: false);
     _assistantOpen = true;
-    // Micro dành cho trợ lý: thôi nghe câu gọi.
-    await _pauseWake();
+    // Micro dành cho trợ lý: sang chế độ nghe lệnh, thôi chờ câu gọi.
+    await _wakeService.beginCommand();
     await _voice.stopSpeaking();
-    if (!mounted) return;
+    if (!mounted) {
+      _wakeService.endCommand();
+      return;
+    }
     _conversation.refresh();
     // Bấm nút thì trợ lý chủ động nói trước: chào, hoặc nhắc lại câu hỏi đang
     // chờ.
@@ -754,10 +783,10 @@ class _DashboardScreenState extends State<DashboardScreen>
       ),
     );
     _assistantOpen = false;
-    if (command == null || !mounted) {
-      _resumeWake();
-      return;
-    }
+    // Xong lượt lệnh chính: về chế độ chờ câu gọi (chờ thêm nếu còn trò
+    // chuyện ở khung nhỏ hoặc đang đọc).
+    _wakeService.endCommand();
+    if (command == null || !mounted) return;
     // Làm lệnh rồi trò chuyện tiếp ở khung nhỏ: người dùng thấy màn hình và
     // nói tiếp luôn, không phải bấm trợ lý lại.
     _enterLive(command.reply);
@@ -1048,7 +1077,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   Stream<UserPosition> _pollPositions() async* {
     var warned = false;
     while (mounted && _nav != null) {
-      final outcome = await _locations.locate();
+      final outcome = await _locations.locate(quick: true);
       if (!mounted || _nav == null) return;
       if (outcome.position != null) yield outcome.position!;
       // Bị chặn quyền vị trí: báo một lần bằng giọng, không chờ im lặng mãi.
@@ -1182,6 +1211,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     setState(() {
       _navUpdate = update;
       _userPosition = fix;
+      _userPositionAt = DateTime.now();
     });
     if (_tracking) {
       final s = AppStrings.of(context);
@@ -1305,7 +1335,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// Vẽ ngay vạch chỉ đường xem trước trên bản đồ khi người dùng vừa chọn điểm đến.
   Future<void> _previewRouteToPlace(MapPlaceResult place) async {
     final token = ++_previewRouteToken;
-    final origin = _userPosition ?? await _locate(automatic: true);
+    final origin = await _freshPosition(automatic: true);
     if (!mounted || token != _previewRouteToken || origin == null) return;
     try {
       final plan = await _api.rainRoute(
@@ -1599,7 +1629,7 @@ class _DashboardScreenState extends State<DashboardScreen>
         _stopNavigation(speak: false);
       case AssistantAction.reroute:
         if (_nav != null) {
-          final fix = _navUpdate?.position ?? _userPosition ?? await _locate();
+          final fix = _navUpdate?.position ?? await _freshPosition();
           if (fix == null) {
             if (mounted) {
               _reportProblem(speech.locationUnavailable);
@@ -1659,6 +1689,8 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   @override
   Widget build(BuildContext context) {
+    // Đang dẫn đường thì không chen màn hình cập nhật vào giữa chừng.
+    UpdateGate.paused = _nav != null;
     final s = AppStrings.of(context);
     final hw = HeatWatchColors.of(context);
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
@@ -1682,7 +1714,8 @@ class _DashboardScreenState extends State<DashboardScreen>
         if (_wakeAllowed &&
             _wakeEnabled &&
             _wakeState == WakeListenState.blocked) {
-          _retryWake();
+          // Chạm bất kỳ đâu: nghe lại nếu đã có quyền, không hỏi quyền nữa.
+          _retryWake(ask: false);
         }
       },
       child: Scaffold(
@@ -1823,8 +1856,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                                           key: _weatherPanelKey,
                                           api: _api,
                                           stations: _stations,
-                                          onLocate: () async =>
-                                              _userPosition ?? await _locate(),
+                                          onLocate: _freshPosition,
                                           autoRefresh: widget.autoRefresh,
                                           onLocationSelected: (point, label) {
                                             setState(() {
@@ -1928,10 +1960,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                   onRecenter: () => setState(() => _recenterSignal++),
                   onStop: _stopNavigation,
                   onReroute: () async {
-                    final fix =
-                        _navUpdate?.position ??
-                        _userPosition ??
-                        await _locate();
+                    final fix = _navUpdate?.position ?? await _freshPosition();
                     if (fix != null && mounted) {
                       await _reroute(fix, manual: true);
                     }
@@ -2470,7 +2499,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                     : s.locationOutcomeMessage(_locationOutcome!),
                 style: TextStyle(fontSize: 12, color: hw.ink),
               ),
-              if (_locationOutcome?.status == 'permission_denied_forever')
+              if (_locationOutcome?.status == 'permission_denied_forever' ||
+                  _locationOutcome?.position?.precise == false)
                 TextButton(
                   onPressed: _locations.openSettings,
                   child: Text(s.openLocationSettings),
@@ -2509,7 +2539,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           );
         }
       },
-      onUseLocation: () async => _userPosition ?? await _locate(),
+      onUseLocation: _freshPosition,
       onStartNavigation: _startNavigation,
     ),
     Padding(

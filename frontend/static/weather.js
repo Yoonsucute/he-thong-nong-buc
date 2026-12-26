@@ -389,7 +389,7 @@ window.HeatWatchWeather = (() => {
     const help = $("weather-location-help");
     button.disabled = true;
     try {
-      const position = service?.getPosition() || await service?.requestPosition({ focusMap: false });
+      const position = service?.getFreshPosition() || await service?.requestPosition({ focusMap: false }) || service?.getPosition();
       if (!position) {
         help.textContent = "Chưa lấy được vị trí của bạn. Hãy cho phép quyền vị trí rồi thử lại.";
         help.hidden = false;

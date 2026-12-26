@@ -400,8 +400,7 @@ class AppStrings {
       isVi ? 'Trợ lý AI HeatWatch' : 'HeatWatch AI assistant';
   String get assistantClose => isVi ? 'Tắt trợ lý' : 'Close the assistant';
   String get assistantAsk => isVi ? 'Hỏi HeatWatch' : 'Ask HeatWatch';
-  String get assistantWakeReply =>
-      isVi ? 'Xin chào bạn!' : 'Hello!';
+  String get assistantWakeReply => isVi ? 'Xin chào bạn!' : 'Hello!';
   String get wakeWordTitle => isVi
       ? 'Gọi trợ lý bằng câu "Xin chào trợ lý"'
       : 'Wake the assistant with "Xin chào trợ lý"';
@@ -713,6 +712,10 @@ class AppStrings {
   String locationOutcomeMessage(LocationOutcome outcome) {
     if (isVi) return outcome.message;
     return switch (outcome.status) {
+      'success' when !outcome.position!.precise =>
+        'Only approximate location is allowed, which can be off by kilometres. Open settings, turn on precise location, then tap Locate me.',
+      'success' when outcome.position!.accuracy > 100 =>
+        'Weak GPS: location may be off by ~${outcome.position!.accuracy.round()} m. Move to an open area and tap Locate me.',
       'success' =>
         'Your location · Accuracy ~${outcome.position!.accuracy.round()} m',
       'permission_denied' =>

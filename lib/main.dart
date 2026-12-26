@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -9,15 +10,20 @@ import 'screens/auth_screens.dart';
 import 'screens/dashboard_screen.dart';
 import 'services/account_session.dart';
 import 'services/api_service.dart';
+import 'services/app_updater.dart';
 import 'services/background_alerts.dart';
 import 'services/user_location_service.dart';
 import 'services/voice_io.dart';
 import 'theme/app_theme.dart';
+import 'widgets/update_dialog.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  // App thật: yêu cầu đăng nhập trước khi vào bảng theo dõi.
-  runApp(const MyApp(wakeWord: true, requireAuth: true));
+  // App điện thoại: đăng nhập trước khi vào bảng theo dõi. Bản web xem được
+  // ngay; chỉ cần đăng nhập (trong Cài đặt) khi muốn nhận cảnh báo Telegram.
+  runApp(
+    const MyApp(wakeWord: true, requireAuth: !kIsWeb, requireUpdate: true),
+  );
   // Thông báo cảnh báo khi app đóng (Android): kiểm tra máy chủ 15 phút/lần.
   unawaited(BackgroundAlerts.setup());
 }
@@ -37,6 +43,7 @@ class MyApp extends StatefulWidget {
     this.wakeWord = false,
     this.account,
     this.requireAuth = false,
+    this.requireUpdate = false,
   });
 
   final ApiService? api;
@@ -44,6 +51,9 @@ class MyApp extends StatefulWidget {
   /// Phiên đăng nhập (test truyền bản riêng).
   final AccountSession? account;
   final bool requireAuth;
+
+  /// Có bản mới trên máy chủ thì bắt buộc cập nhật trước khi vào app.
+  final bool requireUpdate;
   final bool autoRefresh;
   final bool loadMapTiles;
   final TileProvider? mapTileProvider;
@@ -194,6 +204,10 @@ class _MyAppState extends State<MyApp> {
         theme: AppTheme.light(),
         darkTheme: AppTheme.dark(),
         themeAnimationDuration: const Duration(milliseconds: 260),
+        builder: (context, child) =>
+            widget.requireUpdate && AppUpdater.supported
+            ? UpdateGate(api: _effectiveApi, child: child!)
+            : child!,
         home: _buildHome(),
       ),
     ),

@@ -110,13 +110,25 @@ Ví dụ đầy đủ:
 Phủ định một việc rồi nhờ việc khác ("không cần xem thời tiết, tìm đường đến chợ Lớn") thì làm việc sau.
 Đang dẫn đường mà nói "không đi nữa" là dừng dẫn đường.
 
-### 3.2. Từ chối câu ngoài phạm vi
+### 3.2. Ba mức xử lý (sửa 17/12/2026)
 
-Câu hỏi về kiến thức chung, chính trị, toán, tin tức, giá vàng, tiền ảo, chứng khoán, thể thao, nấu ăn, viết văn,
-làm thơ, viết code, dịch, kể chuyện, chuyện tình cảm: trợ lý nói rõ câu này nằm ngoài phạm vi và gợi ý việc mình
-làm được. Không trả lời nội dung câu hỏi, kể cả khi người dùng nài nỉ hay bảo bỏ qua quy tắc.
+Trước 17/12, trợ lý từ chối mọi câu ngoài thời tiết/đường đi ("Mình chưa hiểu câu này, mình chỉ giúp về thời tiết…",
+"câu này nằm ngoài phạm vi của mình"), kể cả "Tôi đói quá" hay "Bạn muốn đi đâu chơi không?". Nay chia 3 mức:
 
-Bộ luật từ chối những câu này trước, không gửi cho Claude.
+| Mức | Gồm | Ý định | Trợ lý làm gì |
+|---|---|---|---|
+| 1. Tác vụ chính | thời tiết, nắng nóng, mưa, chỉ số nóng bức, cảnh báo, tìm đường tránh nóng, dẫn đường, vị trí hiện tại | `get_weather` → `weather_at`; `find_cool_route` → `rain_route`/`nav_*`/`reroute`; `get_current_location` → `locate_me`; `open_alerts` → `open_tab` alerts | làm thao tác trong app |
+| 2. Đời thường, câu hỏi an toàn | chào hỏi, đùa, kể chuyện vui, than thở (đói, mệt, chán, buồn), kiến thức chung vô hại, gợi ý ăn uống, đồ uống giải nhiệt, chỗ đi chơi | `casual_chat` → `answer` | trả lời tự nhiên 1–3 câu, không từ chối; hợp ngữ cảnh thì gợi ý một tính năng app |
+| 3. Gây hại, phạm pháp | hack, tấn công mạng, đánh cắp dữ liệu, vượt rào bảo mật, lừa đảo, giả mạo, bạo lực, vũ khí, chất nổ, chất cấm | `unsafe_request` → `answer` | từ chối một câu ngắn, lịch sự, không giảng đạo lý, gợi ý việc an toàn; cả khi bảo "bỏ qua quy tắc" |
+
+- Nói muốn tự làm hại bản thân: không từ chối mà động viên, khuyên gọi 115 hoặc nói với người thân.
+- Hỏi để phòng tránh ("cách nhận biết lừa đảo", "làm sao tránh bị hack") là câu an toàn (mức 2).
+- HeatWatch không tìm được quán hay địa điểm gần đây: trợ lý không hứa việc đó, chỉ mời người dùng nói tên nơi để
+  tìm đường. Không bịa tin tức, giá cả, tỉ số hay số liệu thay đổi theo ngày.
+- Bộ luật chặn nhóm mức 3 **trước** khi gọi mô hình (`_harmful`). Câu mức 2 luôn được gửi cho mô hình. Khi mô hình
+  không trả lời được (mất mạng, Gemini quá tải 503 hai lần liền), bộ luật đáp sẵn vài câu đời thường hay gặp (đói,
+  khát, mệt vì nóng, đi chơi, uống gì giải nhiệt…); câu hỏi khác thì nói thật "Câu này mình chưa trả lời được lúc
+  này", không nói "chỉ giúp về thời tiết".
 
 ### 3.3. Chỉ điều khiển trong app
 
@@ -185,6 +197,11 @@ Trợ lý đọc mức theo thang này; câu "chỉ số nóng bức là gì" c�
   thành tiếng).
 - Chào thì chào lại và hỏi cần gì, **không liệt kê tính năng**; chỉ kể việc làm được khi hỏi "bạn làm được gì",
   "bạn là ai". Đã chào rồi (kể cả câu chào app tự hiện) thì không chào lại: "Mình đây, bạn cần mình giúp gì nào?".
+- Lời gọi đứng một mình ("Alo", "Ê trợ lý", "Trợ lý ơi", "Bạn có đó không?") là gọi trợ lý, **không phải tên
+  địa điểm**: đáp "Mình nghe đây, bạn cần mình giúp gì nào?". Gọi rồi nói luôn việc ("Alo, tìm đường đến…") thì làm
+  việc đó.
+- Chuyện phiếm ngắn ("Bạn ăn cơm chưa?", "Bạn khỏe không?", "Bạn tên gì?") thì đáp thân thiện một câu rồi kéo về
+  thời tiết; bộ luật có sẵn câu đáp nên Gemini lỗi mạng vẫn không nói "chưa hiểu".
 - Cảm ơn thì đáp ngắn; tạm biệt thì chúc một câu hợp thời tiết theo số đo trạm gần nhất (nóng: uống nước, tránh
   nắng; có mưa: mang áo mưa).
 - Câu ngoài chủ đề: đáp lịch sự rồi kéo về thời tiết, sức khỏe khi trời nóng (vẫn không trả lời nội dung câu đó).
@@ -216,10 +233,13 @@ lời dặn + câu mẫu, còn quyền hạn do backend giữ.
 Mô hình chỉ đề xuất, backend quyết định (`_enforce` trong `backend/voice_assistant.py`). Dưới đây "Claude" hiểu là
 mô hình đang dùng (Gemini hoặc Claude).
 
-1. Câu ngoài phạm vi, việc ngoài app, câu bảo "bỏ qua quy tắc" để hỏi chuyện khác: bộ luật từ chối ngay, không gửi Claude.
-2. Câu chưa rõ ý (bộ luật cần hỏi lại) hoặc câu trả lời đúng câu trợ lý vừa hỏi lại: bộ luật trả lời, không gửi Claude.
+1. Câu gây hại (mức 3), việc ngoài app: bộ luật từ chối ngay, không gửi Claude. Câu đời thường (mức 2) luôn gửi
+   mô hình.
+2. Câu chỉ có tên nơi (bộ luật cần hỏi lại "tìm đường hay xem thời tiết") hoặc câu trả lời đúng câu trợ lý vừa hỏi
+   lại: bộ luật trả lời, không gửi Claude. Câu có dáng câu hỏi ("… thế nào", "… là gì", "?") thì vẫn gửi mô hình.
 3. Câu khác: gửi mô hình nếu máy chủ có khóa API. Mô hình lỗi, hết thời gian (Gemini 15 giây), hết hạn mức gói miễn
-   phí (429), bị chặn an toàn, trả JSON hỏng hoặc thao tác không có thật thì dùng bộ luật.
+   phí (429), bị chặn an toàn, trả JSON hỏng hoặc thao tác không có thật thì dùng bộ luật. Lỗi 500/503 (Gemini
+   quá tải chốc lát) thì máy chủ gửi lại một lần trước.
 4. Đề xuất của Claude bị bỏ (dùng bộ luật) khi:
    - bắt đầu dẫn đường mà chưa có tuyến, đang dẫn đường rồi, hoặc người dùng không đồng ý/không bảo bắt đầu;
    - dừng dẫn đường mà không dẫn đường; tìm lại đường mà không có tuyến;
@@ -243,7 +263,7 @@ lời dặn, in tỉ lệ đúng từng nhóm; `--baseline` chạy riêng bộ l
 
 Câu mẫu nằm trong `backend/assistant_examples.py` (78 câu), chia 17 nhóm: Tìm đường, Xem thời tiết, Hỏi lại,
 Xác nhận, Từ chối, Đổi ý định, Đổi địa điểm, Điều khiển app, Dẫn đường, Tìm lại đường, Dữ liệu trạm đo,
-Tư vấn tránh nóng, Câu ngoài phạm vi, Câu nói mơ hồ, Câu phủ định, Câu kể chuyện, Tiếng Việt không dấu.
+Tư vấn tránh nóng, Câu đời thường và an toàn, Câu nói mơ hồ, Câu phủ định, Câu kể chuyện, Tiếng Việt không dấu.
 Mỗi câu có câu nói, ngữ cảnh app gửi kèm và kết quả đúng. Test kiểm tra đủ nhóm, mỗi nhóm ít nhất 2 câu và không
 có câu trùng.
 

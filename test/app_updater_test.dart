@@ -11,6 +11,23 @@ import 'package:http/testing.dart';
 
 void main() {
   group('AppUpdater version comparison & check', () {
+    test('web build version comes from version.json', () async {
+      Future<InstalledAppVersion?> read(String body, [int status = 200]) =>
+          AppUpdater.webVersion(
+            base: Uri.parse('http://app.test/?api=http://x.test'),
+            client: MockClient((request) async {
+              expect(request.url.toString(), 'http://app.test/version.json');
+              return http.Response(body, status);
+            }),
+          );
+      final version = await read('{"version":"1.0.6","build_number":"14"}');
+      expect(version?.version, '1.0.6');
+      expect(version?.build, 14);
+      expect(await read('<html>'), isNull);
+      expect(await read('{}'), isNull);
+      expect(await read('', 404), isNull);
+    });
+
     test('isNewer compares build number first then semantic version', () {
       const local = InstalledAppVersion(version: '1.0.0', build: 1);
       const newerBuild = AppReleaseInfo(
@@ -77,55 +94,107 @@ void main() {
     });
   });
 
-  group('AppUpdateDialog', () {
-    testWidgets('shows changelog, downloads with progress, and triggers install', (
+  group('AppUpdateScreen', () {
+    testWidgets(
+      'shows changelog, downloads with progress, and triggers install',
+      (tester) async {
+        var installedPath = '';
+        var installedSha = '';
+        const release = AppReleaseInfo(
+          version: '1.0.2',
+          build: 2,
+          filename: 'heatwatch-1.0.2-b2.apk',
+          sizeBytes: 10 * 1024 * 1024,
+          sha256: 'abc123',
+          changelog: 'Sửa lỗi và cải thiện dẫn đường.',
+          mandatory: false,
+          downloadPath: '/api/app/download',
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.dark(),
+            home: Scaffold(
+              body: AppUpdateScreen(
+                api: ApiService(baseUrl: 'http://127.0.0.1:5000'),
+                current: const InstalledAppVersion(version: '1.0.0', build: 1),
+                release: release,
+                onDownload: (onProgress) async {
+                  onProgress(5 * 1024 * 1024, 10 * 1024 * 1024);
+                  return '/cache/updates/heatwatch-1.0.2-b2.apk';
+                },
+                onInstall: (path, sha) async {
+                  installedPath = path;
+                  installedSha = sha;
+                  return const InstallResult(status: 'launched');
+                },
+              ),
+            ),
+          ),
+        );
+
+        expect(find.text('Đã có bản cập nhật mới'), findsOneWidget);
+        expect(find.text('v1.0.2 (2)'), findsOneWidget);
+        expect(find.text('Sửa lỗi và cải thiện dẫn đường.'), findsOneWidget);
+
+        await tester.tap(find.byKey(const ValueKey('app-update-start')));
+        await tester.pumpAndSettle();
+
+        expect(installedPath, '/cache/updates/heatwatch-1.0.2-b2.apk');
+        expect(installedSha, 'abc123');
+        expect(
+          find.byKey(const ValueKey('app-update-install')),
+          findsOneWidget,
+        );
+      },
+    );
+
+    Widget gate(AppReleaseInfo? update) => MaterialApp(
+      theme: AppTheme.dark(),
+      builder: (_, child) => UpdateGate(
+        api: ApiService(baseUrl: 'http://127.0.0.1:5000'),
+        check: () async => (
+          current: const InstalledAppVersion(version: '1.0.0', build: 1),
+          update: update,
+        ),
+        child: child!,
+      ),
+      home: const Scaffold(body: Text('Trong app')),
+    );
+
+    testWidgets('a new version blocks the app with no way to skip', (
       tester,
     ) async {
-      var installedPath = '';
-      var installedSha = '';
-      const release = AppReleaseInfo(
-        version: '1.0.2',
-        build: 2,
-        filename: 'heatwatch-1.0.2-b2.apk',
-        sizeBytes: 10 * 1024 * 1024,
-        sha256: 'abc123',
-        changelog: 'Sửa lỗi và cải thiện dẫn đường.',
-        mandatory: false,
-        downloadPath: '/api/app/download',
-      );
-
       await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.dark(),
-          home: Scaffold(
-            body: AppUpdateDialog(
-              api: ApiService(baseUrl: 'http://127.0.0.1:5000'),
-              current: const InstalledAppVersion(version: '1.0.0', build: 1),
-              release: release,
-              onDownload: (onProgress) async {
-                onProgress(5 * 1024 * 1024, 10 * 1024 * 1024);
-                return '/cache/updates/heatwatch-1.0.2-b2.apk';
-              },
-              onInstall: (path, sha) async {
-                installedPath = path;
-                installedSha = sha;
-                return const InstallResult(status: 'launched');
-              },
-            ),
+        gate(
+          const AppReleaseInfo(
+            version: '1.0.7',
+            build: 12,
+            filename: 'a.apk',
+            sizeBytes: 1,
+            sha256: 'x',
+            changelog: '',
+            // Máy chủ không đánh dấu bắt buộc thì app vẫn bắt cập nhật.
+            mandatory: false,
+            downloadPath: '/api/app/download',
           ),
         ),
       );
-
-      expect(find.text('Đã có bản cập nhật mới'), findsOneWidget);
-      expect(find.text('v1.0.2 (2)'), findsOneWidget);
-      expect(find.text('Sửa lỗi và cải thiện dẫn đường.'), findsOneWidget);
-
-      await tester.tap(find.byKey(const ValueKey('app-update-start')));
       await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('app-update-screen')), findsOneWidget);
+      expect(find.byKey(const ValueKey('app-update-start')), findsOneWidget);
+      expect(find.text('Để sau'), findsNothing);
+      expect(find.text('Trong app'), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('app-update-screen')), findsOneWidget);
+    });
 
-      expect(installedPath, '/cache/updates/heatwatch-1.0.2-b2.apk');
-      expect(installedSha, 'abc123');
-      expect(find.byKey(const ValueKey('app-update-install')), findsOneWidget);
+    testWidgets('no new version goes straight into the app', (tester) async {
+      await tester.pumpWidget(gate(null));
+      await tester.pumpAndSettle();
+      expect(find.text('Trong app'), findsOneWidget);
+      expect(find.byKey(const ValueKey('app-update-screen')), findsNothing);
     });
   });
 }

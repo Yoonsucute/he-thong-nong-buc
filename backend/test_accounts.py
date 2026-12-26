@@ -3,6 +3,7 @@
 Chạy: python -m unittest backend.test_accounts
 """
 from datetime import timedelta
+import base64
 import logging
 import os
 import re
@@ -80,6 +81,51 @@ class AccountCase(unittest.TestCase):
         data = self.web.post("/api/notify/link", json={"channel": channel}, headers=self.auth(token)).get_json()
         self.hub.handle_message("telegram", chat_id, name, f"/start {data['link_token']}")
         return data
+
+
+class AvatarTests(AccountCase):
+    PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 40
+    JPG = b"\xff\xd8\xff" + b"1" * 40
+
+    def upload(self, token, data):
+        return self.web.post("/api/account/avatar", headers=self.auth(token),
+                             json={"image": base64.b64encode(data).decode()})
+
+    def test_upload_replace_view_and_remove(self):
+        token = self.token()
+        headers = self.auth(token)
+        self.assertIsNone(self.web.get("/api/account/me", headers=headers).get_json()["avatar_version"])
+        self.assertEqual(self.web.get("/api/account/avatar", headers=headers).status_code, 404)
+        first = self.upload(token, self.PNG).get_json()["user"]["avatar_version"]
+        second = self.upload(token, self.JPG).get_json()["user"]["avatar_version"]
+        self.assertTrue(first and second and first != second)
+        self.assertEqual(self.web.get("/api/account/me", headers=headers).get_json()["avatar_version"], second)
+        image = self.web.get("/api/account/avatar", headers=headers)
+        self.assertEqual((image.data, image.mimetype), (self.JPG, "image/jpeg"))
+        gone = self.web.delete("/api/account/avatar", headers=headers).get_json()
+        self.assertIsNone(gone["user"]["avatar_version"])
+        self.assertEqual(self.web.get("/api/account/avatar", headers=headers).status_code, 404)
+
+    def test_requires_login_and_is_private(self):
+        self.assertEqual(self.web.get("/api/account/avatar").status_code, 401)
+        self.assertEqual(self.web.post("/api/account/avatar", json={"image": "x"}).status_code, 401)
+        self.upload(self.token(), self.PNG)
+        other = self.token("0987654321")
+        self.assertEqual(self.web.get("/api/account/avatar", headers=self.auth(other)).status_code, 404)
+
+    def test_rejects_bad_images(self):
+        token = self.token()
+        self.assertEqual(self.upload(token, b"<svg onload=alert(1)>").status_code, 400)
+        self.assertEqual(self.upload(token, b"").status_code, 400)
+        self.assertEqual(self.upload(token, self.JPG + b"0" * accounts.MAX_AVATAR_BYTES).status_code, 413)
+        bad = self.web.post("/api/account/avatar", headers=self.auth(token), json={"image": "@@@"})
+        self.assertEqual(bad.status_code, 400)
+
+    def test_deleting_account_removes_avatar(self):
+        token = self.token()
+        self.upload(token, self.PNG)
+        self.web.delete("/api/account", headers=self.auth(token), json={"password": PASSWORD})
+        self.assertEqual(self.store._avatars, {})
 
 
 class PhoneTests(unittest.TestCase):
@@ -551,6 +597,80 @@ class AssistantNotifyTests(unittest.TestCase):
     def test_opening_the_zalo_app_is_still_outside_the_app(self):
         result = voice_assistant.interpret("mở Zalo", {})
         self.assertNotEqual(result["tab"], "settings")
+
+
+class EmailCodeTests(AccountCase):
+    def setUp(self):
+        super().setUp()
+        with patch.object(accounts, "_send_email_async"):
+            self.bearer = self.auth(self.web.post("/api/account/register", json={
+                "full_name": "Lan", "email": "lan@example.com", "password": PASSWORD,
+                "password_confirm": PASSWORD, "terms_accepted": True}).get_json()["token"])
+        self.sent = []
+        self.works = True
+
+        def send(to, subject, body):
+            self.sent.append((to, re.search(r"là: (\d{6})\n", body).group(1)))
+            return self.works
+        mail = patch.object(accounts, "_send_email", side_effect=send)
+        mail.start()
+        self.addCleanup(mail.stop)
+
+    def ask(self):
+        return self.web.post("/api/account/email-code", json={}, headers=self.bearer)
+
+    def check(self, code):
+        return self.web.post("/api/account/verify-email-code", json={"code": code}, headers=self.bearer)
+
+    def verified(self):
+        return self.web.get("/api/account/me", headers=self.bearer).get_json()["email_verified"]
+
+    def test_code_goes_to_registered_email_and_verifies(self):
+        self.assertEqual(self.ask().get_json(), {"sent": True, "retry_after": 30})
+        to, code = self.sent[0]
+        self.assertEqual(to, "lan@example.com")
+        wrong = "111111" if code != "111111" else "222222"
+        self.assertEqual(self.check(wrong).status_code, 400)
+        self.assertFalse(self.verified())
+        self.assertTrue(self.check(code).get_json()["user"]["email_verified"])
+        self.assertTrue(self.verified())
+        self.assertTrue(self.ask().get_json()["verified"])
+        self.assertEqual(len(self.sent), 1)
+
+    def test_resend_waits_30_seconds_and_replaces_old_code(self):
+        self.ask()
+        self.advance(seconds=10)
+        self.assertEqual(self.ask().get_json(), {"sent": False, "retry_after": 20})
+        self.assertEqual(len(self.sent), 1)
+        self.advance(seconds=20)
+        with patch.object(accounts.secrets, "randbelow", return_value=5):
+            self.assertTrue(self.ask().get_json()["sent"])
+        self.assertEqual(self.check(self.sent[1][1]).status_code, 200)
+
+    def test_code_expires_and_dies_after_five_wrong_tries(self):
+        self.ask()
+        self.advance(minutes=11)
+        self.assertEqual(self.check(self.sent[0][1]).status_code, 400)
+        self.ask()
+        code = self.sent[1][1]
+        for _ in range(5):
+            self.check("111111" if code != "111111" else "222222")
+        self.assertEqual(self.check(code).status_code, 400)
+        self.assertFalse(self.verified())
+
+    def test_failed_email_can_be_retried_at_once(self):
+        self.works = False
+        self.assertEqual(self.ask().status_code, 502)
+        self.works = True
+        self.assertTrue(self.ask().get_json()["sent"])
+
+    def test_hourly_limit_and_login(self):
+        for _ in range(10):
+            self.assertEqual(self.ask().status_code, 200)
+            self.advance(seconds=31)
+        self.assertEqual(self.ask().status_code, 429)
+        self.assertEqual(self.web.post("/api/account/email-code", json={}).status_code, 401)
+        self.assertEqual(self.web.post("/api/account/verify-email-code", json={"code": "123456"}).status_code, 401)
 
 
 class EmailAuthTests(AccountCase):

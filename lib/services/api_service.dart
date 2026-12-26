@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/widgets.dart' show ImageProvider, NetworkImage;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
@@ -11,6 +12,7 @@ import '../models/rain_route.dart';
 import '../models/notify.dart';
 import '../models/weather.dart';
 import 'package:latlong2/latlong.dart';
+import 'server_routes.dart';
 
 class ApiException implements Exception {
   const ApiException(this.message, {this.statusCode, this.code});
@@ -27,8 +29,8 @@ class ApiException implements Exception {
 
 class ApiService {
   ApiService({String? baseUrl, http.Client? client})
-    : baseUrl = normalizeUrl(baseUrl ?? defaultBaseUrl),
-      _client = client ?? http.Client();
+    : configuredUrl = normalizeUrl(baseUrl ?? defaultBaseUrl),
+      _client = client ?? RouteClient();
 
   static String get defaultBaseUrl {
     const configured = String.fromEnvironment('API_BASE_URL');
@@ -45,27 +47,33 @@ class ApiService {
     }
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       // Điện thoại mang đi khắp nơi: bản phát hành luôn vào máy chủ qua link
-      // ngrok cố định, không phụ thuộc Wi-Fi nhà.
-      if (kReleaseMode) return defaultNgrokUrl;
+      // công khai cố định, không phụ thuộc Wi-Fi nhà.
+      if (kReleaseMode) return publicUrl;
       return 'http://10.0.2.2:5000';
     }
     return 'http://127.0.0.1:5000';
   }
 
   /// Địa chỉ dự phòng khi không vào được [defaultBaseUrl] (ví dụ điện thoại
-  /// không cùng Wi-Fi với máy tính thì dùng link ngrok).
+  /// không cùng Wi-Fi với máy tính thì dùng link công khai).
   static String get fallbackBaseUrl =>
       const String.fromEnvironment('API_FALLBACK_URL');
 
-  static const defaultNgrokUrl =
-      'https://epiphloedal-lovably-charise.ngrok-free.dev';
+  /// Link công khai chính (Tailscale Funnel). Đứt thì [ServerRoutes] tự chuyển
+  /// sang ngrok.
+  static const publicUrl = ServerRoutes.tailscale;
+
+  /// Link ngrok là link chính đến bản b14, nay chỉ là đường dự phòng. Máy nâng
+  /// cấp từ bản cũ còn lưu link này nên phải bỏ qua để dùng đường chính.
+  static bool isRetiredUrl(String url) =>
+      Uri.tryParse(url.trim())?.host == Uri.parse(ServerRoutes.ngrok).host;
 
   /// Máy chủ ở [url] có trả lời trong [timeout] không.
   static Future<bool> reachable(
     String url, {
     Duration timeout = const Duration(milliseconds: 1500),
   }) async {
-    final client = http.Client();
+    final client = RouteClient();
     try {
       final resp = await client
           .get(
@@ -98,7 +106,11 @@ class ApiService {
     return clean;
   }
 
-  final String baseUrl;
+  /// Địa chỉ máy chủ đã chọn, không đổi khi chuyển đường.
+  final String configuredUrl;
+
+  /// Địa chỉ đang thực sự dùng (đổi khi chuyển giữa hai đường công khai).
+  String get baseUrl => ServerRoutes.shared.resolve(configuredUrl);
   final http.Client _client;
   void close() => _client.close();
 
@@ -469,14 +481,56 @@ class ApiService {
     return '${data['message'] ?? ''}';
   }
 
-  Future<String> resendVerification(String token) async {
+  /// Xin mã 6 số gửi về email đã đăng ký. [wait]: số giây trước khi được gửi
+  /// lại; [user] khác null khi email đã xác minh từ trước.
+  Future<({bool sent, int wait, AccountUser? user})> sendEmailCode(
+    String token,
+  ) async {
     final data = await _send(
       'POST',
-      '/api/account/resend-verification',
+      '/api/account/email-code',
       const {},
       token: token,
     );
-    return '${data['message'] ?? ''}';
+    return (
+      sent: data['sent'] == true,
+      wait: (data['retry_after'] as num?)?.toInt() ?? 0,
+      user: data['verified'] == true ? _userOf(data) : null,
+    );
+  }
+
+  Future<AccountUser> verifyEmailCode(String token, String code) async =>
+      _userOf(
+        await _send('POST', '/api/account/verify-email-code', {
+          'code': code,
+        }, token: token),
+      );
+
+  /// Ảnh đại diện của người đang đăng nhập; [version] đổi thì tải ảnh mới.
+  ImageProvider avatarImage(String token, String version) => NetworkImage(
+    '$baseUrl/api/account/avatar?v=$version',
+    headers: _auth(token),
+  );
+
+  Future<AccountUser> setAvatar(String token, Uint8List bytes) async => _userOf(
+    await _send('POST', '/api/account/avatar', {
+      'image': base64Encode(bytes),
+    }, token: token),
+  );
+
+  Future<AccountUser> removeAvatar(String token) async => _userOf(
+    await _send('DELETE', '/api/account/avatar', const {}, token: token),
+  );
+
+  AccountUser _userOf(Map<String, dynamic> data) {
+    final raw = data['user'];
+    final user = raw is Map
+        ? AccountUser.tryParse(Map<String, dynamic>.from(raw))
+        : null;
+    if (user == null) {
+      throw const ApiException('Máy chủ trả về dữ liệu không hợp lệ.');
+    }
+    return user;
   }
 
   Future<void> logout(String token) =>
@@ -607,7 +661,7 @@ class ApiService {
   /// Luồng Server-Sent Events (SSE) nhận cảnh báo nóng bức trực tiếp từ Flask.
   Stream<Reading> alertStream() {
     final controller = StreamController<Reading>();
-    final sseClient = http.Client();
+    final sseClient = RouteClient();
     StreamSubscription<String>? lineSub;
 
     () async {

@@ -21,6 +21,8 @@ class AccountServer {
   String password = 'matkhau-123';
   String fullName = 'Nguyễn Văn A';
   String email = 'user@example.com';
+  bool verified = false;
+  int codesSent = 0;
 
   List<String> get paths => [
     for (final r in requests) '${r.method} ${r.url.path}',
@@ -33,7 +35,7 @@ class AccountServer {
       'full_name': fullName,
       'email': email,
       'role': 'user',
-      'email_verified': false,
+      'email_verified': verified,
       'phone_masked': '',
       'must_change_password': false,
     },
@@ -95,6 +97,18 @@ class AccountServer {
             }, 401);
           }
           return reply(auth(token)['user']!);
+        case '/api/account/email-code':
+          codesSent++;
+          return reply({'sent': true, 'retry_after': 30});
+        case '/api/account/verify-email-code':
+          if (body['code'] != '123456') {
+            return reply({
+              'error': 'Mã không đúng hoặc đã hết hạn.',
+              'code': 'invalid_code',
+            }, 400);
+          }
+          verified = true;
+          return reply({'verified': true, 'user': auth(token)['user']});
         case '/api/account/logout':
           return reply({'ok': true});
       }
@@ -177,6 +191,50 @@ void main() {
     expect(find.byKey(const ValueKey('account-open-login')), findsOneWidget);
   });
 
+  testWidgets('verify email with a 6-digit code and 30 s resend', (
+    tester,
+  ) async {
+    final server = AccountServer();
+    final session = AccountSession();
+    await session.signIn(AccountAuth.tryParse(server.auth(token))!);
+    await tester.pumpWidget(host(server.api(), session));
+    await tester.tap(find.byKey(const ValueKey('account-verify-email')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byKey(const ValueKey('email-verify-page')), findsOneWidget);
+    expect(server.codesSent, 1);
+    final resend = find.byKey(const ValueKey('email-code-resend'));
+    expect(tester.widget<TextButton>(resend).onPressed, isNull);
+
+    // Sai mã: ở lại trang và báo lỗi.
+    await fill(tester, 'email-code', '000000');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('email-code-confirm')));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.textContaining('Mã không đúng'), findsOneWidget);
+    expect(find.byKey(const ValueKey('email-verify-page')), findsOneWidget);
+
+    // Hết 30 giây thì gửi lại được.
+    for (var i = 0; i < 31; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(find.text('Gửi lại mã'), findsOneWidget);
+    await tester.tap(resend);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(server.codesSent, 2);
+
+    // Đúng mã: quay về và hiện Đã xác minh.
+    await fill(tester, 'email-code', '123456');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('email-code-confirm')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('email-verify-page')), findsNothing);
+    expect(
+      find.byKey(const ValueKey('account-email-verified')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('register validates email, password length, match, and terms', (
     tester,
   ) async {
@@ -241,21 +299,24 @@ void main() {
     expect(find.byKey(const ValueKey('auth-message')), findsOneWidget);
   });
 
-  testWidgets('session restore keeps signed-in state and clears expired token', (
-    tester,
-  ) async {
-    final server = AccountServer();
-    FlutterSecureStorage.setMockInitialValues({
-      AccountSession.tokenKey: 'tok_cu_da_het_han_abcdefghijklmnop',
-    });
-    final expired = AccountSession();
-    await expired.restore(server.api());
-    expect(expired.signedIn, isFalse);
+  testWidgets(
+    'session restore keeps signed-in state and clears expired token',
+    (tester) async {
+      final server = AccountServer();
+      FlutterSecureStorage.setMockInitialValues({
+        AccountSession.tokenKey: 'tok_cu_da_het_han_abcdefghijklmnop',
+      });
+      final expired = AccountSession();
+      await expired.restore(server.api());
+      expect(expired.signedIn, isFalse);
 
-    FlutterSecureStorage.setMockInitialValues({AccountSession.tokenKey: token});
-    final valid = AccountSession();
-    await valid.restore(server.api());
-    expect(valid.signedIn, isTrue);
-    expect(valid.user?.email, 'user@example.com');
-  });
+      FlutterSecureStorage.setMockInitialValues({
+        AccountSession.tokenKey: token,
+      });
+      final valid = AccountSession();
+      await valid.restore(server.api());
+      expect(valid.signedIn, isTrue);
+      expect(valid.user?.email, 'user@example.com');
+    },
+  );
 }

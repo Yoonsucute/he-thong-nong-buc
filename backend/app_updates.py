@@ -68,7 +68,8 @@ def load_latest():
     return data
 
 
-def publish_release(apk_source: Path, version: str, build: int, changelog: str = "", mandatory: bool = False) -> dict:
+def publish_release(apk_source: Path, version: str, build: int, changelog: str = "", mandatory: bool = False,
+                    download_url: str = "") -> dict:
     """Copy an APK into releases_dir, compute SHA-256, and update latest.json."""
     apk_source = Path(apk_source)
     if not apk_source.is_file():
@@ -95,6 +96,7 @@ def publish_release(apk_source: Path, version: str, build: int, changelog: str =
         "sha256": sha256_file(dest),
         "changelog": str(changelog or "").strip(),
         "mandatory": bool(mandatory),
+        "download_url": str(download_url or "").strip(),
         "released_at": datetime.now(_LOCAL_TZ).isoformat(timespec="seconds"),
     }
     _meta_path().write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -116,7 +118,7 @@ def app_version():
         "changelog": latest.get("changelog", ""),
         "mandatory": bool(latest.get("mandatory", False)),
         "released_at": latest.get("released_at", ""),
-        "download_url": "/api/app/download",
+        "download_url": latest.get("download_url") or "/api/app/download",
     })
 
 

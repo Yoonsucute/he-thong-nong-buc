@@ -4,6 +4,8 @@ import '../l10n/app_strings.dart';
 import '../screens/auth_screens.dart';
 import '../services/account_session.dart';
 import '../services/api_service.dart';
+import 'account_avatar.dart';
+import 'email_verify_page.dart';
 
 enum _Mode { login, register, forgot, reset, changeRequired }
 
@@ -535,6 +537,8 @@ class AccountCard extends StatelessWidget {
                 ],
               ),
             ] else ...[
+              AccountAvatar(api: api, session: session),
+              const SizedBox(height: 10),
               Text(
                 user?.displayName.isNotEmpty == true
                     ? 'Đã đăng nhập · ${user!.displayName}'
@@ -588,25 +592,14 @@ class AccountCard extends StatelessWidget {
                           style: TextStyle(fontSize: 12.5),
                         ),
                       ),
-                      TextButton(
-                        key: const ValueKey('account-check-verified'),
-                        onPressed: () => session.refresh(api),
-                        child: const Text('Kiểm tra'),
-                      ),
-                      TextButton(
-                        onPressed: () async {
-                          final token = session.token;
-                          if (token == null) return;
-                          try {
-                            final msg = await api.resendVerification(token);
-                            if (context.mounted) _say(context, msg);
-                          } catch (e) {
-                            if (context.mounted) {
-                              _say(context, s.accountProblem(e));
-                            }
-                          }
-                        },
-                        child: const Text('Gửi lại'),
+                      FilledButton.tonal(
+                        key: const ValueKey('account-verify-email'),
+                        onPressed: () => showEmailVerifyPage(
+                          context,
+                          api: api,
+                          session: session,
+                        ),
+                        child: Text(s.isVi ? 'Xác minh' : 'Verify'),
                       ),
                     ],
                   ),

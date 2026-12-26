@@ -216,18 +216,21 @@ void main() {
       (tester) async {
         final voice = ScriptVoice([], error: 'network');
         final wake = WakeWordListener(voice: voice, onWake: (_) {})..start();
-        // Lỗi lúc 0 s → nghỉ 3 s → lỗi → nghỉ 10 s → lỗi → nghỉ 30 s → lỗi.
+        // Lỗi lúc 0 s → nghỉ 2 s → lỗi → nghỉ 5 s → lỗi → nghỉ 10 s → lỗi.
         await tester.pump(const Duration(milliseconds: 100));
         expect(voice.listens, 1);
         expect(wake.state.value, WakeListenState.retrying);
-        await tester.pump(const Duration(seconds: 3));
+        await tester.pump(const Duration(seconds: 2));
         expect(voice.listens, 2);
-        await tester.pump(const Duration(seconds: 10));
+        await tester.pump(const Duration(seconds: 5));
         expect(voice.listens, 3);
-        await tester.pump(const Duration(seconds: 29));
+        await tester.pump(const Duration(seconds: 9));
         expect(voice.listens, 3);
         await tester.pump(const Duration(seconds: 1));
         expect(voice.listens, 4);
+        // Chờ lâu nhất 15 giây, không phải 60 giây như trước.
+        await tester.pump(const Duration(seconds: 15));
+        expect(voice.listens, 5);
         // Không bỏ hẳn: vẫn đang chạy, chờ nghe lại.
         expect(wake.running, isTrue);
         wake.dispose();

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 import 'api_service.dart';
+import 'server_routes.dart';
 import 'app_updater_stub.dart'
     if (dart.library.io) 'app_updater_io.dart'
     as downloader;
@@ -67,7 +68,8 @@ class AppReleaseInfo {
 
 class InstallResult {
   const InstallResult({required this.status, this.message = ''});
-  final String status; // 'launched' | 'permission_needed' | 'checksum_mismatch' | 'error'
+  final String
+  status; // 'launched' | 'permission_needed' | 'checksum_mismatch' | 'error'
   final String message;
 
   bool get launched => status == 'launched';
@@ -84,8 +86,14 @@ class AppUpdater {
   /// So sánh phiên bản trên máy chủ với bản đang cài trên máy.
   static bool isNewer(AppReleaseInfo remote, InstalledAppVersion local) {
     if (remote.build != local.build) return remote.build > local.build;
-    final rParts = remote.version.split('.').map((e) => int.tryParse(e) ?? 0).toList();
-    final lParts = local.version.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+    final rParts = remote.version
+        .split('.')
+        .map((e) => int.tryParse(e) ?? 0)
+        .toList();
+    final lParts = local.version
+        .split('.')
+        .map((e) => int.tryParse(e) ?? 0)
+        .toList();
     final len = rParts.length > lParts.length ? rParts.length : lParts.length;
     for (var i = 0; i < len; i++) {
       final rv = i < rParts.length ? rParts[i] : 0;
@@ -95,13 +103,43 @@ class AppUpdater {
     return false;
   }
 
-  /// Lấy phiên bản hiện đang cài trên thiết bị Android.
+  /// Đọc `version.json` mà Flutter đặt cạnh bản web khi build.
+  static Future<InstalledAppVersion?> webVersion({
+    http.Client? client,
+    Uri? base,
+  }) async {
+    final httpClient = client ?? http.Client();
+    try {
+      final resp = await httpClient
+          .get((base ?? Uri.base).resolve('version.json'))
+          .timeout(const Duration(seconds: 6));
+      if (resp.statusCode != 200) return null;
+      final data = jsonDecode(resp.body);
+      if (data is! Map) return null;
+      final build = int.tryParse('${data['build_number']}');
+      final version = data['version'];
+      if (build == null || version is! String) return null;
+      return InstalledAppVersion(version: version, build: build);
+    } catch (_) {
+      return null;
+    } finally {
+      if (client == null) httpClient.close();
+    }
+  }
+
+  /// Lấy phiên bản đang cài (Android) hoặc đang chạy (web).
   static Future<InstalledAppVersion> currentVersion() async {
+    if (kIsWeb) {
+      final web = await webVersion();
+      if (web != null) return web;
+    }
     if (!supported) {
       return const InstalledAppVersion(version: '1.0.0', build: 1);
     }
     try {
-      final raw = await _channel.invokeMapMethod<String, dynamic>('getAppVersion');
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'getAppVersion',
+      );
       if (raw != null) {
         return InstalledAppVersion(
           version: '${raw['version'] ?? '1.0.0'}',
@@ -118,12 +156,13 @@ class AppUpdater {
     http.Client? client,
   }) async {
     final local = await currentVersion();
-    final httpClient = client ?? http.Client();
+    final httpClient = client ?? RouteClient();
     try {
       final uri = Uri.parse('${api.baseUrl}/api/app/version');
       final resp = await httpClient
           .get(uri, headers: const {'ngrok-skip-browser-warning': 'true'})
-          .timeout(const Duration(seconds: 6));
+          // Đủ để thử cả hai đường vào máy chủ.
+          .timeout(const Duration(seconds: 11));
       if (resp.statusCode != 200) return (current: local, update: null);
       final data = jsonDecode(resp.body);
       if (data is! Map<String, dynamic>) return (current: local, update: null);
@@ -144,6 +183,7 @@ class AppUpdater {
     ApiService api,
     AppReleaseInfo release, {
     required void Function(int received, int total) onProgress,
+    bool fresh = false,
     http.Client? client,
   }) {
     final path = release.downloadPath.startsWith('http')
@@ -153,6 +193,8 @@ class AppUpdater {
       path,
       release.filename,
       onProgress: onProgress,
+      // Đã tải đủ từ lần trước thì dùng lại, trừ khi tệp đó cài không được.
+      reuseSize: fresh ? 0 : release.sizeBytes,
       client: client,
     );
   }
@@ -166,10 +208,10 @@ class AppUpdater {
       );
     }
     try {
-      final res = await _channel.invokeMapMethod<String, dynamic>('installApk', {
-        'path': path,
-        'sha256': sha256,
-      });
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'installApk',
+        {'path': path, 'sha256': sha256},
+      );
       return InstallResult(
         status: '${res?['status'] ?? 'error'}',
         message: '${res?['message'] ?? ''}',

@@ -1,8 +1,10 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
 import '../l10n/app_strings.dart';
+import '../models/account.dart';
 import '../services/account_session.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
@@ -15,6 +17,43 @@ const _googleWebClientId = String.fromEnvironment(
 );
 
 final _emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+
+/// Chọn tài khoản Google rồi đăng nhập máy chủ; email mới thì máy chủ tự tạo
+/// tài khoản. Trả về null khi người dùng đóng hộp chọn tài khoản.
+Future<AccountAuth?> _authWithGoogle(ApiService api) async {
+  final google = GoogleSignIn(
+    scopes: const ['email', 'profile'],
+    clientId: kIsWeb ? _googleWebClientId : null,
+    serverClientId: kIsWeb ? null : _googleWebClientId,
+  );
+  // Luôn xóa cache tài khoản Google trước đó để hiện hộp chọn tài khoản khi đăng nhập lại.
+  try {
+    await google.signOut();
+  } catch (_) {}
+  final account = await google.signIn();
+  if (account == null) return null;
+  final idToken = (await account.authentication).idToken;
+  if (idToken == null || idToken.isEmpty) {
+    throw PlatformException(code: 'sign_in_failed', message: 'no id token');
+  }
+  return api.loginWithGoogle(idToken);
+}
+
+/// Lỗi SDK Google thành câu dễ hiểu; lỗi máy chủ giữ cách báo chung.
+String _googleProblem(BuildContext context, Object error) {
+  if (error is! PlatformException) {
+    return AppStrings.of(context).accountProblem(error);
+  }
+  debugPrint('Google sign-in: $error');
+  if (error.code == 'network_error') {
+    return 'Không kết nối được Google. Hãy kiểm tra mạng rồi thử lại.';
+  }
+  // Mã 10 (DEVELOPER_ERROR): SHA-1 của khóa ký app chưa khai báo trên Google Cloud.
+  if (RegExp(r'(^|\D)10:').hasMatch(error.message ?? '')) {
+    return 'Google chưa chấp nhận bản app này (mã 10). Hãy dùng email và mật khẩu.';
+  }
+  return 'Chưa đăng nhập được bằng Google. Hãy thử lại hoặc dùng email và mật khẩu.';
+}
 
 /// Màn hình Đăng nhập riêng biệt cho app HeatWatch.
 class LoginPage extends StatefulWidget {
@@ -103,36 +142,15 @@ class _LoginPageState extends State<LoginPage> {
       _message = null;
     });
     try {
-      final google = GoogleSignIn(
-        scopes: const ['email', 'profile'],
-        clientId: kIsWeb ? _googleWebClientId : null,
-        serverClientId: kIsWeb ? null : _googleWebClientId,
-      );
-      // Luôn xóa cache tài khoản Google trước đó để hiện hộp chọn tài khoản khi đăng nhập lại.
-      try {
-        await google.signOut();
-      } catch (_) {}
-      final account = await google.signIn();
-      if (account == null) return;
-      final tokens = await account.authentication;
-      final idToken = tokens.idToken;
-      if (idToken == null || idToken.isEmpty) {
-        if (mounted) {
-          setState(
-            () => _error =
-                'Không lấy được mã xác thực Google. Hãy kiểm tra lại quyền hoặc Test users.',
-          );
-        }
-        return;
-      }
-      final auth = await widget.api.loginWithGoogle(idToken);
+      final auth = await _authWithGoogle(widget.api);
+      if (auth == null) return;
       await widget.session.signIn(auth);
       if (mounted && Navigator.of(context).canPop()) {
         Navigator.of(context).pop(true);
       }
     } catch (error) {
       if (mounted) {
-        setState(() => _error = AppStrings.of(context).accountProblem(error));
+        setState(() => _error = _googleProblem(context, error));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -180,7 +198,9 @@ class _LoginPageState extends State<LoginPage> {
           ),
           actions: [
             TextButton(
-              onPressed: sending ? null : () => Navigator.of(dialogContext).pop(),
+              onPressed: sending
+                  ? null
+                  : () => Navigator.of(dialogContext).pop(),
               child: const Text('Hủy'),
             ),
             FilledButton(
@@ -341,16 +361,19 @@ class _LoginPageState extends State<LoginPage> {
                   )
                 : const Text('Đăng nhập'),
           ),
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
-            key: const ValueKey('login-google'),
-            onPressed: _busy ? null : _googleSignIn,
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 13),
+          // Bản web: thư viện Google không trả idToken nên chưa dùng được.
+          if (!kIsWeb) ...[
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              key: const ValueKey('login-google'),
+              onPressed: _busy ? null : _googleSignIn,
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 13),
+              ),
+              icon: const Icon(Icons.g_mobiledata_rounded, size: 22),
+              label: const Text('Đăng nhập bằng Google'),
             ),
-            icon: const Icon(Icons.g_mobiledata_rounded, size: 22),
-            label: const Text('Đăng nhập bằng Google'),
-          ),
+          ],
           const SizedBox(height: 14),
           Wrap(
             alignment: WrapAlignment.center,
@@ -439,9 +462,7 @@ class _RegisterPageState extends State<RegisterPage> {
 
   void _validatePassword(String value) {
     setState(() {
-      _passwordError = value.length < 8
-          ? 'Mật khẩu tối thiểu 8 ký tự.'
-          : null;
+      _passwordError = value.length < 8 ? 'Mật khẩu tối thiểu 8 ký tự.' : null;
       if (_confirm.text.isNotEmpty) {
         _confirmError = _confirm.text != value
             ? 'Hai ô mật khẩu chưa khớp.'
@@ -517,6 +538,29 @@ class _RegisterPageState extends State<RegisterPage> {
         setState(
           () => _serverError = AppStrings.of(context).accountProblem(error),
         );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _googleSignUp() async {
+    if (_busy) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _busy = true;
+      _serverError = null;
+    });
+    try {
+      final auth = await _authWithGoogle(widget.api);
+      if (auth == null) return;
+      await widget.session.signIn(auth);
+      if (mounted && Navigator.of(context).canPop()) {
+        Navigator.of(context).pop(true);
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _serverError = _googleProblem(context, error));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -682,6 +726,25 @@ class _RegisterPageState extends State<RegisterPage> {
                   )
                 : const Text('Đăng ký'),
           ),
+          // Bản web: thư viện Google không trả idToken nên chưa dùng được.
+          if (!kIsWeb) ...[
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              key: const ValueKey('register-google'),
+              onPressed: _busy ? null : _googleSignUp,
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 13),
+              ),
+              icon: const Icon(Icons.g_mobiledata_rounded, size: 22),
+              label: const Text('Đăng ký bằng Google'),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Đăng ký bằng Google nghĩa là bạn đồng ý với Điều khoản sử dụng và Chính sách bảo mật.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: hw.muted, fontSize: 12),
+            ),
+          ],
           const SizedBox(height: 12),
           Wrap(
             alignment: WrapAlignment.center,
@@ -781,11 +844,7 @@ class _AuthShell extends StatelessWidget {
 }
 
 class _StatusBanner extends StatelessWidget {
-  const _StatusBanner({
-    super.key,
-    required this.text,
-    required this.isError,
-  });
+  const _StatusBanner({super.key, required this.text, required this.isError});
 
   final String text;
   final bool isError;

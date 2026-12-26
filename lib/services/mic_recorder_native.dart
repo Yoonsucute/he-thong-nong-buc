@@ -6,6 +6,8 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
+import 'server_routes.dart';
+
 const directMicSupported = true;
 
 class _Capture {
@@ -107,7 +109,7 @@ Future<String?> recordAndTranscribe({
     if (turn.cancelled || bytes.length < 1500) return '';
 
     onProgress?.call('Gemini đang chép lời…');
-    final client = turn.client = http.Client();
+    final client = turn.client = RouteClient();
     final response = await client
         .post(
           Uri.parse(sttUrl),

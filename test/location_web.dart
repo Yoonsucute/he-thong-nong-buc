@@ -5,9 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:he_thong_nong_buc/services/user_location_service.dart';
 import 'package:latlong2/latlong.dart';
 
-@JS('navigator.geolocation.getCurrentPosition')
+@JS('navigator.geolocation.watchPosition')
 external JSFunction get _getPosition;
-@JS('navigator.geolocation.getCurrentPosition')
+@JS('navigator.geolocation.watchPosition')
 external set _getPosition(JSFunction value);
 
 void main() {
@@ -36,6 +36,7 @@ void main() {
         } else {
           error.callAsFunction(null, {'code': errorCode}.jsify());
         }
+        return 1.toJS;
       }).toJS;
       final service = UserLocationService();
       final fix = await service.locate(automatic: true);

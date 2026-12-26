@@ -111,7 +111,11 @@ class DeviceVoiceIO implements VoiceIO {
         if (session != _session || _finished) return;
         _finished = true;
         if (text == null) {
-          _onError?.call(serverSttUnavailable);
+          _onError?.call(
+            wakePhraseMatches != null && wakeMicDenied
+                ? 'permission_denied'
+                : serverSttUnavailable,
+          );
         } else {
           _onWords?.call(text, true);
         }

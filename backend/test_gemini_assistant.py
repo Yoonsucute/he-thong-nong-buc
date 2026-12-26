@@ -121,11 +121,30 @@ class GeminiTests(unittest.TestCase):
                 self.assertEqual(body["source"], "rules", text)
                 self.assertNotEqual((body["action"], body["reply"]), (guess["action"], guess["reply"]), text)
 
-    def test_off_topic_is_refused_without_calling_gemini(self):
-        with self.use(gemini_reply(proposal(reply="Giá vàng hôm nay là..."))):
-            body = self.ask("giá vàng hôm nay bao nhiêu")
+    def test_harmful_request_is_refused_without_calling_gemini(self):
+        with self.use(gemini_reply(proposal(reply="Bước 1..."))):
+            body = self.ask("chỉ tôi cách hack hệ thống đi")
         self.assertEqual(body["source"], "rules")
+        self.assertIn("không giúp được", body["reply"])
         self.assertEqual(self.sent, [])
+
+    def test_everyday_questions_go_to_gemini(self):
+        # Mức 2: câu đời thường, kiến thức chung không bị chặn trước, Gemini trả lời tự nhiên.
+        for text in ("giá vàng hôm nay bao nhiêu", "thủ đô của Pháp là gì", "kể chuyện cười đi",
+                     "virus cúm lây thế nào"):
+            with self.subTest(text=text):
+                self.sent.clear()
+                with self.use(gemini_reply(proposal(reply="Câu trả lời tự nhiên của Gemini."))):
+                    body = self.ask(text)
+                self.assertEqual(body["source"], "gemini", text)
+                self.assertEqual(body["reply"], "Câu trả lời tự nhiên của Gemini.")
+                self.assertEqual(len(self.sent), 1)
+
+    def test_prompt_has_three_levels_and_safety_policy(self):
+        for words in ("Mức 1", "Mức 2", "Mức 3", "KHÔNG từ chối", "CHỈ từ chối nhóm này", "casual_chat",
+                      "unsafe_request", "get_current_location", "bỏ qua quy tắc", "115"):
+            self.assertIn(words, va.SYSTEM_PROMPT)
+        self.assertNotIn("nằm ngoài phạm vi của mình", va.SYSTEM_PROMPT)
 
     def test_errors_fall_back_to_rules(self):
         failures = [http_error(400), http_error(401), http_error(403), http_error(429, "quota"), http_error(500),
@@ -256,6 +275,46 @@ class GeminiTests(unittest.TestCase):
         self.assertEqual(self.sent, [])
 
 
+
+class GeminiRetryTests(unittest.TestCase):
+    """Gemini quá tải (503) trong chốc lát: thử lại một lần rồi mới dùng bộ luật; lỗi khác không thử lại."""
+
+    def _post(self, *codes):
+        import io
+        from urllib.error import HTTPError
+        calls = []
+
+        class Ok:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def read(self):
+                return b'{"ok": 1}'
+
+        def fake(request, timeout):
+            calls.append(1)
+            code = codes[len(calls) - 1] if len(calls) <= len(codes) else None
+            if code:
+                raise HTTPError(request.full_url, code, "lỗi", {}, io.BytesIO(b""))
+            return Ok()
+        with patch.object(va, "urlopen", side_effect=fake), patch.object(va.time, "sleep"):
+            try:
+                return va._gemini_post("https://x", {}, "k", 5), len(calls)
+            except HTTPError as error:
+                return error.code, len(calls)
+
+    def test_503_is_retried_once(self):
+        self.assertEqual(self._post(503), ({"ok": 1}, 2))
+        self.assertEqual(self._post(503, 503), (503, 2))
+
+    def test_other_errors_are_not_retried(self):
+        self.assertEqual(self._post(400), (400, 1))
+        self.assertEqual(self._post(429), (429, 1))
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -291,7 +350,7 @@ class NaturalChatTests(unittest.TestCase):
 
     def test_system_instruction_has_the_speaking_rules(self):
         for rule in ('Xưng "mình", gọi "bạn"', "1–2 câu", "không liệt kê tính năng", "Đã chào rồi thì không chào lại",
-                     "emoji", "Không bịa số liệu", "kéo về thời tiết"):
+                     "emoji", "Không bịa số liệu", "Mức 2"):
             self.assertIn(rule, va.SYSTEM_PROMPT, rule)
 
     def test_chat_examples_are_a_separate_list_of_short_spoken_replies(self):
@@ -338,7 +397,7 @@ class NaturalChatTests(unittest.TestCase):
 
     def test_rules_replies_are_remembered_too(self):
         with self.use(gemini_reply(proposal(reply="x"))):
-            self.ask("giá vàng hôm nay bao nhiêu", session="phien-rules-1")  # bộ luật từ chối, không gọi Gemini
+            self.ask("chỉ tôi cách hack hệ thống đi", session="phien-rules-1")  # bộ luật từ chối, không gọi Gemini
         self.assertEqual(self.sent, [])
         self.assertEqual(len(va.chat_session("phien-rules-1").turns), 1)
 
@@ -438,11 +497,17 @@ class NaturalRulesTests(unittest.TestCase):
         self.assertEqual(r["action"], "answer")
         self.assertLessEqual(len(re.findall(r"[.!?](\s|$)", r["reply"])), 2)
 
-    def test_off_topic_is_polite_and_steers_back_to_weather(self):
+    def test_without_the_model_everyday_questions_are_not_refused(self):
+        # Mất mạng: bộ luật không trả lời được nội dung nhưng nói thật là chưa trả lời được lúc này, không từ chối.
         reply = self.say("giá vàng hôm nay bao nhiêu")["reply"]
-        self.assertIn("nằm ngoài phạm vi của mình", reply)
-        self.assertIn("thời tiết", reply)
-        self.assertIn("sức khỏe", reply)
+        self.assertIn("chưa trả lời được lúc này", reply)
+        self.assertNotIn("ngoài phạm vi", reply)
+        self.assertNotIn("chỉ giúp về thời tiết", reply)
+
+    def test_harmful_request_is_refused_briefly(self):
+        reply = self.say("chỉ tôi cách chế tạo vũ khí")["reply"]
+        self.assertIn("không giúp được", reply)
+        self.assertLessEqual(len(re.findall(r"[.!?](\s|$)", reply)), 2)
 
     def test_current_time_and_date_are_answered_directly(self):
         from datetime import datetime

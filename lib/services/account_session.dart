@@ -83,6 +83,7 @@ class AccountSession extends ChangeNotifier {
           'must_change_password': u.mustChangePassword,
           'telegram_chat_id': u.telegramChatId,
           'telegram_name': u.telegramName,
+          'avatar_version': u.avatarVersion,
         }),
       );
     } catch (_) {}
@@ -97,6 +98,16 @@ class AccountSession extends ChangeNotifier {
       notifyListeners();
     } on ApiException catch (error) {
       if (error.statusCode == 401) await clear();
+    } catch (_) {}
+  }
+
+  /// Tài khoản vừa đổi trên máy chủ (ví dụ đổi ảnh đại diện).
+  Future<void> updateUser(AccountUser user) async {
+    if (!signedIn) return;
+    _user = user;
+    notifyListeners();
+    try {
+      await _saveUserCache(await SharedPreferences.getInstance(), user);
     } catch (_) {}
   }
 

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:record/record.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _LiveMicTurn {
   final result = Completer<String?>();
@@ -47,6 +48,10 @@ Future<void> _connect(
       return;
     }
     turn.socket = socket;
+    // Mạng 4G đổi trạm/mất sóng làm kết nối chết mà không báo đóng: không có
+    // ping thì lượt nghe câu gọi chờ mãi, câu gọi chỉ chạy được lần đầu. Ping
+    // 5 giây/lần, không có hồi âm thì đóng kết nối (onDone) để nghe lại.
+    socket.pingInterval = const Duration(seconds: 5);
     socket.listen(
       (message) {
         if (turn.result.isCompleted || message is! String) return;
@@ -89,6 +94,27 @@ Future<void> _connect(
   }
 }
 
+const _wakeMicAskedKey = 'wake_mic_asked';
+
+/// Lượt nghe câu gọi gần nhất hỏng vì chưa có quyền micro.
+bool wakeMicDenied = false;
+
+/// Câu gọi trợ lý chạy ngầm nên chỉ tự hỏi quyền micro một lần. Hộp xin quyền
+/// làm app tạm ẩn rồi hiện lại; nếu lần hiện lại nào cũng hỏi tiếp thì người
+/// đã từ chối bị kẹt trong vòng lặp xin quyền và tải lại dữ liệu.
+Future<bool> _wakeMicAllowed(AudioRecorder recorder) async {
+  final prefs = await SharedPreferences.getInstance();
+  final ask = !(prefs.getBool(_wakeMicAskedKey) ?? false);
+  if (ask) await prefs.setBool(_wakeMicAskedKey, true);
+  return recorder.hasPermission(request: ask);
+}
+
+/// Người dùng tự bấm "Thử lại" hoặc bật câu gọi: được hỏi quyền thêm một lần.
+Future<void> allowWakeMicPrompt() async {
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.remove(_wakeMicAskedKey);
+}
+
 Future<String?> streamAndTranscribe({
   required String sttUrl,
   required void Function(String text) onPartial,
@@ -108,7 +134,11 @@ Future<String?> streamAndTranscribe({
   }
 
   try {
-    if (!await recorder.hasPermission()) return null;
+    final allowed = wakePhraseMatches != null
+        ? await _wakeMicAllowed(recorder)
+        : await recorder.hasPermission();
+    wakeMicDenied = wakePhraseMatches != null && !allowed;
+    if (!allowed) return null;
     if (turn.result.isCompleted) return '';
     unawaited(
       _connect(turn, sttUrl, onPartial, () {

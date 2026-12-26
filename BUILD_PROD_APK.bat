@@ -3,9 +3,9 @@ cd /d "%~dp0"
 echo === Build APK Android goi thang Backend 24/24 (tu bat ky dau qua 4G/5G/Wi-Fi) ===
 set "API_URL=%~1"
 if "%API_URL%"=="" (
-  set /p API_URL=Nhap URL Backend 24/24 [mac dinh https://epiphloedal-lovably-charise.ngrok-free.dev]: 
+  set /p API_URL=Nhap URL Backend 24/24 [mac dinh https://heatwatch.tail74c864.ts.net]: 
 )
-if "%API_URL%"=="" set "API_URL=https://epiphloedal-lovably-charise.ngrok-free.dev"
+if "%API_URL%"=="" set "API_URL=https://heatwatch.tail74c864.ts.net"
 
 set "DRV="
 if exist Z:\pubspec.yaml set "DRV=Z:"

@@ -1,8 +1,11 @@
-/* One-shot, opt-in geolocation. Only a session invitation flag is stored;
+/* Opt-in geolocation: listens for a few seconds until GPS settles, keeps the
+   most accurate fix, then stops. Only a session invitation flag is stored;
    coordinates remain in memory, with no reverse geocoding or HTTP calls. */
 "use strict";
 window.HeatWatchLocation = (() => {
-  let initialized = false, current = null, pending = null;
+  // Tọa độ đầu tiên thường tính từ Wi-Fi/trạm sóng, lệch hàng trăm mét.
+  const GOOD_ACCURACY = 15, REFINE_MS = 12000, FRESH_MS = 60000;
+  let initialized = false, current = null, locatedAt = 0, pending = null;
   let map = null, layers = null, onLocate = () => {}, mapButton = null;
   const $ = (id) => document.getElementById(id);
   function closeInvitation() {
@@ -27,6 +30,14 @@ window.HeatWatchLocation = (() => {
     }
   }
   function getPosition() { return current ? { ...current } : null; }
+  // Vị trí vừa lấy trong 1 phút; cũ hơn thì trả null để nơi gọi định vị lại.
+  function getFreshPosition() { return current && Date.now() - locatedAt < FRESH_MS ? getPosition() : null; }
+  function accuracyText(accuracy) {
+    const range = accuracy >= 1000 ? `${(accuracy / 1000).toFixed(1).replace(".", ",")} km` : `${Math.round(accuracy)} m`;
+    if (accuracy >= 1000) return `Vị trí chỉ gần đúng, có thể lệch tới ${range}. Trên điện thoại, bật "Vị trí chính xác" cho trình duyệt trong cài đặt quyền rồi bấm Định vị tôi.`;
+    if (accuracy > 100) return `Vị trí còn lệch tới khoảng ${range} vì GPS yếu. Bật GPS, ra chỗ thoáng rồi bấm Định vị tôi.`;
+    return `Vị trí của bạn · Độ chính xác khoảng ${range}.`;
+  }
   function requestPosition({ focusMap = true } = {}) {
     if (pending) return pending.promise;
     if (!map) { message("Chưa tải được bản đồ. Bạn vẫn có thể nhập điểm đi thủ công.", "error"); return Promise.resolve(null); }
@@ -34,17 +45,19 @@ window.HeatWatchLocation = (() => {
       message("Trình duyệt cần HTTPS hoặc localhost để định vị. Bạn vẫn xem bản đồ và nhập điểm đi thủ công được.", "error");
       return Promise.resolve(null);
     }
-    if (!navigator.geolocation?.getCurrentPosition) {
+    if (!navigator.geolocation?.watchPosition) {
       message("Trình duyệt chưa hỗ trợ định vị. Bạn vẫn xem bản đồ và nhập điểm đi thủ công được.", "error");
       return Promise.resolve(null);
     }
     let resolve;
-    const attempt = { promise: new Promise(done => { resolve = done; }), timer: null };
+    const attempt = { promise: new Promise(done => { resolve = done; }), timer: null, refine: null, watch: null, best: null };
     pending = attempt;
     busy(true);
     message("Đang lấy vị trí. Nếu trình duyệt hỏi, hãy chọn cho phép; bạn vẫn có thể chọn Để sau.");
     function finish(value) {
       clearTimeout(attempt.timer);
+      clearTimeout(attempt.refine);
+      if (attempt.watch !== null) navigator.geolocation.clearWatch(attempt.watch);
       if (pending === attempt) pending = null;
       busy(false);
       resolve(value);
@@ -52,6 +65,7 @@ window.HeatWatchLocation = (() => {
     attempt.cancel = () => { if (pending === attempt) finish(null); };
     function fail(error) {
       if (pending !== attempt) return;
+      if (attempt.best) { show(attempt.best); return; } // Đã có tọa độ dùng được.
       const errors = {
         1: "Bạn chưa cho phép định vị. Kiểm tra quyền vị trí của trang trong trình duyệt và quyền vị trí của trình duyệt trong cài đặt thiết bị, rồi bấm Định vị tôi. Bạn vẫn có thể nhập điểm đi thủ công.",
         2: "Thiết bị chưa xác định được vị trí. Kiểm tra quyền vị trí và bật dịch vụ Vị trí trong cài đặt thiết bị, rồi bấm Định vị tôi. Bạn vẫn có thể nhập điểm đi thủ công.",
@@ -61,34 +75,47 @@ window.HeatWatchLocation = (() => {
       finish(null);
     }
     // Also bound the wait for a browser permission prompt left unanswered.
-    attempt.timer = setTimeout(() => fail({ code: 3 }), 22000);
+    attempt.timer = setTimeout(() => fail({ code: 3 }), 35000);
+    function show(fix) {
+      current = fix;
+      locatedAt = Date.now();
+      const { latitude, longitude, accuracy } = fix;
+      const point = [latitude, longitude];
+      const radius = accuracy;
+      layers.clearLayers();
+      const circle = L.circle(point, { radius, color: "#3b8ade", weight: 1, fillColor: "#4195ee", fillOpacity: .12, pane: "userLocationAccuracy", className: "user-location-accuracy", interactive: false }).addTo(layers);
+      const marker = L.circleMarker(point, { radius: 8, color: "white", weight: 3, fillColor: "#2f80ed", fillOpacity: 1, pane: "userLocationDot", className: "user-location-dot" }).addTo(layers);
+      const popup = document.createElement("div");
+      popup.className = "user-location-popup";
+      const title = document.createElement("strong"); title.textContent = "Vị trí của bạn";
+      const detail = document.createElement("div"); detail.textContent = `Độ chính xác khoảng ${Math.round(accuracy)} m · ${new Intl.DateTimeFormat("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(current.timestamp))}`;
+      popup.append(title, detail);
+      marker.bindTooltip("Vị trí của bạn", { permanent: true, direction: "top", offset: [0, -10], className: "user-location-tooltip" }).bindPopup(popup);
+      onLocate(getPosition()); // Prevent the first station poll from overriding this view.
+      if (radius > 0) map.fitBounds(circle.getBounds(), { padding: [40, 40], maxZoom: 16, animate: false });
+      else map.setView(point, 16, { animate: false });
+      closeInvitation();
+      message(accuracyText(accuracy), accuracy > 100 ? "error" : "located");
+      if (focusMap) $("station-map").scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "center" });
+      finish(getPosition());
+    }
+    function receive(position) {
+      if (pending !== attempt) return; // Ignore a late result after Để sau/timeout.
+      const { latitude, longitude, accuracy } = position.coords || {};
+      if (![latitude, longitude, accuracy].every(value => typeof value === "number" && Number.isFinite(value)) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180 || accuracy < 0) {
+        fail({ code: 2 }); return;
+      }
+      if (!attempt.best || accuracy <= attempt.best.accuracy) {
+        attempt.best = { latitude, longitude, accuracy, timestamp: Number.isFinite(position.timestamp) ? position.timestamp : Date.now() };
+      }
+      if (accuracy <= GOOD_ACCURACY) { show(attempt.best); return; }
+      message(`Đang chờ GPS chính xác hơn (hiện lệch khoảng ${Math.round(attempt.best.accuracy)} m)…`);
+      attempt.refine ??= setTimeout(() => { if (pending === attempt) show(attempt.best); }, REFINE_MS);
+    }
     try {
-      navigator.geolocation.getCurrentPosition((position) => {
-        if (pending !== attempt) return; // Ignore a late result after Để sau/timeout.
-        const { latitude, longitude, accuracy } = position.coords || {};
-        if (![latitude, longitude, accuracy].every(value => typeof value === "number" && Number.isFinite(value)) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180 || accuracy < 0) {
-          fail({ code: 2 }); return;
-        }
-        current = { latitude, longitude, accuracy, timestamp: Number.isFinite(position.timestamp) ? position.timestamp : Date.now() };
-        const point = [latitude, longitude];
-        const radius = accuracy;
-        layers.clearLayers();
-        const circle = L.circle(point, { radius, color: "#3b8ade", weight: 1, fillColor: "#4195ee", fillOpacity: .12, pane: "userLocationAccuracy", className: "user-location-accuracy", interactive: false }).addTo(layers);
-        const marker = L.circleMarker(point, { radius: 8, color: "white", weight: 3, fillColor: "#2f80ed", fillOpacity: 1, pane: "userLocationDot", className: "user-location-dot" }).addTo(layers);
-        const popup = document.createElement("div");
-        popup.className = "user-location-popup";
-        const title = document.createElement("strong"); title.textContent = "Vị trí của bạn";
-        const detail = document.createElement("div"); detail.textContent = `Độ chính xác khoảng ${Math.round(accuracy)} m · ${new Intl.DateTimeFormat("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(current.timestamp))}`;
-        popup.append(title, detail);
-        marker.bindTooltip("Vị trí của bạn", { permanent: true, direction: "top", offset: [0, -10], className: "user-location-tooltip" }).bindPopup(popup);
-        onLocate(getPosition()); // Prevent the first station poll from overriding this view.
-        if (radius > 0) map.fitBounds(circle.getBounds(), { padding: [40, 40], maxZoom: 16, animate: false });
-        else map.setView(point, 16, { animate: false });
-        closeInvitation();
-        message(`Vị trí của bạn · Độ chính xác khoảng ${Math.round(accuracy)} m.`, "located");
-        if (focusMap) $("station-map").scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "center" });
-        finish(getPosition());
-      }, fail, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+      const watch = navigator.geolocation.watchPosition(receive, fail, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+      if (pending === attempt) attempt.watch = watch;
+      else navigator.geolocation.clearWatch(watch);
     } catch (_) { fail({ code: 2 }); }
     return attempt.promise;
   }
@@ -131,5 +158,5 @@ window.HeatWatchLocation = (() => {
       });
     }, 250);
   }
-  return { init, getPosition, requestPosition };
+  return { init, getPosition, getFreshPosition, requestPosition };
 })();

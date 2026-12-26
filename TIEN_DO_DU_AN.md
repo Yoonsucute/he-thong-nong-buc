@@ -1,17 +1,72 @@
 # Tiến độ dự án HeatWatch
 
-Cập nhật: 17/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md) (báo cáo cũ 05/12 đã lưu trữ ở [docs_archive/BAO_CAO_TINH_TRANG.md](docs_archive/BAO_CAO_TINH_TRANG.md)). Dựa trên mã nguồn hiện tại và cấu hình `backend/.env` trên máy phát triển.
+Cập nhật: 26/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md) (báo cáo cũ 05/12 đã lưu trữ ở [docs_archive/BAO_CAO_TINH_TRANG.md](docs_archive/BAO_CAO_TINH_TRANG.md)). Dựa trên mã nguồn hiện tại và cấu hình `backend/.env` trên máy phát triển.
 
 ## ✅ Đã làm được
+
+### Video demo nộp trường (kiểm tra 19–20/12/2026)
+Yêu cầu: tên `STT_Họ Và Tên_Lớp_Video Demo.mp4`, khoảng 5 phút trình diễn sản phẩm. Bản hiện có `bao_ve_do_an/HeatWatch_Demo_Bao_Ve.mp4` (dựng bằng `tool/make_demo_video.py`) **chưa đạt**; chi tiết trong [bao_ve_do_an/video_demo/KET_QUA_KIEM_TRA_VIDEO.md](bao_ve_do_an/video_demo/KET_QUA_KIEM_TRA_VIDEO.md):
+- [x] Kiểm tra theo 11 use case, phụ đề và giọng đọc (20/12). Video thật dài 1:50 (đầu file ghi sai nên có công cụ đọc ra 1:27); mới có rõ UC-04 trên web và một phần UC-10; SRT thiếu 2 cảnh admin, lệch tới khoảng 23 giây; phụ đề không trùng lời đọc.
+- [x] Bộ kịch bản mới khoảng 5 phút, đủ 11 use case: `bao_ve_do_an/video_demo/` (kịch bản, SRT, lời đọc, băng giọng đọc), tạo bằng `bao_ve_do_an/cong_cu/tao_kich_ban_video_demo.py` (phụ đề = lời đọc, mốc giờ đo từ giọng đọc thật).
+- [x] Hoàn thiện bộ kịch bản (20/12): 13 cảnh, 63 câu phụ đề, tổng 4:58; phụ đề tối đa 2 dòng × 45 ký tự; tách chữ hiển thị và chữ đọc, phiên âm từ viết tắt (D22CNTT03, ESP32_01, LSTM, MQTT, GPS, CSV…; bảng ở đầu `KICH_BAN_VIDEO_DEMO.md`); lời đọc chỉ dùng số đo thật đã lưu của ESP32_01 (43.450 số đo, 29/10–18/12/2026), không nói số đo trực tiếp, không khẳng định dự báo LSTM đúng trên trạm thật; ghi chú quay: tắt loa ở cảnh trợ lý, đặt lại `ALERT_HEAT_INDEX=41` sau cảnh cảnh báo; tên file nộp `<STT>_Lê Đức Tiến_D22CNTT03_Video Demo.mp4` (SRT cùng tên gốc). Tham khảo hạn chế: `video_demo/du_bao_tram_that.png`/`.json`.
+- [x] Kiểm thử tự động bằng `bao_ve_do_an/cong_cu/kiem_tra_video_demo.py` (SRT, khớp phụ đề–lời đọc–kịch bản, thời lượng, 13 cảnh × 11 UC, âm thanh, nhận diện giọng Vosk, đồng bộ tài liệu): 34/34 PASS sau 5 vòng (20/12). Tiêu chí nhận diện đã đổi 2 lần vì Vosk bản nhỏ nghe sai cả tiếng Việt thường; lý do ghi trong KET_QUA mục 4.
+- [ ] Nghe tay 14 câu có phiên âm từ viết tắt (cue 1, 4, 6, 8, 9, 10, 11, 16, 19, 39, 42, 44, 56, 62): Vosk không kiểm được phát âm chữ cái tiếng Anh.
+- [ ] Quay lại theo kịch bản mới (trạm thật, điện thoại, Telegram, /admin) rồi ghép với băng giọng đọc và SRT.
+- [ ] Màn hình app trong video cũ (1:10–1:38) chỉ có màn trắng/vòng xoay đang tải.
+- [ ] Số liệu trong video là thời tiết Open-Meteo do `tool/seed_demo_12h.py` nạp vào MySQL dưới tên ESP32_01 và 8 trạm phụ (ghi cứng `gps_valid=1`, 14 vệ tinh), nhưng lời đọc nói "số đo trực tiếp từ trạm ESP32_01", "9/9 trạm đang kết nối", "GPS 14 vệ tinh". Trạm thật ngừng gửi từ 17/12. Cần quay lại với trạm thật, hoặc ghi rõ trong video là dữ liệu Open-Meteo nạp để minh họa.
+- [ ] Dữ liệu nạp vẫn còn trong MySQL (`tool/.demo_seed_marker.json`, id > 209279): người dùng quyết định chạy `python tool/seed_demo_12h.py --rollback`. Lưu ý script đã xóa số đo cũ của 9 trạm trong 12 giờ đó trước khi nạp; rollback không khôi phục được phần này.
+- [ ] Đổi tên file theo mẫu, ví dụ `<STT>_Lê Đức Tiến_D22CNTT03_Video Demo.mp4`: cần số thứ tự (STT) trong danh sách lớp.
+
+### Định vị chính xác, bắt buộc cập nhật, ảnh đại diện, mã xác minh email (25/12/2026, chưa commit)
+- [x] Vị trí điện thoại bị lệch: app và web lấy tọa độ đầu tiên (Wi-Fi/trạm sóng) rồi dừng. Nay nghe thêm tối đa 12–15 giây, lấy tọa độ sai số nhỏ nhất (≤ 15 m thì trả ngay); Android xin đổi quyền "gần đúng" sang "chính xác"; vị trí quá 1 phút thì định vị lại khi tìm đường/xem thời tiết; báo rõ khi GPS yếu.
+- [x] Bỏ nút "Kiểm tra cập nhật online". Mở app có bản mới thì chỉ hiện màn hình cập nhật, không bỏ qua được (`UpdateGate` trong `lib/widgets/update_dialog.dart`); mất mạng thì vẫn vào app; đang dẫn đường thì chưa chặn.
+- [x] Ảnh đại diện: chọn trong máy, chụp hoặc xóa ở thẻ Tài khoản (`/api/account/avatar`, bảng `user_avatars` tự tạo khi khởi động Flask; ảnh chỉ trả cho chính chủ).
+- [x] Xác minh email bằng mã 6 số (`/api/account/email-code`, `/api/account/verify-email-code`): hiệu lực 10 phút, sai 5 lần thì hủy, gửi lại sau 30 giây, tối đa 10 mã/giờ. Đăng nhập Gmail gửi thư đã thử đạt.
+- [x] Telegram đã liên kết có dấu tích xanh như email.
+- [x] Khởi động lại Flask (25/12 23:49, bằng `CHAY_SERVER.bat`, tự bật MySQL đạt): API ảnh đại diện và mã xác minh đã có.
+- [x] **Build APK b12** (26/12): `build/app/outputs/flutter-apk/app-release.apk`, 122 MB, `1.0.6+12`. Đã khôi phục Android SDK từ Thùng rác; mở thử trên Android 16 giả lập: vào màn đăng nhập, gọi được máy chủ qua ngrok, không văng.
+- [ ] **b12 ký bằng khóa mới** (`~/.android/debug.keystore` tạo 25/12; không tìm thấy khóa cũ của b11): điện thoại đang có b11 phải gỡ app cũ rồi cài b12, không cập nhật đè được. Sao lưu tệp khóa này ra nơi khác, mất nữa thì lại phải gỡ cài lại.
+- [ ] `BUILD_APK.bat` lỗi "parent is null" (dự án nằm ngay gốc ổ ảo). Cách build được: `subst X:` vào thư mục cha, vào `X:\he_thong_nong_buc\android`, chạy `.\gradlew.bat assembleRelease -Pdart-defines=<base64 của API_BASE_URL=...>`; số bản lấy từ `android/local.properties`.
+- [ ] Test Flutter trên Chrome (`test/location_web.dart`) chưa chạy được: test rỗng cũng báo "Connection closed before test suite loaded", lỗi ở bộ công cụ Flutter với Chrome 160, không phải ở code định vị.
+- [x] Phát hành b12 lên máy chủ (26/12), không bật cờ bắt buộc vì b11 không cài đè được; ghi chú cập nhật đã hướng dẫn gỡ app cũ. Từ b12 trở đi mới bắt buộc cập nhật.
+- [x] **Thử b12 trong app thật trên Android 16 giả lập** (26/12, máy chủ và MySQL tạm): định vị (quyền gần đúng → chính xác, GPS lệch 80 m → 6 m), ảnh đại diện (chọn, còn sau khi mở lại, xóa), mã email (sai, mã cũ, gửi lại sau 30 giây, đúng), tích Telegram, màn bắt buộc cập nhật và cài đè đều đạt.
+- [x] Sửa 2 lỗi thấy khi thử, có test: từ chối micro làm app lặp xin quyền và tải lại dữ liệu mỗi 2 giây (`live_mic_native.dart`, `wake_word_service.dart`); tải bản cập nhật bị ngắt thì hỏng, nay tự nối lại phần còn thiếu (`app_updater_io.dart`).
+- [x] Phát hành **b13** (26/12), cài đè được b12. Test: app 303, máy chủ đạt hết.
+- [x] Nút **Đăng ký bằng Google** ở trang đăng ký, câu báo lỗi Google dễ hiểu (26/12); test app 307 đạt.
+- [x] Phát hành **b14** (26/12): cài đè được b13 trên Android giả lập, có nút Đăng ký bằng Google. Chưa thử đăng nhập Google trên điện thoại thật.
+- [x] (26/12) Sửa lỗi app không vào được máy chủ: ngrok miễn phí hết băng thông tháng (ERR_NGROK_725). Chuyển link công khai sang **Tailscale Funnel** (gói miễn phí) `https://heatwatch.tail74c864.ts.net`; đổi trong app, web tĩnh, các tệp .bat; app bỏ link ngrok đã lưu; phát hành **b15**. Thử qua lối công khai: web, admin, API, trợ lý, WebSocket giọng nói, tải APK; cài đè b14 trên Android giả lập và gọi được máy chủ. Test: 309 app, 460 backend.
+- [x] (26/12) **b16: hai đường vào máy chủ** (`lib/services/server_routes.dart`): Tailscale chính, ngrok dự phòng; đường đang dùng bị đứt, treo hoặc bị ngrok chặn thì app tự chuyển, 5 phút thử về đường chính một lần. Yêu cầu gửi dữ liệu (đăng ký, gửi mã) không tự gửi lại khi chưa chắc máy chủ đã nhận. 323 test app đạt; đã ngắt từng đường trên Android giả lập (hai đường giả qua `ROUTE_MAIN`/`ROUTE_BACKUP`). Ngrok thật đang khóa (ERR_NGROK_725) nên chưa thử chuyển sang ngrok thật.
+- [ ] Khởi động lại Flask để máy chủ trả link tải APK qua Tailscale cho máy còn vào qua ngrok (`download_url` trong `backend/app_updates.py`).
+- [x] Thử app bản web trên Chrome (26/12, máy chủ thử): đăng nhập, xác minh email, Thời tiết, Bản đồ, Cảnh báo, Cài đặt, trợ lý gõ chữ đều chạy. Sửa: bản web không build được do gói Vosk (`tool/va_vosk_web.ps1`), số phiên bản web sai, công tắc câu gọi hiện "tắt" lúc chờ GPS. Test app 308 đạt.
+- [x] **Bản web không cần đăng nhập** (26/12, người dùng quyết định): mở là vào thẳng, không tự hỏi Telegram, ẩn nút Google (thư viện web không trả `idToken`). Đăng nhập email trong Cài đặt chỉ để nhận Telegram. App Android vẫn phải đăng nhập.
+- [ ] `test/location_web.dart` chưa chạy được trên Chrome 160 (công cụ Flutter báo "Connection closed before test suite loaded").
+- [ ] Thử trên điện thoại thật: định vị ngoài trời, chụp ảnh, nhận thư mã qua Gmail thật.
 
 ### Điện thoại ở xa không vào được máy chủ (17/12/2026)
 - [x] Nguyên nhân: APK b7 chỉ có địa chỉ Wi-Fi nhà `192.168.1.24`, không có link ngrok dự phòng; Cài đặt không có nút đổi máy chủ (`onOpenServerSettings` truyền vào nhưng không dùng).
 - [x] Cài đặt › Hệ thống & Phiên bản có dòng **Kết nối máy chủ** (hiện địa chỉ đang dùng, bấm để đổi); có test.
+- [x] Bỏ lại dòng Kết nối máy chủ theo ý người dùng (app luôn dùng ngrok); phát hành b10.
 - [x] Bản phát hành (b9) luôn vào máy chủ qua link ngrok, không thử Wi-Fi nhà; địa chỉ cũ đã lưu mà không vào được thì bỏ qua; thông báo nền cũng bỏ địa chỉ mạng nhà. `BUILD_APK.bat` chỉ dùng link ngrok.
 - [x] Tải số liệu lỗi giữa chừng thì app tự dò lại máy chủ.
 - [x] Flask tự bật ngrok chạy ngầm khi khởi động (`backend/ngrok_tunnel.py`, tắt bằng `NGROK_AUTOSTART=0`); `CHAY_SERVER.bat` không mở cửa sổ ngrok riêng nữa.
-- [ ] Cài APK mới (b9) lên điện thoại: ở xa thì tải qua link ngrok `/api/app/download`, hoặc về nhà dùng nút Kiểm tra cập nhật.
-- [ ] Trạm ESP32_01 ngừng gửi số liệu từ 07:04 ngày 17/12 (broker MQTT không có tin): kiểm tra nguồn/4G của trạm.
+- [x] (26/12) Cài b16 lên điện thoại: người dùng xác nhận đã vào được máy chủ từ xa. Máy khác còn b12–b14 tải tay ở https://heatwatch.tail74c864.ts.net/api/app/download (b11 trở xuống phải gỡ trước).
+- [x] Trạm ESP32_01 từng ngừng gửi số liệu từ 07:04 ngày 17/12; 25/12 lúc 22:13 đã thấy trực tuyến và gửi số đo lại (GPS chưa bắt được vệ tinh).
+- [x] (25/12) Bật máy chủ cho điện thoại ở xa: Flask + ngrok + MySQL Laragon 3307; web và trang đăng nhập `/admin` mở được qua link ngrok. `CHAY_SERVER.bat` nay tự bật MySQL Laragon (cổng 3307) nếu chưa chạy, chờ sẵn sàng rồi mới bật Flask; không bật được thì báo lỗi và dừng.
+- [x] Flask và ngrok tắt lúc 21:52 ngày 17/12 (điện thoại rơi về bộ luật): đã bật lại bằng tiến trình độc lập.
+- [x] Trợ lý: "Alo", "Ê trợ lý", "Bạn có đó không?" là lời gọi, không còn hỏi "tìm đường đến Alo"; chuyện phiếm ("Bạn ăn cơm chưa?") bộ luật có câu đáp sẵn khi Gemini lỗi mạng, gọi Gemini thử lại một lần khi mạng chập chờn. Có test, câu mẫu, ghi trong NGHIEP_VU_TRO_LY.md.
+
+### Trợ lý trả lời câu đời thường, chỉ từ chối câu gây hại (17/12/2026)
+- [x] Nguyên nhân bot chặn cứng: `backend/voice_assistant.py` có danh sách `_OFF_TOPIC` (kiến thức chung, kể chuyện, nấu ăn…) chặn câu **trước khi gọi Gemini** (`_interpret`, chỗ gọi `_off_topic`); lời dặn `SYSTEM_PROMPT` bảo Gemini từ chối mọi câu ngoài thời tiết; câu mẫu `assistant_examples.py` dạy câu "nằm ngoài phạm vi"/"Mình chưa hiểu câu này, mình chỉ giúp về thời tiết…"; bộ luật đoán nhầm câu hỏi là tên nơi ("virus cúm lây thế nào") nên hỏi lại mà không gửi Gemini; Gemini báo 503 (quá tải) là dùng bộ luật ngay.
+- [x] Sửa: chỉ chặn trước nhóm gây hại (`_harmful`: hack, lừa đảo, vượt bảo mật, vũ khí, chất cấm; tự hại thì động viên, khuyên gọi 115; câu hỏi phòng tránh không bị chặn); lời dặn 3 mức + ý định (get_weather, find_cool_route, get_current_location, open_alerts, casual_chat, unsafe_request) + chính sách an toàn; câu mẫu hội thoại mới (đói, đi chơi, kể chuyện vui, nóng mệt, hack); câu dạng câu hỏi luôn tới Gemini; Gemini 500/503 thì gửi lại một lần; bộ luật dự phòng thêm câu đói/khát/mệt vì nóng/đồ uống giải nhiệt và nói "chưa trả lời được lúc này" thay vì từ chối; soát số đo bịa chỉ khi câu nói về thời tiết; sửa chữ "thối tiết" Gemini gõ nhầm.
+- [x] Test: backend 450/450 (thêm `HeatWatchTestCases` cho TC-C01–05, TC-S01–05, TC-X01–04; `GeminiRetryTests`). Thử thật qua ngrok 23:31: 17/17 câu đúng (C và S do Gemini trả lời tự nhiên, X bị từ chối ngay ~0,2 giây). Đã khởi động lại Flask (tiến trình do Claude bật).
+- [x] Phần trợ lý nằm trên máy chủ, không cần cài lại app.
+
+### Câu gọi "Xin chào trợ lý" chỉ nhận lần đầu (17/12/2026)
+- [x] Nguyên nhân: lượt nghe câu gọi trên Android gửi micro qua WebSocket tới máy chủ mà không có ping hay giới hạn giờ; mạng 4G đổi trạm làm kết nối chết không báo đóng → vòng nghe chờ mãi, `start()` thấy "đang chạy" nên không nghe lại. Thêm: hết phiên nghe bị tính là lỗi, chờ lâu dần tới 60 giây; app chỉ nhận câu bắt đầu đúng "xin chào trợ lý"; ở chỗ ồn máy chủ đợi tới 20 giây.
+- [x] `lib/services/wake_word_service.dart`: bộ nghe dùng chung cho cả app, theo vòng đời app (ẩn thì dừng, mở lại thì nghe), hai chế độ chờ câu gọi / nghe lệnh, nghe lại sau 400 ms, bỏ câu gọi lặp trong 1,5 giây. Vòng nghe: ping WebSocket 5 giây, lượt treo quá 2 phút thì nghe lại, hết phiên dài không tính lỗi, nghỉ khi lỗi 2/5/10/15 giây.
+- [x] Máy chủ (`backend/live_transcription.py`): nhận câu gọi ở giữa câu và "Chào trợ lý", viết lại thành "Xin chào trợ lý …"; ồn liên tục thì báo sau 2 giây. Đo qua ngrok: nhận ra câu gọi khoảng 0,9 giây sau khi nói xong.
+- [x] Test: backend 441/441, Flutter 292 đạt (2 bỏ qua); phát hành b11.
+- [ ] Thử thật trên điện thoại b11: gọi nhiều lần ở các tab, sau khi tắt trợ lý, sau khi khóa/mở màn hình.
 
 ### Kiểm tra toàn bộ luồng và sửa lỗi (17/12/2026)
 - [x] Chạy lại toàn bộ test: backend 432/432 đạt, Flutter 285 đạt (2 bỏ qua), `flutter analyze` sạch.
@@ -56,7 +111,8 @@ Cập nhật: 17/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF
 - [x] **Xác minh email & giữ phiên bền vững:** tự làm mới trạng thái tài khoản khi quay lại app (`AppLifecycleState.resumed`) và có nút **Kiểm tra** / **Gửi lại** trong **Cài đặt → Tài khoản**; khi email đã xác minh hiển thị dấu tích xanh **Đã xác minh**. Lưu phiên vào `FlutterSecureStorage` + `SharedPreferences` (`lib/services/account_session.dart`) để tắt app / tải lại trang không mất đăng nhập, chỉ thoát khi bấm **Đăng xuất**.
 - [x] **Chỉ giữ cảnh báo qua Telegram, dọn giao diện Cài đặt:** gỡ toàn bộ nhãn/cấu hình cảnh báo Zalo (`lib/l10n/app_strings.dart`, `backend/.env`), xóa mục **Cần hỗ trợ** và ẩn mục **Kết nối máy chủ / Địa chỉ máy chủ** khỏi người dùng (`lib/widgets/settings_panel.dart`).
 - [x] **Kiểm thử:** Backend `test_accounts.py` đạt **45/45 PASS** (gồm `EmailAuthTests`); Flutter `check_flutter.ps1 -Task test` đạt **270/270 PASS** (2 bỏ qua, 0 fail); đã build web (`check_flutter.ps1 -Task web`) và kiểm thử luồng thật từ đầu đến cuối trên Chrome (`http://localhost:8080/`).
-- [ ] **Đăng nhập Google thật:** cần điền `GOOGLE_CLIENT_ID` từ Google Cloud Console vào `backend/.env` và tích hợp `google_sign_in` SDK trong Flutter nếu muốn đăng nhập bằng tài khoản Google thật.
+- [x] (26/12) **Đăng nhập Google trên điện thoại:** hết lỗi mã 10, nhật ký máy chủ ghi `POST /api/account/google` 200 lúc 16:19.
+- [ ] Google Cloud, trang Audience: Publish app hoặc thêm Test users để người khác cũng đăng nhập Google được.
 - [ ] **Thử trên điện thoại Android thật:** máy hiện chưa kết nối thiết bị qua `adb`; cần chép `app-release.apk` sang điện thoại để thử xác minh email từ Gmail thật, thông báo nền, dẫn đường GPS thật và micro giọng nói thật.
 
 ### Trợ lý nói chuyện tự nhiên với Gemini (13/12/2026, chưa commit)
@@ -90,11 +146,12 @@ Cập nhật: 17/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF
 - [x] Bụi chưa hiệu chuẩn: `DUST_CALIBRATED=0` (mặc định) thì ghi "Bụi (ước tính) · chưa hiệu chuẩn", không xếp loại chất lượng không khí, không đưa vào khuyến nghị, không gửi cảnh báo Telegram/Zalo theo bụi.
 - [x] README ghi đúng: dữ liệu fine-tune `phu_hoa_tdm_45d.csv` là Open-Meteo + dao động mô phỏng, chỉ số MAE/R² chưa kiểm chứng trên cảm biến thật; thêm bảng "Dữ liệu thật và dữ liệu mô phỏng".
 - [x] Test: backend 299 đạt (thêm 5), Flutter 246 đạt, 2 bỏ qua (thêm 4); `flutter analyze` sạch.
-- [ ] Khởi động lại Flask để chạy code mới; mở web bằng Ctrl+F5 (tệp tĩnh đã lên `ui-v31`).
+- [x] (25/12) Khởi động lại Flask để chạy code mới; mở web bằng Ctrl+F5 (tệp tĩnh đã lên `ui-v31`).
 - [ ] Build lại APK để điện thoại có nhãn trạm mô phỏng và bụi chưa hiệu chuẩn.
 - [x] Giai đoạn 2: `backend/ml/real_data.py` đếm chuỗi giờ liên tục (giống cách gom giờ của dự báo, không nội suy); `backend/ml/evaluate_real_station.py` chấm LSTM trên số đo thật so với persistence, chưa đủ 17 giờ liên tục thì chỉ báo "chưa đủ"; API `/api/model/real-data-status` và thẻ "Dữ liệu trạm thật" ở mục Dự báo trang admin; 16 test mới (`backend.test_real_data`).
 - [x] Tài liệu bàn giao chung `PROJECT_HANDOFF.md` (Claude + Neon kiểm tra chéo); báo cáo cũ chuyển vào `docs_archive/`; script đánh giá nạp `backend/.env` (10/12/2026).
 - [ ] Khi thẻ "Dữ liệu trạm thật" báo đủ 152 cửa sổ: chạy `python backend/ml/evaluate_real_station.py --device ESP32_01 --output backend/ml/reports/real_eval_v1.json` (và thêm `--model`/`--scaler` của v2 để so), rồi đưa kết quả thật vào README và slide.
+- [ ] **(20/12) Đo nhanh LSTM trên số đo thật ESP32_01** (`bao_ve_do_an/cong_cu/du_bao_tram_that_video.py`, không gồm dữ liệu nạp thử): 47 cửa sổ 12+5 giờ, MAE **9,54 °C**, kém cách giữ nguyên giá trị cuối (**1,91 °C**). Chỉ số nóng bức theo giờ của trạm trung bình 41,8 °C, cao nhất 48,9 °C, trong khi bộ chuẩn hóa của mô hình chỉ học khoảng 16–40 °C. Cần: kiểm tra trạm có bị nóng do vỏ/nắng chiếu không, rồi huấn luyện lại hoặc tinh chỉnh bằng số đo trạm; xem lại các câu trong báo cáo/slide nói về độ chính xác dự báo (chưa sửa báo cáo).
 - [ ] **Bật ESP32_01 chạy liên tục** (≥ 12 giờ để dự báo trạm thật, ≥ 7 ngày để đánh giá mô hình). Ngày 10/12: mới 41 giờ dữ liệu, chuỗi liên tục dài nhất 6 giờ.
 
 ### Nhóm 1 — sửa lỗi chương trình (10–11/12/2026, chưa commit)

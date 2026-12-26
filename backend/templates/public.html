@@ -15,11 +15,11 @@
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"></script>
   <link rel="stylesheet" href="{{ url_for('static', filename='user_location.css', v='ui-v16') }}">
-  <script defer src="{{ url_for('static', filename='user_location.js', v='ui-v16') }}"></script>
+  <script defer src="{{ url_for('static', filename='user_location.js', v='ui-v40') }}"></script>
   <script>window.HEATWATCH_SCALE = {{ heat_scale|tojson }};</script>
   <style>{% for level in heat_scale.levels %}.lvl-{{ level.code }}{--heat:{{ level.color }}}{% endfor %}</style>
   <link rel="stylesheet" href="{{ url_for('static', filename='heat_levels.css', v='ui-v2') }}">
-  <script defer src="{{ url_for('static', filename='weather.js', v='ui-v34') }}"></script>
+  <script defer src="{{ url_for('static', filename='weather.js', v='ui-v40') }}"></script>
   <script defer src="{{ url_for('static', filename='dashboard.js', v='ui-v40') }}"></script>
 </head>
 <body class="public-view theme-dark" data-active-tab="weather">

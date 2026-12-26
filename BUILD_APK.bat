@@ -1,6 +1,6 @@
 @echo off
 cd /d "%~dp0"
-echo === Build APK voi link ngrok co dinh ===
+echo === Build APK voi link cong khai co dinh ===
 rem Duong dan co dau nhay ' (Due'bass) lam Gradle loi, nen build qua o dia ao.
 set "DRV="
 if exist Z:\pubspec.yaml set "DRV=Z:"
@@ -10,8 +10,8 @@ cd /d %DRV%\
 echo Dung cac Gradle daemon cu de giai phong RAM...
 call android\gradlew.bat -p android --stop >nul 2>&1
 echo Dang build tai %DRV%\ ...
-echo App luon vao may chu qua link ngrok (khong dung Wi-Fi nha).
-call flutter build apk --release --dart-define=API_BASE_URL=https://epiphloedal-lovably-charise.ngrok-free.dev > "%~dp0build_apk.log" 2>&1
+echo App luon vao may chu qua link cong khai (khong dung Wi-Fi nha).
+call flutter build apk --release --dart-define=API_BASE_URL=https://heatwatch.tail74c864.ts.net > "%~dp0build_apk.log" 2>&1
 set "KQ=%errorlevel%"
 type "%~dp0build_apk.log"
 echo.

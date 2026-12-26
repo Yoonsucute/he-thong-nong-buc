@@ -1310,6 +1310,13 @@ void main() {
   testWidgets('rain_route from here without GPS says location is missing', (
     tester,
   ) async {
+    const channel = MethodChannel('heatwatch/location');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => {'status': 'services_declined'},
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     final run = await runOnDashboard(tester, [
       command(
         'rain_route',

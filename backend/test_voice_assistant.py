@@ -64,6 +64,22 @@ class RuleParserTests(unittest.TestCase):
         self.assertNotEqual(va.parse_rules("thời gian đi Huế bao lâu")["action"], "weather_at")
         self.assertNotEqual(va.parse_rules("thôi dẫn đường")["action"], "weather_at")
 
+    def test_calling_the_assistant_is_not_a_place(self):
+        # Người dùng báo 17/12: nói "Alo" thì trợ lý hỏi "tìm đường đến Alo hay xem thời tiết ở Alo?".
+        for text in ("Alo.", "alo alo", "Ê trợ lý", "trợ lý ơi", "Bạn có đó không?", "nghe rõ không"):
+            result = va.parse_rules(text)
+            self.assertEqual(result["action"], "answer", text)
+            self.assertEqual(result["awaiting"], "", text)
+            self.assertNotIn("Alo", result["reply"], text)
+        # Gọi rồi nói luôn việc cần làm thì vẫn làm việc đó.
+        self.check("Alo, tìm đường đến chợ Bến Thành", "rain_route", destination="chợ Bến Thành")
+
+    def test_small_talk_answers_without_the_model(self):
+        # Gemini lỗi mạng (17/12, 21:45) thì "Bạn ăn cơm chưa?" vẫn được đáp thân thiện, không nói "chưa hiểu".
+        for text in ("Bạn ăn cơm chưa?", "bạn có khỏe không", "bạn tên gì"):
+            reply = va.parse_rules(text)["reply"]
+            self.assertNotIn("chưa hiểu", reply, text)
+
     def test_short_question_with_a_place_asks_what_to_do(self):
         # "Đà Lạt thế nào" chưa rõ hỏi thời tiết hay muốn đi: hỏi lại, không tự đoán.
         self.check("Thủ Dầu Một thế nào", "answer", destination="Thủ Dầu Một", awaiting="intent")

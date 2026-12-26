@@ -14,6 +14,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 PUBSPEC = ROOT / "pubspec.yaml"
+PUBLIC_URL = "https://heatwatch.tail74c864.ts.net"
 DEFAULT_APK = ROOT / "build" / "app" / "outputs" / "flutter-apk" / "app-release.apk"
 
 sys.path.insert(0, str(ROOT / "backend"))
@@ -50,6 +51,8 @@ def main():
     parser.add_argument("--bump", action="store_true", help="Tự tăng số build trong pubspec.yaml (+1) trước khi build")
     parser.add_argument("--changelog", default="", help="Ghi chú nội dung cập nhật hiện trên điện thoại")
     parser.add_argument("--mandatory", action="store_true", help="Đánh dấu bắt buộc cập nhật")
+    parser.add_argument("--download-url", default=f"{PUBLIC_URL}/api/app/download",
+                        help="Link tải APK trả cho app (app cũ còn vào qua ngrok vẫn tải theo link này)")
     args = parser.parse_args()
 
     cur_ver, cur_build = read_pubspec_version()
@@ -68,6 +71,7 @@ def main():
         build=build,
         changelog=args.changelog,
         mandatory=args.mandatory,
+        download_url=args.download_url,
     )
     size_mb = meta["size_bytes"] / (1024 * 1024)
     print(f"Đã phát hành HeatWatch v{meta['version']} (build {meta['build']}) — {size_mb:.2f} MB")

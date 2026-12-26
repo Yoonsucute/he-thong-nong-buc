@@ -147,8 +147,15 @@ final class HeatWatchLocation: NSObject, CLLocationManagerDelegate, FlutterStrea
     result(value)
   }
 
+  /// false khi người dùng tắt "Vị trí chính xác" (iOS 14 trở lên).
+  private var preciseAllowed: Bool {
+    if #available(iOS 14.0, *) { return oneShot.accuracyAuthorization == .fullAccuracy }
+    return true
+  }
+
   private func fix(_ location: CLLocation) -> [String: Any] {
     [
+      "precise": preciseAllowed,
       "latitude": location.coordinate.latitude,
       "longitude": location.coordinate.longitude,
       "accuracy": max(0, location.horizontalAccuracy),

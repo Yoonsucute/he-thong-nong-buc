@@ -715,6 +715,10 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('notify-done')));
       await tester.pumpAndSettle();
       expect(subtitle(tester, 'telegram'), 'Đã liên kết Telegram · Lan');
+      expect(
+        find.byKey(const ValueKey('notify-linked-telegram')),
+        findsOneWidget,
+      );
 
       await tester.ensureVisible(find.byKey(const ValueKey('notify-test')));
       await tester.tap(find.byKey(const ValueKey('notify-test')));

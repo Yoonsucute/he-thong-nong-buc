@@ -64,6 +64,68 @@ class LiveTranscriptionTests(unittest.TestCase):
         self.assertFalse(cont)
         upstream.assert_not_called()
 
+    def test_wake_phrase_is_found_anywhere_and_rewritten_for_the_app(self):
+        # Người dùng báo 17/12: nói "Xin chào trợ lý" mà trợ lý không mở. App chỉ nhận câu BẮT ĐẦU bằng câu gọi.
+        self.assertEqual(lt.wake_text("Hôm nay trời nóng quá. Xin chào trợ lý."), "Xin chào trợ lý")
+        self.assertEqual(lt.wake_text("Chào trợ lí."), "Xin chào trợ lý")
+        self.assertEqual(lt.wake_text("Ừ, xin chào trợ lý, thời tiết ở Huế"), "Xin chào trợ lý thời tiết ở Huế")
+        self.assertIsNone(lt.wake_text("Chào bạn."))
+        self.assertIsNone(lt.wake_text("Chợ Lý Thái Tổ"))
+
+    def _wake_turn(self, frames, transcripts, *, end_after):
+        class Gate:
+            def __init__(self):
+                self.count = 0
+                self.started = False
+
+            def feed(self, frame):
+                self.count += 1
+                self.started = True
+                return frame
+
+            @property
+            def ended(self):
+                return self.count >= end_after
+
+        socket = Mock()
+        socket.recv.side_effect = lambda timeout=None: (
+            transcripts.pop(0) if transcripts else (_ for _ in ()).throw(TimeoutError()))
+        upstream = Mock(return_value=socket)
+        client = FakeClient([bytes(FRAME_BYTES)] * frames)
+        with patch.object(lt, "SpeechGate", Gate), patch.object(lt.LiveTranscript, "setup"):
+            cont = _turn(client, upstream, wake=True)
+        return cont, client.events
+
+    def test_wake_turn_sends_the_rewritten_phrase(self):
+        cont, events = self._wake_turn(5, [
+            '{"serverContent":{"inputTranscription":{"text":"Hôm nay nóng quá. Xin chào trợ lý."},'
+            '"turnComplete":true}}'], end_after=5)
+        self.assertTrue(cont)
+        self.assertEqual(events, [{"type": "final", "text": "Xin chào trợ lý"}])
+
+    def test_wake_turn_reports_early_in_constant_noise(self):
+        # Ồn liên tục (không bao giờ im lặng): có câu gọi thì báo sau WAKE_EARLY_SECONDS, không đợi hết 20 giây.
+        transcripts = ['{"serverContent":{"interimInputTranscription":{"text":"xin chào trợ lý"}}}']
+        start = time.monotonic()
+        with patch.object(lt, "WAKE_EARLY_SECONDS", 0.05):
+            class Slow(FakeClient):
+                def receive(self, timeout):
+                    time.sleep(0.01)
+                    return super().receive(timeout)
+            with patch.object(lt, "SpeechGate") as gate_cls, patch.object(lt.LiveTranscript, "setup"):
+                gate = gate_cls.return_value
+                gate.feed.side_effect = lambda frame: frame
+                gate.started = True
+                gate.ended = False
+                socket = Mock()
+                socket.recv.side_effect = lambda timeout=None: (
+                    transcripts.pop(0) if transcripts else (_ for _ in ()).throw(TimeoutError()))
+                client = Slow([bytes(FRAME_BYTES)] * 400)
+                cont = _turn(client, Mock(return_value=socket), wake=True)
+        self.assertTrue(cont)
+        self.assertLess(time.monotonic() - start, 3)
+        self.assertEqual(client.events, [{"type": "final", "text": "Xin chào trợ lý"}])
+
     def test_live_rate_limit_blocks_excess_turns_per_ip(self):
         lt._live_hits.clear()
         with patch.dict(os.environ, {"LIVE_TURNS_PER_MIN": "2"}):

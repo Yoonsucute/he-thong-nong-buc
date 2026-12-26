@@ -120,20 +120,33 @@ class WakeWordListener {
   WakeWordListener({
     required this.voice,
     required this.onWake,
-    this.gap = const Duration(milliseconds: 300),
+    this.gap = const Duration(milliseconds: 400),
+    this.maxTurn = const Duration(minutes: 2),
+    this.longTurn = const Duration(seconds: 15),
+    // Mạng 4G chập chờn làm rớt kết nối nghe: nghe lại nhanh (trước đây chờ
+    // tới 60 giây, nói câu gọi lúc đó thì trợ lý "không nhận").
     this.backoff = const [
-      Duration(seconds: 3),
+      Duration(seconds: 2),
+      Duration(seconds: 5),
       Duration(seconds: 10),
-      Duration(seconds: 30),
-      Duration(seconds: 60),
+      Duration(seconds: 15),
     ],
   });
 
   final VoiceIO voice;
   final void Function(String rest) onWake;
 
-  /// Nghỉ giữa hai lượt nghe.
+  /// Nghỉ giữa hai lượt nghe (lượt cũ đã dừng hẳn, micro rảnh).
   final Duration gap;
+
+  /// Một lượt nghe quá lâu chưa xong (kết nối mạng treo mà không báo đóng):
+  /// dừng và nghe lượt mới, không chờ mãi. Trước đây lượt treo làm câu gọi
+  /// "chết" tới khi mở lại app.
+  final Duration maxTurn;
+
+  /// Lượt đã nghe lâu chừng này rồi mới hỏng (máy chủ đóng phiên nghe dài,
+  /// đổi mạng) là hết phiên bình thường: nghe lại sau [gap], không tính lỗi.
+  final Duration longTurn;
 
   /// Nghỉ sau lỗi thứ 1, 2, 3…; lỗi nhiều hơn thì nghỉ bằng mục cuối.
   final List<Duration> backoff;
@@ -207,7 +220,15 @@ class WakeWordListener {
       String? heard;
       var failed = false;
       var permBlocked = false;
+      var stuck = false;
+      var lasted = false;
       Timer? interimWake;
+      final watchdog = Timer(maxTurn, () {
+        if (turn.isCompleted) return;
+        stuck = true;
+        turn.complete();
+      });
+      final lastedTimer = Timer(longTurn, () => lasted = true);
       final v = voice;
       // Gemini Live (Android): chỉ đúng câu "Xin chào trợ lý" mới mở trợ lý;
       // nói câu khác thì bỏ qua và nghe tiếp.
@@ -276,6 +297,8 @@ class WakeWordListener {
               },
             );
       if (!started) {
+        watchdog.cancel();
+        lastedTimer.cancel();
         interimWake?.cancel();
         if (!turn.isCompleted) turn.complete();
         if (generation == _generation) {
@@ -285,8 +308,18 @@ class WakeWordListener {
         return;
       }
       await turn.future;
+      watchdog.cancel();
+      lastedTimer.cancel();
       interimWake?.cancel();
       if (!alive()) return;
+      if (stuck || (failed && lasted && !permBlocked)) {
+        // Lượt treo hoặc hết phiên nghe dài: dừng hẳn lượt cũ rồi nghe lại.
+        errors = 0;
+        await voice.stopListening();
+        if (!alive()) return;
+        await _wait(gap);
+        continue;
+      }
       if (failed) {
         errors++;
         if (permBlocked && errors >= 3) {

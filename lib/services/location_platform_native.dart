@@ -4,8 +4,13 @@ const _channel = MethodChannel('heatwatch/location');
 const _system = MethodChannel('heatwatch/system');
 const _fixes = EventChannel('heatwatch/navigation_fixes');
 
-Future<Map<String, dynamic>?> locate({required bool automatic}) => _channel
-    .invokeMapMethod<String, dynamic>('locate', {'automatic': automatic});
+Future<Map<String, dynamic>?> locate({
+  required bool automatic,
+  bool quick = false,
+}) => _channel.invokeMapMethod<String, dynamic>('locate', {
+  'automatic': automatic,
+  if (quick) 'quick': true,
+});
 
 Future<void> openSettings() => _channel.invokeMethod<void>('openAppSettings');
 

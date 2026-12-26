@@ -29,7 +29,7 @@ if errorlevel 1 (echo PUBLISH LOI >> "%LOG%" & timeout /t 15 >nul & exit /b 1)
 timeout /t 6 /nobreak >nul
 curl -s -m 10 http://127.0.0.1:5000/api/app/version >> "%LOG%" 2>&1
 echo. >> "%LOG%"
-curl -s -m 15 -H "ngrok-skip-browser-warning: true" https://epiphloedal-lovably-charise.ngrok-free.dev/api/app/version >> "%LOG%" 2>&1
+curl -s -m 15 -H "ngrok-skip-browser-warning: true" https://heatwatch.tail74c864.ts.net/api/app/version >> "%LOG%" 2>&1
 echo. >> "%LOG%"
 echo === XONG HET === >> "%LOG%"
 echo XONG! Dien thoai mo app se thay thong bao cap nhat.

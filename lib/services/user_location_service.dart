@@ -5,9 +5,12 @@ import 'location_platform_native.dart'
     as platform;
 
 class UserPosition {
-  const UserPosition(this.point, this.accuracy);
+  const UserPosition(this.point, this.accuracy, {this.precise = true});
   final LatLng point;
   final double accuracy;
+
+  /// false: máy chỉ cho app "Vị trí gần đúng", tọa độ bị làm lệch tới vài km.
+  final bool precise;
 }
 
 class LocationOutcome {
@@ -16,6 +19,10 @@ class LocationOutcome {
   final UserPosition? position;
 
   String get message => switch (status) {
+    'success' when !position!.precise =>
+      'Điện thoại chỉ cho HeatWatch "Vị trí gần đúng", có thể lệch vài km. Mở cài đặt quyền, bật "Vị trí chính xác" rồi bấm Định vị tôi.',
+    'success' when position!.accuracy > 100 =>
+      'Vị trí còn lệch tới khoảng ${position!.accuracy.round()} m vì GPS yếu. Ra chỗ thoáng rồi bấm Định vị tôi.',
     'success' =>
       'Vị trí của bạn · Độ chính xác khoảng ${position!.accuracy.round()} m',
     'permission_denied' =>
@@ -40,9 +47,14 @@ class LocationOutcome {
 
 class UserLocationService {
   static const channel = MethodChannel('heatwatch/location');
-  Future<LocationOutcome> locate({bool automatic = false}) async {
+
+  /// [quick]: đang dẫn đường, chỉ chờ GPS chính xác thêm 2 giây.
+  Future<LocationOutcome> locate({
+    bool automatic = false,
+    bool quick = false,
+  }) async {
     try {
-      final data = await platform.locate(automatic: automatic);
+      final data = await platform.locate(automatic: automatic, quick: quick);
       if (data?['status'] == 'success') {
         final position = parse(data!);
         return position == null
@@ -74,7 +86,11 @@ class UserLocationService {
         accuracy < 0) {
       return null;
     }
-    return UserPosition(LatLng(latitude, longitude), accuracy);
+    return UserPosition(
+      LatLng(latitude, longitude),
+      accuracy,
+      precise: data['precise'] != false,
+    );
   }
 
   /// Bật dẫn đường nền (vẫn nhận GPS khi tắt màn hình). false: không hỗ trợ.

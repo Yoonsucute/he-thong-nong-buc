@@ -21,6 +21,7 @@ try {
     & subst.exe $aliasDrive $projectDirectory
     if ($LASTEXITCODE -ne 0) { throw 'Could not create temporary Flutter drive alias.' }
     Set-Location -LiteralPath "$aliasDrive\"
+    if ($Task -in 'web', 'web-location-test') { & (Join-Path $PSScriptRoot 'va_vosk_web.ps1') }
     switch ($Task) {
         'test' { & $flutterCommand test --no-pub }
         'web-location-test' { & $flutterCommand test --no-pub --platform chrome test/location_web.dart }

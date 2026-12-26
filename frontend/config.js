@@ -4,7 +4,7 @@
 //
 // Bạn cũng có thể thử nhanh bằng query string: ?api=https://api.heatwatch.vn
 (function () {
-  var DEFAULT_API_BASE = "https://epiphloedal-lovably-charise.ngrok-free.dev";
+  var DEFAULT_API_BASE = "https://heatwatch.tail74c864.ts.net";
   var params = new URLSearchParams(window.location.search);
   var fromQuery = (params.get("api") || "").trim().replace(/\/+$/, "");
   if (fromQuery) {

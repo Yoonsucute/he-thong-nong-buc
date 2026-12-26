@@ -10,7 +10,6 @@ import '../theme/app_theme.dart';
 import 'account_sheet.dart';
 import 'dashboard_widgets.dart';
 import 'notify_consent.dart';
-import 'update_dialog.dart';
 
 /// Cài đặt của app: app dùng tự do, không cần tài khoản nên chỉ có tùy chọn giao diện.
 class SettingsPanel extends StatefulWidget {
@@ -54,7 +53,6 @@ class SettingsPanel extends StatefulWidget {
 class _SettingsPanelState extends State<SettingsPanel> {
   bool _backgroundAlerts = true;
   InstalledAppVersion? _installedVersion;
-  bool _checkingUpdate = false;
 
   @override
   void initState() {
@@ -66,40 +64,6 @@ class _SettingsPanelState extends State<SettingsPanel> {
   Future<void> _loadAppVersion() async {
     final v = await AppUpdater.currentVersion();
     if (mounted) setState(() => _installedVersion = v);
-  }
-
-  Future<void> _checkUpdateNow() async {
-    final api = widget.api;
-    if (api == null || _checkingUpdate) return;
-    setState(() => _checkingUpdate = true);
-    try {
-      final result = await AppUpdater.check(api);
-      if (!mounted) return;
-      setState(() => _installedVersion = result.current);
-      if (result.update != null) {
-        await showAppUpdateDialog(
-          context,
-          api: api,
-          current: result.current,
-          release: result.update!,
-        );
-      } else {
-        final s = AppStrings.of(context);
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(
-              content: Text(
-                s.isVi
-                    ? 'Bạn đang dùng phiên bản mới nhất (${result.current.label}).'
-                    : 'You are on the latest version (${result.current.label}).',
-              ),
-            ),
-          );
-      }
-    } finally {
-      if (mounted) setState(() => _checkingUpdate = false);
-    }
   }
 
   Future<void> _loadBackgroundAlerts() async {
@@ -321,7 +285,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
             padding: const EdgeInsets.all(18),
             child: NotifyChannelsCard(
               // Đổi máy chủ thì tải lại trạng thái kết nối.
-              key: ValueKey(widget.api!.baseUrl),
+              key: ValueKey(widget.api!.configuredUrl),
               api: widget.api!,
               session: widget.account!,
             ),
@@ -385,58 +349,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                   ),
                 ),
               ),
-              ListTile(
-                key: const ValueKey('settings-server'),
-                contentPadding: EdgeInsets.zero,
-                onTap: widget.onOpenServerSettings,
-                leading: Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: hw.blue.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(11),
-                  ),
-                  child: Icon(Icons.dns_rounded, color: hw.blue),
-                ),
-                title: Text(
-                  s.serverSettingsTooltip,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 14,
-                    color: hw.ink,
-                  ),
-                ),
-                subtitle: Text(
-                  widget.serverUrl,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, color: hw.muted),
-                ),
-                trailing: Icon(Icons.edit_rounded, size: 18, color: hw.muted),
-              ),
               if (widget.api != null) ...[
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    key: const ValueKey('settings-check-update'),
-                    onPressed: _checkingUpdate ? null : _checkUpdateNow,
-                    icon: _checkingUpdate
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.system_update_rounded, size: 18),
-                    label: Text(
-                      _checkingUpdate
-                          ? (s.isVi ? 'Đang kiểm tra…' : 'Checking…')
-                          : (s.isVi
-                                ? 'Kiểm tra cập nhật online'
-                                : 'Check for updates'),
-                    ),
-                  ),
-                ),
                 const SizedBox(height: 8),
                 SizedBox(
                   width: double.infinity,

@@ -12,13 +12,15 @@ Nghiệp vụ:
   kênh nào thì quản trị viên đặt mật khẩu tạm trên /admin, lần đăng nhập sau bắt buộc đổi.
 - Số điện thoại là dữ liệu cá nhân: không ghi log, API công khai không trả về, admin thấy dạng che.
 
-Bảng MySQL (tự tạo khi khởi động, xem SCHEMA_SQL): user_accounts, user_sessions, user_notify_links.
+Bảng MySQL (tự tạo khi khởi động, xem SCHEMA_SQL): user_accounts, user_sessions, user_notify_links,
+user_avatars (ảnh đại diện, chỉ trả cho chính chủ tài khoản).
 Hai bảng cũ app_users / app_sessions không dùng và không bị đụng tới.
 """
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from functools import wraps
+import base64
 import hashlib
 import json as _json
 import os
@@ -31,15 +33,17 @@ import urllib.parse
 import urllib.request
 import uuid
 
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, Response, g, jsonify, request
 from werkzeug.security import check_password_hash, generate_password_hash
 
 LOCAL_TZ = timezone(timedelta(hours=7))
 SESSION_TTL = timedelta(days=30)
 RESET_TTL = timedelta(minutes=10)
 RESET_MAX_TRIES = 5
+EMAIL_CODE_WAIT = timedelta(seconds=30)
 MIN_PASSWORD = 8
 MAX_PASSWORD = 1024
+MAX_AVATAR_BYTES = 1536 * 1024
 CHANNEL_NAMES = {"telegram": "Telegram", "zalo": "Zalo"}
 
 LOGIN_ERROR = "Số điện thoại hoặc mật khẩu không đúng."
@@ -169,6 +173,7 @@ class MemoryAccountStore:
         self._users = {}
         self._sessions = {}
         self._links = []
+        self._avatars = {}
         self._next = 1
 
     def create_user(self, phone=None, password_hash="", *, email=None, full_name="",
@@ -230,6 +235,7 @@ class MemoryAccountStore:
     def delete_user(self, uid):
         with self._lock:
             self._users.pop(uid, None)
+            self._avatars.pop(uid, None)
             self._sessions = {k: v for k, v in self._sessions.items() if v["user_id"] != uid}
             self._links = [r for r in self._links if r["owner"] != uid]
 
@@ -271,6 +277,23 @@ class MemoryAccountStore:
             self._links = [r for r in self._links if r not in gone]
             return [dict(r) for r in gone]
 
+    def set_avatar(self, uid, mime, data, version):
+        with self._lock:
+            self._avatars[uid] = {"mime": mime, "data": data, "version": version}
+
+    def get_avatar(self, uid):
+        with self._lock:
+            row = self._avatars.get(uid)
+            return dict(row) if row else None
+
+    def avatar_version(self, uid):
+        row = self.get_avatar(uid)
+        return row["version"] if row else None
+
+    def delete_avatar(self, uid):
+        with self._lock:
+            self._avatars.pop(uid, None)
+
 
 SCHEMA_SQL = (
     """CREATE TABLE IF NOT EXISTS user_accounts (
@@ -305,6 +328,14 @@ SCHEMA_SQL = (
         UNIQUE KEY uq_notify_chat (channel, chat_id),
         UNIQUE KEY uq_notify_user_channel (user_id, channel),
         CONSTRAINT fk_user_notify_links_user FOREIGN KEY (user_id) REFERENCES user_accounts (id) ON DELETE CASCADE
+        ) CHARACTER SET utf8mb4""",
+    # Ảnh để bảng riêng: các câu SELECT * trên user_accounts không phải kéo theo ảnh.
+    """CREATE TABLE IF NOT EXISTS user_avatars (
+        user_id INT UNSIGNED PRIMARY KEY,
+        mime VARCHAR(32) NOT NULL,
+        version CHAR(16) NOT NULL,
+        data MEDIUMBLOB NOT NULL,
+        CONSTRAINT fk_user_avatars_user FOREIGN KEY (user_id) REFERENCES user_accounts (id) ON DELETE CASCADE
         ) CHARACTER SET utf8mb4""",
 )
 
@@ -393,6 +424,21 @@ class MySQLAccountStore:
     def delete_user(self, uid):
         # Phiên và liên kết tự xóa theo khóa ngoại ON DELETE CASCADE.
         self._run("DELETE FROM user_accounts WHERE id=%s", (uid,))
+
+    def set_avatar(self, uid, mime, data, version):
+        self._run("INSERT INTO user_avatars (user_id, mime, version, data) VALUES (%s, %s, %s, %s) "
+                  "ON DUPLICATE KEY UPDATE mime=VALUES(mime), version=VALUES(version), data=VALUES(data)",
+                  (uid, mime, version, data))
+
+    def get_avatar(self, uid):
+        return self._run("SELECT mime, version, data FROM user_avatars WHERE user_id=%s", (uid,), "one")
+
+    def avatar_version(self, uid):
+        row = self._run("SELECT version FROM user_avatars WHERE user_id=%s", (uid,), "one")
+        return row["version"] if row else None
+
+    def delete_avatar(self, uid):
+        self._run("DELETE FROM user_avatars WHERE user_id=%s", (uid,))
 
     def add_session(self, token_hash, uid, expires_at):
         self._run("INSERT INTO user_sessions (token_hash, user_id, created_at, expires_at) VALUES (%s, %s, %s, %s)",
@@ -623,10 +669,46 @@ EMAIL_VERIFY_TOKENS = _EmailTokenStore(timedelta(hours=24))
 EMAIL_RESET_TOKENS = _EmailTokenStore(timedelta(minutes=15))
 
 
+class EmailCodes(ResetCodes):
+    """Mã 6 số xác minh email: hiệu lực 10 phút, sai 5 lần thì hủy, cách 30 giây mới gửi lại."""
+
+    def __init__(self):
+        super().__init__()
+        self._sent = {}
+
+    def reserve(self, uid):
+        """0: được gửi ngay (và ghi nhận lượt gửi). Lớn hơn 0: còn phải chờ bấy nhiêu giây."""
+        with self._lock:
+            sent = self._sent.get(uid)
+            left = (sent + EMAIL_CODE_WAIT - now()).total_seconds() if sent else 0
+            if left > 0:
+                return max(1, round(left))
+            self._sent[uid] = now()
+            return 0
+
+    def release(self, uid):
+        with self._lock:
+            self._sent.pop(uid, None)
+            self._codes.pop(uid, None)
+
+    def reset(self):
+        super().reset()
+        with self._lock:
+            self._sent.clear()
+
+
+EMAIL_CODES = EmailCodes()
+
+
+EMAIL_CODE_BY_USER = Limiter(10, timedelta(hours=1))
+
+
 def reset_limits():
     """Cho test: xóa bộ đếm giới hạn và mã đặt lại."""
-    for limiter in (LOGIN_BY_PHONE, LOGIN_BY_IP, REGISTER_BY_IP, FORGOT_BY_PHONE, FORGOT_BY_IP):
+    for limiter in (LOGIN_BY_PHONE, LOGIN_BY_IP, REGISTER_BY_IP, FORGOT_BY_PHONE, FORGOT_BY_IP,
+                    EMAIL_CODE_BY_USER):
         limiter.reset()
+    EMAIL_CODES.reset()
     RESET_CODES.reset()
     EMAIL_VERIFY_TOKENS.reset()
     EMAIL_RESET_TOKENS.reset()
@@ -657,6 +739,7 @@ def public_user(user):
         "must_change_password": bool(user.get("must_change_password")),
         "telegram_chat_id": tg_row.get("chat_id") if tg_row else None,
         "telegram_name": tg_row.get("name", "") if tg_row else "",
+        "avatar_version": store().avatar_version(user["id"]),
     }
 
 
@@ -962,6 +1045,49 @@ def resend_verification():
     return jsonify({"message": "Đã gửi lại email xác minh."})
 
 
+@bp.post("/api/account/email-code")
+@login_required(allow_temporary=True)
+def send_email_code():
+    """Gửi mã 6 số về email đã đăng ký. Chờ gửi xong mới trả lời để app báo đúng kết quả."""
+    uid, email = g.account["id"], g.account.get("email")
+    if not email:
+        return _error("Tài khoản này chưa có email.", 400, "no_email")
+    if g.account.get("email_verified"):
+        return jsonify({"verified": True, "user": public_user(g.account)})
+    if EMAIL_CODE_BY_USER.blocked(uid):
+        return _error("Bạn đã xin mã quá nhiều lần. Thử lại sau 1 giờ.", 429, "too_many", Retry_After="3600")
+    wait = EMAIL_CODES.reserve(uid)
+    if wait:
+        return jsonify({"sent": False, "retry_after": wait})
+    code = EMAIL_CODES.create(uid)
+    if not _send_email(
+        email,
+        f"HeatWatch - Mã xác minh {code}",
+        f"Xin chào {g.account.get('full_name') or 'bạn'},\n\n"
+        f"Mã xác minh email HeatWatch của bạn là: {code}\n"
+        f"Mã có hiệu lực trong 10 phút.\n\n"
+        f"Nếu bạn không yêu cầu, hãy bỏ qua email này và đừng đưa mã cho ai.",
+    ):
+        EMAIL_CODES.release(uid)
+        return _error("Chưa gửi được email. Vui lòng thử lại sau ít phút.", 502, "email_failed")
+    EMAIL_CODE_BY_USER.hit(uid)
+    return jsonify({"sent": True, "retry_after": int(EMAIL_CODE_WAIT.total_seconds())})
+
+
+@bp.post("/api/account/verify-email-code")
+@login_required(allow_temporary=True)
+def check_email_code():
+    uid = g.account["id"]
+    if not g.account.get("email_verified"):
+        code = (_body() or {}).get("code")
+        if not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}", code):
+            return _error("Nhập đủ 6 chữ số của mã.", 400, "invalid_code")
+        if not EMAIL_CODES.check(uid, code):
+            return _error("Mã không đúng hoặc đã hết hạn. Kiểm tra lại hoặc gửi mã mới.", 400, "invalid_code")
+        store().set_email_verified(uid, True)
+    return jsonify({"verified": True, "user": public_user(store().get_by_id(uid))})
+
+
 @bp.post("/api/account/logout")
 @login_required(allow_temporary=True)
 def logout():
@@ -974,6 +1100,55 @@ def logout():
 def me():
     links = [{"channel": r["channel"], "name": r["name"]} for r in store().links(g.account["id"])]
     return jsonify({**public_user(g.account), "links": links})
+
+
+def _image_mime(data):
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+@bp.get("/api/account/avatar")
+@login_required(allow_temporary=True)
+def get_avatar():
+    """Ảnh đại diện của chính người đang đăng nhập."""
+    row = store().get_avatar(g.account["id"])
+    if not row:
+        return _error("Bạn chưa đặt ảnh đại diện.", 404, "no_avatar")
+    response = Response(row["data"], mimetype=row["mime"])
+    response.headers["Cache-Control"] = "private, max-age=86400"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@bp.post("/api/account/avatar")
+@login_required()
+def set_avatar():
+    raw = (_body() or {}).get("image")
+    if not isinstance(raw, str) or not raw:
+        return _error("Hãy chọn một ảnh.", 400, "invalid_image")
+    if len(raw) > MAX_AVATAR_BYTES * 4 // 3 + 4:
+        return _error("Ảnh quá lớn (tối đa 1,5 MB).", 413, "image_too_large")
+    try:
+        data = base64.b64decode(raw, validate=True)
+    except ValueError:
+        return _error("Ảnh không hợp lệ.", 400, "invalid_image")
+    mime = _image_mime(data)
+    if not mime:
+        return _error("Chỉ hỗ trợ ảnh JPG, PNG hoặc WebP.", 400, "invalid_image")
+    store().set_avatar(g.account["id"], mime, data, hashlib.sha256(data).hexdigest()[:16])
+    return jsonify({"user": public_user(g.account)})
+
+
+@bp.delete("/api/account/avatar")
+@login_required()
+def remove_avatar():
+    store().delete_avatar(g.account["id"])
+    return jsonify({"user": public_user(g.account)})
 
 
 @bp.post("/api/account/password")
@@ -1141,6 +1316,7 @@ PUBLIC_ENDPOINTS = frozenset({
     "accounts.register", "accounts.login", "accounts.google_login", "accounts.logout",
     "accounts.change_password", "accounts.delete_account", "accounts.forgot",
     "accounts.reset_password", "accounts.verify_email", "accounts.resend_verification",
+    "accounts.send_email_code", "accounts.check_email_code", "accounts.set_avatar", "accounts.remove_avatar",
     "accounts.reset_page",
 })
 

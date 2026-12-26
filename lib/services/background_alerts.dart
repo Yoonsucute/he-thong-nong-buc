@@ -73,7 +73,8 @@ class BackgroundAlerts {
     final value = prefs.getString(serverUrlKey);
     if (value == null) return null;
     try {
-      return ApiService.normalizeUrl(value);
+      final url = ApiService.normalizeUrl(value);
+      return ApiService.isRetiredUrl(url) ? null : url;
     } on ApiException {
       return null;
     }
@@ -123,8 +124,9 @@ class BackgroundAlerts {
     if (!(prefs.getBool(enabledKey) ?? true)) return;
     var url = prefs.getString(serverUrlKey);
     // Địa chỉ trong mạng nhà (192.168.x...) đã lưu từ bản cũ: ra ngoài không vào
-    // được, nên bản phát hành dùng link ngrok mặc định.
+    // được, nên bản phát hành dùng link công khai mặc định.
     if (kReleaseMode && url != null && isLanAddress(url)) url = null;
+    if (url != null && ApiService.isRetiredUrl(url)) url = null;
     final api = ApiService(baseUrl: url);
     try {
       final results = await Future.wait<Object>([api.alerts(), api.devices()]);

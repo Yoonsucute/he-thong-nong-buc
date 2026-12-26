@@ -56,6 +56,20 @@ void main() {
     },
   );
 
+  test('approximate permission and weak GPS are explained to the user', () {
+    Map<String, dynamic> raw(double accuracy, {bool? precise}) => {
+      'latitude': 10.76,
+      'longitude': 106.68,
+      'accuracy': accuracy,
+      'precise': ?precise,
+    };
+    String message(Map<String, dynamic> data) =>
+        LocationOutcome('success', UserLocationService.parse(data)).message;
+    expect(message(raw(2000, precise: false)), contains('Vị trí chính xác'));
+    expect(message(raw(400, precise: true)), contains('GPS yếu'));
+    expect(message(raw(8)), 'Vị trí của bạn · Độ chính xác khoảng 8 m');
+  });
+
   testWidgets(
     'startup tries once; resume and station polling do not repeat settings prompt',
     (tester) async {

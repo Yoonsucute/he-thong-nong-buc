@@ -335,8 +335,7 @@ class NavigationSession {
     final remaining = math.max(0.0, totalM - _progress);
     final index = status == NavStatus.arrived ? null : _nextStepIndex();
     final step = index == null ? null : route.steps[index];
-    final following =
-        (index != null && index + 1 < route.steps.length)
+    final following = (index != null && index + 1 < route.steps.length)
         ? route.steps[index + 1]
         : null;
     final progressRatio = totalM > 0

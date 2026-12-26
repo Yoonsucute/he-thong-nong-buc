@@ -8,6 +8,7 @@ import 'package:he_thong_nong_buc/theme/app_theme.dart';
 import 'package:he_thong_nong_buc/widgets/settings_panel.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   testWidgets('Cài đặt có nút Cần hỗ trợ, gửi yêu cầu tới /api/support', (
@@ -77,7 +78,7 @@ void main() {
     );
   });
 
-  testWidgets('Cài đặt hiện địa chỉ máy chủ, bấm vào thì mở hộp đổi máy chủ', (
+  testWidgets('Cài đặt không còn dòng Kết nối máy chủ', (
     tester,
   ) async {
     var opened = 0;
@@ -100,17 +101,30 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final tile = find.byKey(const ValueKey('settings-server'));
-    expect(tile, findsOneWidget);
-    expect(find.text('https://vi-du.ngrok-free.dev'), findsOneWidget);
-    await tester.tap(tile);
-    expect(opened, 1);
+    expect(find.byKey(const ValueKey('settings-server')), findsNothing);
+    expect(find.text('https://vi-du.ngrok-free.dev'), findsNothing);
+    expect(opened, 0);
   });
 
   test('Nhận ra địa chỉ Wi-Fi nhà để không dùng khi ở xa', () {
     expect(BackgroundAlerts.isLanAddress('http://192.168.1.24:5000'), isTrue);
     expect(BackgroundAlerts.isLanAddress('http://10.0.2.2:5000'), isTrue);
     expect(BackgroundAlerts.isLanAddress('http://172.20.0.5:5000'), isTrue);
-    expect(BackgroundAlerts.isLanAddress(ApiService.defaultNgrokUrl), isFalse);
+    expect(BackgroundAlerts.isLanAddress(ApiService.publicUrl), isFalse);
+  });
+
+  test('Nâng cấp từ b14: bỏ link ngrok đã lưu, giữ địa chỉ tự nhập', () async {
+    SharedPreferences.setMockInitialValues({
+      BackgroundAlerts.serverUrlKey:
+          'https://epiphloedal-lovably-charise.ngrok-free.dev',
+    });
+    expect(await BackgroundAlerts.savedServerUrl(), isNull);
+    await BackgroundAlerts.saveServerUrl(ApiService.publicUrl);
+    expect(await BackgroundAlerts.savedServerUrl(), ApiService.publicUrl);
+    await BackgroundAlerts.saveServerUrl('http://192.168.1.24:5000');
+    expect(
+      await BackgroundAlerts.savedServerUrl(),
+      'http://192.168.1.24:5000',
+    );
   });
 }

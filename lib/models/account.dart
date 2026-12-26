@@ -11,6 +11,7 @@ class AccountUser {
     this.links = const [],
     this.telegramChatId,
     this.telegramName = '',
+    this.avatarVersion,
   });
 
   static AccountUser? tryParse(Map<String, dynamic> json) {
@@ -37,6 +38,7 @@ class AccountUser {
       ],
       telegramChatId: tgChat is String && tgChat.isNotEmpty ? tgChat : null,
       telegramName: json['telegram_name'] is String ? json['telegram_name'] : '',
+      avatarVersion: json['avatar_version'] is String ? json['avatar_version'] : null,
     );
   }
 
@@ -56,6 +58,9 @@ class AccountUser {
   /// Chat ID Telegram đã liên kết (null nếu chưa liên kết).
   final String? telegramChatId;
   final String telegramName;
+
+  /// Đổi mỗi lần đổi ảnh đại diện; null khi chưa đặt ảnh.
+  final String? avatarVersion;
 
   String get displayName =>
       fullName.isNotEmpty ? fullName : (email.isNotEmpty ? email : phoneMasked);

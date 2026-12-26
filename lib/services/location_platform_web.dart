@@ -3,33 +3,62 @@ import 'dart:js_interop';
 
 import 'package:web/web.dart' as web;
 
-// One fix per request, kept in memory only. Browser permissions own the prompt;
-// websites cannot launch Android's native location settings resolution dialog.
-Future<Map<String, dynamic>?> locate({required bool automatic}) async {
+const _goodAccuracy = 15.0;
+const _refineTime = Duration(seconds: 12);
+
+// Tọa độ đầu tiên của trình duyệt thường tính từ Wi-Fi/trạm sóng: nghe thêm vài
+// giây, trả tọa độ có sai số nhỏ nhất. Chỉ giữ trong bộ nhớ, xong là dừng nghe.
+Future<Map<String, dynamic>?> locate({
+  required bool automatic,
+  bool quick = false,
+}) async {
   if (!web.window.isSecureContext) return {'status': 'insecure_context'};
+  final geolocation = web.window.navigator.geolocation;
   final result = Completer<Map<String, dynamic>>();
+  Map<String, dynamic>? best;
+  Timer? refine;
+  int? watchId;
   void complete(Map<String, dynamic> data) {
-    if (!result.isCompleted) result.complete(data);
+    if (result.isCompleted) return;
+    refine?.cancel();
+    final id = watchId;
+    if (id != null) geolocation.clearWatch(id);
+    result.complete(data);
   }
 
   try {
-    web.window.navigator.geolocation.getCurrentPosition(
+    watchId = geolocation.watchPosition(
       ((web.GeolocationPosition fix) {
-        complete({
-          'status': 'success',
-          'latitude': fix.coords.latitude,
-          'longitude': fix.coords.longitude,
-          'accuracy': fix.coords.accuracy,
-        });
+        if (result.isCompleted) return;
+        final accuracy = fix.coords.accuracy;
+        if (best == null || accuracy <= (best!['accuracy'] as double)) {
+          best = {
+            'status': 'success',
+            'latitude': fix.coords.latitude,
+            'longitude': fix.coords.longitude,
+            'accuracy': accuracy,
+          };
+        }
+        if (accuracy <= _goodAccuracy) {
+          complete(best!);
+        } else {
+          refine ??= Timer(
+            quick ? const Duration(seconds: 2) : _refineTime,
+            () => complete(best!),
+          );
+        }
       }).toJS,
       ((web.GeolocationPositionError error) {
-        complete({
-          'status': switch (error.code) {
-            1 => 'permission_denied',
-            3 => 'timeout',
-            _ => 'browser_unavailable',
-          },
-        });
+        complete(
+          best ??
+              {
+                'status': switch (error.code) {
+                  1 => 'permission_denied',
+                  3 => 'timeout',
+                  _ => 'browser_unavailable',
+                },
+              },
+        );
       }).toJS,
       web.PositionOptions(
         enableHighAccuracy: true,
@@ -37,6 +66,8 @@ Future<Map<String, dynamic>?> locate({required bool automatic}) async {
         timeout: 20000,
       ),
     );
+    // Có kết quả ngay trong lúc gọi watchPosition: dừng nghe ở đây.
+    if (result.isCompleted) geolocation.clearWatch(watchId);
   } catch (_) {
     return {'status': 'browser_unavailable'};
   }

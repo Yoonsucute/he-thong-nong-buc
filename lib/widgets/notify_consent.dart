@@ -566,7 +566,21 @@ class _NotifyChannelsCardState extends State<NotifyChannelsCard> {
                   ? () => links.openExternalUrl(channel.botUrl)
                   : null,
               leading: Icon(notifyIcon(channel.id)),
-              title: Text(channel.name),
+              title: Row(
+                children: [
+                  Flexible(child: Text(channel.name)),
+                  if (channel.linked) ...[
+                    const SizedBox(width: 6),
+                    Icon(
+                      Icons.check_circle_rounded,
+                      key: ValueKey('notify-linked-${channel.id}'),
+                      size: 18,
+                      color: Colors.green,
+                      semanticLabel: s.isVi ? 'Đã liên kết' : 'Linked',
+                    ),
+                  ],
+                ],
+              ),
               subtitle: Text(
                 !channel.available
                     ? s.notifyNotOnServer

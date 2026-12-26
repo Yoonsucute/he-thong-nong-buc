@@ -57,6 +57,16 @@ class AppUpdatesTests(unittest.TestCase):
         self.assertEqual(dl.data, payload)
         self.assertEqual(dl.mimetype, "application/vnd.android.package-archive")
 
+    def test_download_url_from_release_or_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "a.apk"
+            apk.write_bytes(b"PK\x03\x04x")
+            app_updates.publish_release(apk, version="1.0.4", build=4)
+            self.assertEqual(self.web.get("/api/app/version").get_json()["download_url"], "/api/app/download")
+            link = "https://heatwatch.example.ts.net/api/app/download"
+            app_updates.publish_release(apk, version="1.0.5", build=5, download_url=link)
+            self.assertEqual(self.web.get("/api/app/version").get_json()["download_url"], link)
+
     def test_admin_upload_requires_admin_and_publishes_apk(self):
         # Chưa đăng nhập admin -> 401
         res = self.web.post("/api/admin/app/release", data={
