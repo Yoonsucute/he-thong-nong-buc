@@ -7,8 +7,9 @@ Cập nhật: 31/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF
 ### Đưa toàn bộ lên GitHub riêng tư (31/12/2026)
 - [x] Kiểm tra trước khi đẩy: backend 460/460, Flutter 324 đạt (2 bỏ qua), `flutter analyze` sạch; không thấy mật khẩu Gmail, token Telegram, khóa Gemini trong mã nguồn hay lịch sử git.
 - [x] `tool/sao_luu_mat.ps1`: gom MySQL `iot_db`, `backend/.env`, `backend/instance` (trừ APK) và CSV huấn luyện thành một file 7z mã hóa AES-256 `sao_luu/heatwatch_du_lieu_mat.7z`; mật khẩu tự gõ, không lưu ở đâu. Đã thử bằng mật khẩu tạm.
-- [ ] Người dùng chuyển repo GitHub sang **Private** (31/12 vẫn đang công khai).
-- [ ] Người dùng chạy `tool/sao_luu_mat.ps1`, tự gõ mật khẩu; sau đó commit file 7z và đẩy lên.
+- [x] Repo GitHub đã chuyển sang **Private** (31/12).
+- [x] Đã tạo `sao_luu/heatwatch_du_lieu_mat.7z` (31/12, người dùng tự đặt mật khẩu) và đẩy lên nhánh `tro-ly-giong-noi`.
+- [ ] Người dùng kiểm tra mục Collaborators trên GitHub, bỏ người khác nếu có.
 
 ### Video demo nộp trường (kiểm tra 19–20/12/2026)
 Yêu cầu: tên `STT_Họ Và Tên_Lớp_Video Demo.mp4`, khoảng 5 phút trình diễn sản phẩm. Bản hiện có `bao_ve_do_an/HeatWatch_Demo_Bao_Ve.mp4` (dựng bằng `tool/make_demo_video.py`) **chưa đạt**; chi tiết trong [bao_ve_do_an/video_demo/KET_QUA_KIEM_TRA_VIDEO.md](bao_ve_do_an/video_demo/KET_QUA_KIEM_TRA_VIDEO.md):
