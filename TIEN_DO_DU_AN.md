@@ -9,7 +9,10 @@ Cập nhật: 31/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF
 - [x] `tool/sao_luu_mat.ps1`: gom MySQL `iot_db`, `backend/.env`, `backend/instance` (trừ APK) và CSV huấn luyện thành một file 7z mã hóa AES-256 `sao_luu/heatwatch_du_lieu_mat.7z`; mật khẩu tự gõ, không lưu ở đâu. Đã thử bằng mật khẩu tạm.
 - [x] Repo GitHub để **công khai** theo ý người dùng (31/12): ai cũng tải code được, chỉ database khóa bằng mật khẩu.
 - [x] Đã tạo `sao_luu/heatwatch_du_lieu_mat.7z` (31/12, người dùng tự đặt mật khẩu) và đẩy lên nhánh `tro-ly-giong-noi`.
-- [ ] Người dùng kiểm tra mục Collaborators trên GitHub, bỏ người khác nếu có.
+- [x] Collaborators trên GitHub: 0 người, chỉ chủ repo sửa được.
+- [x] Gộp vào `main`; bỏ phiếu BM05 khỏi lịch sử hai nhánh; đã gửi phiếu nhờ GitHub Support xóa bản lưu ở commit cũ.
+- [ ] Chờ GitHub Support trả lời qua email, rồi kiểm tra đường dẫn commit cũ đã báo 404.
+- [x] Trước khi cài lại Win: chép khóa ký app, BM05, APK b16, tài liệu ngoài repo ra USB `HeatWatch_SAO_LUU_2026-12-31` (cách khôi phục trong `DOC_TRUOC.txt`).
 
 ### Video demo nộp trường (kiểm tra 19–20/12/2026)
 Yêu cầu: tên `STT_Họ Và Tên_Lớp_Video Demo.mp4`, khoảng 5 phút trình diễn sản phẩm. Bản hiện có `bao_ve_do_an/HeatWatch_Demo_Bao_Ve.mp4` (dựng bằng `tool/make_demo_video.py`) **chưa đạt**; chi tiết trong [bao_ve_do_an/video_demo/KET_QUA_KIEM_TRA_VIDEO.md](bao_ve_do_an/video_demo/KET_QUA_KIEM_TRA_VIDEO.md):
