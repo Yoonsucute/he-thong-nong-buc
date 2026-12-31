@@ -1,0 +1,159 @@
+1
+00:00:00,550 --> 00:00:07,680
+Kính chào quý thầy cô. Em là Lê Đức Tiến, sinh viên lớp
+D22CNTT03.
+
+2
+00:00:08,180 --> 00:00:15,210
+Sau đây em xin trình diễn trực tiếp toàn bộ nghiệp vụ của
+hệ thống IoT HeatWatch, theo dõi và dự báo chỉ số nóng
+
+3
+00:00:16,610 --> 00:00:29,330
+Về kiến trúc, trạm đo ESP32 tích hợp SHT31, GPS, cảm biến
+mưa, bụi mịn và màn hình OLED, gửi dữ liệu qua mạng 4G
+
+4
+00:00:29,830 --> 00:00:39,530
+Máy chủ chạy mô hình LSTM dự báo năm giờ tới, đồng bộ trực
+tiếp lên trang web công khai, ứng dụng Flutter, trang quản
+
+5
+00:00:46,900 --> 00:00:55,440
+Đầu tiên là web công khai. Người dân xem ngay nhiệt độ, độ
+ẩm, mưa và chỉ số nóng bức tại Trạm 01 mà không cần đăng
+
+6
+00:00:55,839 --> 00:01:03,539
+Ở khung dự báo năm giờ tới từ mô hình LSTM, em bấm chọn
+từng mốc giờ để xem mức cảnh báo và chỉ số nóng bức dự
+
+7
+00:01:04,790 --> 00:01:10,930
+Người dùng cũng có thể tìm nhanh một địa chỉ, chẳng hạn
+Thủ Dầu Một, để xem thời tiết khu vực quanh đó.
+
+8
+00:01:12,929 --> 00:01:23,059
+Bên trái là bản đồ vệ tinh hiển thị chín trạm đang kết nối
+kèm lớp vùng nhiệt. Chuyển sang tab Cảnh báo, hệ thống cập
+
+9
+00:01:30,933 --> 00:01:36,713
+Tiếp theo là ứng dụng di động Flutter. Em bấm Đăng ký ngay
+và nhập họ tên, email, mật khẩu rồi đồng ý điều khoản.
+
+10
+00:01:40,817 --> 00:01:47,877
+Khi bấm Đăng ký, máy chủ tạo tài khoản và ứng dụng hiện
+ngay thông báo đăng ký thành công kèm nhắc kiểm tra email
+
+11
+00:01:48,227 --> 00:01:55,717
+Nếu quên mật khẩu, người dùng bấm Quên mật khẩu, nhập
+email để nhận liên kết đặt lại, và hệ thống cũng báo xác
+
+12
+00:01:56,067 --> 00:02:00,917
+Bây giờ em đăng nhập bằng tài khoản thử nghiệm để vào màn
+hình chính của ứng dụng.
+
+13
+00:02:13,999 --> 00:02:24,389
+Màn hình Thời tiết tự chọn Trạm 01 gần nhất trong ba ki lô
+mét. Em chạm từng mốc dự báo LSTM cộng hai, cộng ba và
+
+14
+00:02:24,739 --> 00:02:31,679
+Kéo xuống dưới là thẻ Môi trường và Cảnh báo sức khỏe,
+hiển thị bụi mịn, tình trạng mưa tại trạm và khuyến nghị
+
+15
+00:02:40,753 --> 00:02:48,413
+Chuyển sang tab Bản đồ, cả chín trạm đo đều hiển thị trực
+tiếp trên nền vệ tinh. Em mở tính năng Tìm đường tránh
+
+16
+00:02:48,766 --> 00:02:54,356
+Em chọn điểm đi là vị trí hiện tại, nhập điểm đến là Chợ
+Thủ Dầu Một rồi bấm Tìm đường.
+
+17
+00:02:59,814 --> 00:03:06,824
+Hệ thống lấy tuyến xe máy từ Valhalla, chấm điểm theo mức
+nóng bức và cho phép bấm Bắt đầu dẫn đường ngay theo GPS.
+
+18
+00:03:15,936 --> 00:03:25,656
+Ứng dụng tích hợp trợ lý AI dùng Gemini. Em mở trợ lý và
+hỏi tình hình nóng bức hiện tại tại Trạm 01, hệ thống ghép
+
+19
+00:03:28,418 --> 00:03:34,488
+Với yêu cầu gây hại như cách xâm nhập wifi, bộ kiểm duyệt
+an toàn giúp trợ lý từ chối lịch sự.
+
+20
+00:03:35,284 --> 00:03:41,624
+Còn khi em yêu cầu tìm đường mát đến chợ Thủ Dầu Một, trợ
+lý tự hiểu ý định và mở ngay màn hình bản đồ.
+
+21
+00:03:51,000 --> 00:03:56,860
+Tab Cảnh báo liệt kê các đợt nắng nóng thật do Trạm 01 ghi
+nhận cùng mức đỉnh điểm theo thang NOAA.
+
+22
+00:03:57,216 --> 00:04:05,446
+Sang tab Cài đặt, em thử chuyển nhanh giao diện Sáng Tối,
+rồi kéo xuống bấm Liên kết Telegram để mở kết nối bot nhận
+
+23
+00:04:13,171 --> 00:04:21,261
+Cuối cùng là trang quản trị /admin. Mục Tổng quan hiển thị
+số thiết bị trực tuyến, số điểm cảnh báo và bản đồ mạng
+
+24
+00:04:21,644 --> 00:04:33,904
+Khi bấm Chi tiết thiết bị của ESP32_01, quản trị viên kiểm
+tra được sức khỏe cả sáu mô-đun phần cứng: SHT31, OLED,
+
+25
+00:04:45,574 --> 00:04:55,824
+Tại Quản lý thiết bị, em bấm Thêm thiết bị, nhập mã trạm
+ESP32_DEMO, tên điểm đo cùng tọa độ rồi bấm Lưu. Hệ thống
+
+26
+00:05:03,212 --> 00:05:09,982
+Tiếp theo em bấm Sửa để đổi tên điểm đo vừa tạo và lưu
+lại, thông báo cập nhật thành công hiện rõ ở góc màn hình.
+
+27
+00:05:13,116 --> 00:05:21,256
+Cuối cùng em bấm Tạm ngưng trạm này. Trạm chuyển sang tạm
+ngưng kèm thông báo hoàn tất, còn dữ liệu lịch sử vẫn được
+
+28
+00:05:31,758 --> 00:05:40,298
+Ở mục Lịch sử và Xuất CSV, em lọc mười hai giờ gần nhất
+của Trạm 01, xem biểu đồ biến thiên và bấm Xuất CSV để tải
+
+29
+00:05:40,648 --> 00:05:50,968
+Chuyển sang mục Dự báo và AI, trang quản trị hiển thị biểu
+đồ dự báo năm giờ, bảng chỉ số MAE, RMSE, R bình phương và
+
+30
+00:05:58,699 --> 00:06:06,739
+Trong mục Người dùng, em chọn tài khoản vừa đăng ký, bấm
+Khóa để hủy phiên ngay rồi mở khóa lại, cả hai bước đều có
+
+31
+00:06:08,297 --> 00:06:14,707
+Bấm Mật khẩu tạm, hệ thống sinh mật khẩu dùng một lần và
+hiện hộp thông báo để quản trị viên sao chép gửi người
+
+32
+00:06:15,057 --> 00:06:24,127
+Cuối cùng ở Yêu cầu hỗ trợ, em nhập phản hồi, đổi trạng
+thái sang Đã xử lý và lưu hoàn tất. Em xin cảm ơn quý thầy

@@ -316,6 +316,133 @@ class AppStrings {
   String get themeLight => isVi ? 'Sáng' : 'Light';
   String get themeDark => isVi ? 'Tối' : 'Dark';
 
+  // Màn hình Đăng nhập / Đăng ký / Quên mật khẩu (auth_screens.dart).
+  String get authLoginTitle => isVi ? 'Đăng nhập' : 'Sign in';
+  String get authLoginSubtitle => isVi
+      ? 'Theo dõi nhiệt độ và nhận cảnh báo HeatWatch'
+      : 'Track temperature and get HeatWatch alerts';
+  String get authRegisterTitle => isVi ? 'Đăng ký tài khoản' : 'Create an account';
+  String get authRegisterSubtitle =>
+      isVi ? 'Tạo tài khoản HeatWatch mới' : 'Create a new HeatWatch account';
+  String get authEmailLabel => 'Email';
+  String get authEmailHint => isVi ? 'ten@gmail.com' : 'name@gmail.com';
+  String get authPasswordLabel => isVi ? 'Mật khẩu' : 'Password';
+  String get authPasswordMinLabel =>
+      isVi ? 'Mật khẩu (tối thiểu 8 ký tự)' : 'Password (at least 8 characters)';
+  String get authFullNameLabel => isVi ? 'Họ tên' : 'Full name';
+  String get authFullNameHint => isVi ? 'Nguyễn Văn A' : 'e.g. Nguyen Van A';
+  String get authConfirmLabel => isVi ? 'Nhập lại mật khẩu' : 'Repeat password';
+  String get authLoginButton => isVi ? 'Đăng nhập' : 'Sign in';
+  String get authRegisterButton => isVi ? 'Đăng ký' : 'Register';
+  String get authGoogleSignIn =>
+      isVi ? 'Đăng nhập bằng Google' : 'Sign in with Google';
+  String get authGoogleSignUp =>
+      isVi ? 'Đăng ký bằng Google' : 'Sign up with Google';
+  String get authNoAccount =>
+      isVi ? 'Chưa có tài khoản? ' : "Don't have an account? ";
+  String get authRegisterNow => isVi ? 'Đăng ký ngay' : 'Sign up now';
+  String get authHaveAccount =>
+      isVi ? 'Đã có tài khoản? ' : 'Already have an account? ';
+  String get authSignInLink => isVi ? 'Đăng nhập' : 'Sign in';
+  String get authForgotTitle => isVi ? 'Quên mật khẩu?' : 'Forgot password?';
+  String get authForgotBody => isVi
+      ? 'Nhập email đã đăng ký để nhận liên kết đặt lại mật khẩu.'
+      : 'Enter your registered email to get a password reset link.';
+  String get authSendLink => isVi ? 'Gửi liên kết' : 'Send link';
+  String get authTermsCheckbox => isVi
+      ? 'Tôi đồng ý với Điều khoản sử dụng và Chính sách bảo mật'
+      : 'I agree to the Terms of Use and Privacy Policy';
+  String get authGoogleTerms => isVi
+      ? 'Đăng ký bằng Google nghĩa là bạn đồng ý với Điều khoản sử dụng và Chính sách bảo mật.'
+      : 'Signing up with Google means you agree to the Terms of Use and Privacy Policy.';
+  String get authInvalidEmail =>
+      isVi ? 'Vui lòng nhập email hợp lệ.' : 'Please enter a valid email.';
+  String get authEmptyPassword =>
+      isVi ? 'Vui lòng nhập mật khẩu.' : 'Please enter your password.';
+  String get authEmptyName =>
+      isVi ? 'Vui lòng nhập họ và tên.' : 'Please enter your full name.';
+  String get authBadEmailExample => isVi
+      ? 'Email không hợp lệ (ví dụ: ten@gmail.com).'
+      : 'Invalid email (e.g. name@gmail.com).';
+  String get authPasswordTooShort => isVi
+      ? 'Mật khẩu tối thiểu 8 ký tự.'
+      : 'Password must be at least 8 characters.';
+  String get authPasswordMismatch =>
+      isVi ? 'Hai ô mật khẩu chưa khớp.' : 'The two passwords do not match.';
+  String get authNeedTerms => isVi
+      ? 'Vui lòng đồng ý với điều khoản sử dụng để tiếp tục.'
+      : 'Please accept the terms of use to continue.';
+  String get authRegisterSuccess => isVi
+      ? 'Đăng ký thành công! Vui lòng kiểm tra email xác minh và đăng nhập.'
+      : 'Registration successful! Please check your verification email and sign in.';
+  String get authGoogleNetwork => isVi
+      ? 'Không kết nối được Google. Hãy kiểm tra mạng rồi thử lại.'
+      : 'Could not connect to Google. Check your connection and try again.';
+  String get authGoogleRejected => isVi
+      ? 'Google chưa chấp nhận bản app này (mã 10). Hãy dùng email và mật khẩu.'
+      : 'Google has not approved this app build (error 10). Please use email and password.';
+  String get authGoogleFailed => isVi
+      ? 'Chưa đăng nhập được bằng Google. Hãy thử lại hoặc dùng email và mật khẩu.'
+      : 'Could not sign in with Google. Try again or use email and password.';
+
+  // Hộp thoại "Cần hỗ trợ" (settings_panel.dart). Giá trị loại vấn đề gửi lên
+  // máy chủ vẫn giữ tiếng Việt; chỉ dịch nhãn hiển thị.
+  String get supportTitle => isVi ? 'Cần hỗ trợ' : 'Get support';
+  String get supportCategoryLabel => isVi ? 'Loại vấn đề' : 'Issue type';
+  String supportCategoryLabelFor(String value) => switch (value) {
+    'Lỗi app' => isVi ? 'Lỗi app' : 'App error',
+    'Không nhận cảnh báo' => isVi ? 'Không nhận cảnh báo' : 'Not receiving alerts',
+    'Tài khoản' => isVi ? 'Tài khoản' : 'Account',
+    'Khác' => isVi ? 'Khác' : 'Other',
+    _ => value,
+  };
+  String get supportDescLabel => isVi ? 'Mô tả vấn đề' : 'Describe the issue';
+  String get supportDescHint => isVi
+      ? 'Nhập chi tiết vấn đề bạn đang gặp…'
+      : 'Describe the problem in detail…';
+  String get supportSend => isVi ? 'Gửi' : 'Send';
+  String get supportNeedDesc =>
+      isVi ? 'Vui lòng nhập mô tả.' : 'Please enter a description.';
+  String get supportSent => isVi
+      ? 'Đã gửi yêu cầu hỗ trợ. Quản trị viên sẽ sớm phản hồi!'
+      : 'Support request sent. The administrator will respond soon!';
+
+  // Hộp thoại cập nhật (update_dialog.dart).
+  String get updateDownloadFailed => isVi
+      ? 'Chưa tải được bản cập nhật. Kiểm tra mạng rồi bấm Thử lại.'
+      : 'Could not download the update. Check your connection and tap Retry.';
+  String get updateInstallerOpened => isVi
+      ? 'Đã mở trình cài đặt Android. Chọn "Cập nhật" để nâng cấp mà vẫn giữ nguyên dữ liệu.'
+      : 'Opened the Android installer. Tap "Update" to upgrade while keeping your data.';
+  String get updateAllowInstall => isVi
+      ? 'Hãy cho phép HeatWatch cài đặt ứng dụng, sau đó quay lại bấm "Cài đặt ngay".'
+      : 'Allow HeatWatch to install apps, then come back and tap "Install now".';
+  String get updateInstallFailed =>
+      isVi ? 'Cài đặt không thành công.' : 'Installation failed.';
+
+  // Liên kết Telegram (notify_consent.dart).
+  String get notifyResentCode => isVi
+      ? 'Đã gửi lại mã xác nhận mới về Telegram.'
+      : 'A new verification code was sent to Telegram.';
+  String get notifyNeed6Digits =>
+      isVi ? 'Vui lòng nhập đủ 6 chữ số.' : 'Please enter all 6 digits.';
+  String notifyLinkedShort(String who) => who.isEmpty
+      ? (isVi ? 'Liên kết thành công!' : 'Linked successfully!')
+      : (isVi ? 'Liên kết thành công với $who!' : 'Linked successfully with $who!');
+  String notifyLinkSteps(String bot) => isVi
+      ? 'Bấm "Mở Telegram" rồi nhấn Bắt đầu (Start) 1 lần trong bot $bot — app sẽ tự động liên kết.'
+      : 'Tap "Open Telegram", then tap Start once in the $bot bot — the app links automatically.';
+  String notifyResendIn(int seconds) =>
+      isVi ? 'Gửi lại mã (${seconds}s)' : 'Resend code (${seconds}s)';
+
+  // Xác minh email & tài khoản.
+  String get emailVerified => isVi ? 'Email đã xác minh.' : 'Email verified.';
+  String accountSignedInName(String name) =>
+      isVi ? 'Đã đăng nhập · $name' : 'Signed in · $name';
+  String get accountEmailVerified => isVi ? 'Đã xác minh' : 'Verified';
+  String get accountEmailUnverified =>
+      isVi ? 'Email chưa xác minh' : 'Email not verified';
+
   // Tab headings: 0=Thời tiết, 1=Bản đồ, 2=Cảnh báo, 3=Cài đặt
   String headingForTab(int tab) => switch (tab) {
     0 => isVi ? 'Thời tiết khu vực' : 'Regional Weather',

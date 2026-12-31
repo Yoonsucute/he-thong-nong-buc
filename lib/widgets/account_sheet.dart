@@ -541,7 +541,7 @@ class AccountCard extends StatelessWidget {
               const SizedBox(height: 10),
               Text(
                 user?.displayName.isNotEmpty == true
-                    ? 'Đã đăng nhập · ${user!.displayName}'
+                    ? s.accountSignedInName(user!.displayName)
                     : s.accountSignedInAs(user?.phoneMasked ?? '…'),
                 key: const ValueKey('account-phone-masked'),
               ),
@@ -557,18 +557,18 @@ class AccountCard extends StatelessWidget {
               if (user != null && user.email.isNotEmpty) ...[
                 const SizedBox(height: 6),
                 if (user.emailVerified)
-                  const Row(
-                    key: ValueKey('account-email-verified'),
+                  Row(
+                    key: const ValueKey('account-email-verified'),
                     children: [
-                      Icon(
+                      const Icon(
                         Icons.check_circle_rounded,
                         size: 18,
                         color: Colors.green,
                       ),
-                      SizedBox(width: 6),
+                      const SizedBox(width: 6),
                       Text(
-                        'Đã xác minh',
-                        style: TextStyle(
+                        s.accountEmailVerified,
+                        style: const TextStyle(
                           color: Colors.green,
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
@@ -586,10 +586,10 @@ class AccountCard extends StatelessWidget {
                         color: Theme.of(context).colorScheme.primary,
                       ),
                       const SizedBox(width: 6),
-                      const Expanded(
+                      Expanded(
                         child: Text(
-                          'Email chưa xác minh',
-                          style: TextStyle(fontSize: 12.5),
+                          s.accountEmailUnverified,
+                          style: const TextStyle(fontSize: 12.5),
                         ),
                       ),
                       FilledButton.tonal(

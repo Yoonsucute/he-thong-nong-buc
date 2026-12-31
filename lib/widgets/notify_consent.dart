@@ -202,8 +202,8 @@ class _NotifyLinkSheetState extends State<NotifyLinkSheet> {
         _startCooldown(link.resendCooldown);
         if (link.codeResent && mounted) {
           ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-            const SnackBar(
-              content: Text('Đã gửi lại mã xác nhận mới về Telegram.'),
+            SnackBar(
+              content: Text(AppStrings.of(context).notifyResentCode),
             ),
           );
         }
@@ -242,7 +242,7 @@ class _NotifyLinkSheetState extends State<NotifyLinkSheet> {
   Future<void> _verify() async {
     final code = _codeController.text.trim();
     if (!RegExp(r'^\d{6}$').hasMatch(code)) {
-      setState(() => _verifyError = 'Vui lòng nhập đủ 6 chữ số.');
+      setState(() => _verifyError = AppStrings.of(context).notifyNeed6Digits);
       return;
     }
     setState(() {
@@ -330,9 +330,7 @@ class _NotifyLinkSheetState extends State<NotifyLinkSheet> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      _who.isEmpty
-                          ? 'Liên kết thành công!'
-                          : 'Liên kết thành công với $_who!',
+                      s.notifyLinkedShort(_who),
                       key: const ValueKey('notify-linked'),
                     ),
                   ),
@@ -346,9 +344,7 @@ class _NotifyLinkSheetState extends State<NotifyLinkSheet> {
               ),
             ],
             _LinkPhase.waiting => [
-              Text(
-                'Bấm "Mở Telegram" rồi nhấn Bắt đầu (Start) 1 lần trong bot ${link?.bot ?? ''} — app sẽ tự động liên kết.',
-              ),
+              Text(s.notifyLinkSteps(link?.bot ?? '')),
               const SizedBox(height: 12),
               if (link?.url != null)
                 FilledButton.icon(
@@ -404,7 +400,7 @@ class _NotifyLinkSheetState extends State<NotifyLinkSheet> {
                         : () => _request(resend: true),
                     child: Text(
                       _resendCooldown > 0
-                          ? 'Gửi lại mã (${_resendCooldown}s)'
+                          ? s.notifyResendIn(_resendCooldown)
                           : (s.isVi ? 'Gửi lại mã' : 'Resend code'),
                     ),
                   ),

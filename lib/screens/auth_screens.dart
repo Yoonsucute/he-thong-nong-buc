@@ -45,14 +45,15 @@ String _googleProblem(BuildContext context, Object error) {
     return AppStrings.of(context).accountProblem(error);
   }
   debugPrint('Google sign-in: $error');
+  final s = AppStrings.of(context);
   if (error.code == 'network_error') {
-    return 'Không kết nối được Google. Hãy kiểm tra mạng rồi thử lại.';
+    return s.authGoogleNetwork;
   }
   // Mã 10 (DEVELOPER_ERROR): SHA-1 của khóa ký app chưa khai báo trên Google Cloud.
   if (RegExp(r'(^|\D)10:').hasMatch(error.message ?? '')) {
-    return 'Google chưa chấp nhận bản app này (mã 10). Hãy dùng email và mật khẩu.';
+    return s.authGoogleRejected;
   }
-  return 'Chưa đăng nhập được bằng Google. Hãy thử lại hoặc dùng email và mật khẩu.';
+  return s.authGoogleFailed;
 }
 
 /// Màn hình Đăng nhập riêng biệt cho app HeatWatch.
@@ -100,14 +101,14 @@ class _LoginPageState extends State<LoginPage> {
     final password = _password.text;
     if (!_emailRegex.hasMatch(email)) {
       setState(() {
-        _error = 'Vui lòng nhập email hợp lệ.';
+        _error = AppStrings.of(context).authInvalidEmail;
         _message = null;
       });
       return;
     }
     if (password.isEmpty) {
       setState(() {
-        _error = 'Vui lòng nhập mật khẩu.';
+        _error = AppStrings.of(context).authEmptyPassword;
         _message = null;
       });
       return;
@@ -165,23 +166,23 @@ class _LoginPageState extends State<LoginPage> {
     final sentMessage = await showDialog<String>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Quên mật khẩu?'),
+        builder: (context, setDialogState) {
+          final s = AppStrings.of(context);
+          return AlertDialog(
+          title: Text(s.authForgotTitle),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
-                'Nhập email đã đăng ký để nhận liên kết đặt lại mật khẩu.',
-              ),
+              Text(s.authForgotBody),
               const SizedBox(height: 12),
               TextField(
                 key: const ValueKey('forgot-email'),
                 controller: _forgotEmail,
                 keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(
-                  labelText: 'Email',
-                  hintText: 'ten@gmail.com',
+                decoration: InputDecoration(
+                  labelText: s.authEmailLabel,
+                  hintText: s.authEmailHint,
                 ),
               ),
               if (dialogError != null) ...[
@@ -201,7 +202,7 @@ class _LoginPageState extends State<LoginPage> {
               onPressed: sending
                   ? null
                   : () => Navigator.of(dialogContext).pop(),
-              child: const Text('Hủy'),
+              child: Text(s.cancel),
             ),
             FilledButton(
               key: const ValueKey('forgot-submit'),
@@ -211,7 +212,7 @@ class _LoginPageState extends State<LoginPage> {
                       final email = _forgotEmail.text.trim();
                       if (!_emailRegex.hasMatch(email)) {
                         setDialogState(
-                          () => dialogError = 'Vui lòng nhập email hợp lệ.',
+                          () => dialogError = s.authInvalidEmail,
                         );
                         return;
                       }
@@ -239,10 +240,11 @@ class _LoginPageState extends State<LoginPage> {
                       height: 16,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Text('Gửi liên kết'),
+                  : Text(s.authSendLink),
             ),
           ],
-        ),
+        );
+        },
       ),
     );
     if (sentMessage != null && sentMessage.isNotEmpty && mounted) {
@@ -269,9 +271,10 @@ class _LoginPageState extends State<LoginPage> {
   @override
   Widget build(BuildContext context) {
     final hw = HeatWatchColors.of(context);
+    final s = AppStrings.of(context);
     return _AuthShell(
-      title: 'Đăng nhập',
-      subtitle: 'Theo dõi nhiệt độ và nhận cảnh báo HeatWatch',
+      title: s.authLoginTitle,
+      subtitle: s.authLoginSubtitle,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -299,8 +302,8 @@ class _LoginPageState extends State<LoginPage> {
             textInputAction: TextInputAction.next,
             onChanged: (_) => setState(() {}),
             decoration: InputDecoration(
-              labelText: 'Email',
-              hintText: 'ten@gmail.com',
+              labelText: s.authEmailLabel,
+              hintText: s.authEmailHint,
               prefixIcon: const Icon(Icons.email_outlined),
               suffixIcon: _isEmailValid
                   ? const Icon(Icons.check_circle_rounded, color: Colors.green)
@@ -317,7 +320,7 @@ class _LoginPageState extends State<LoginPage> {
             onChanged: (_) => setState(() {}),
             onSubmitted: (_) => _submit(),
             decoration: InputDecoration(
-              labelText: 'Mật khẩu',
+              labelText: s.authPasswordLabel,
               prefixIcon: const Icon(Icons.lock_outline_rounded),
               suffixIcon: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -343,7 +346,7 @@ class _LoginPageState extends State<LoginPage> {
             child: TextButton(
               key: const ValueKey('login-forgot'),
               onPressed: _busy ? null : _openForgotDialog,
-              child: const Text('Quên mật khẩu?'),
+              child: Text(s.authForgotTitle),
             ),
           ),
           const SizedBox(height: 4),
@@ -359,7 +362,7 @@ class _LoginPageState extends State<LoginPage> {
                     height: 18,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Text('Đăng nhập'),
+                : Text(s.authLoginButton),
           ),
           // Bản web: thư viện Google không trả idToken nên chưa dùng được.
           if (!kIsWeb) ...[
@@ -371,7 +374,7 @@ class _LoginPageState extends State<LoginPage> {
                 padding: const EdgeInsets.symmetric(vertical: 13),
               ),
               icon: const Icon(Icons.g_mobiledata_rounded, size: 22),
-              label: const Text('Đăng nhập bằng Google'),
+              label: Text(s.authGoogleSignIn),
             ),
           ],
           const SizedBox(height: 14),
@@ -380,13 +383,13 @@ class _LoginPageState extends State<LoginPage> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(
-                'Chưa có tài khoản? ',
+                s.authNoAccount,
                 style: TextStyle(color: hw.muted, fontSize: 13.5),
               ),
               TextButton(
                 key: const ValueKey('login-to-register'),
                 onPressed: _busy ? null : _goToRegister,
-                child: const Text('Đăng ký ngay'),
+                child: Text(s.authRegisterNow),
               ),
             ],
           ),
@@ -446,36 +449,36 @@ class _RegisterPageState extends State<RegisterPage> {
       _confirm.text.isNotEmpty && _confirm.text == _password.text;
 
   void _validateName(String value) {
+    final s = AppStrings.of(context);
     setState(() {
-      _nameError = value.trim().isEmpty ? 'Vui lòng nhập họ và tên.' : null;
+      _nameError = value.trim().isEmpty ? s.authEmptyName : null;
     });
   }
 
   void _validateEmail(String value) {
+    final s = AppStrings.of(context);
     final trimmed = value.trim();
     setState(() {
       _emailError = trimmed.isEmpty || !_emailRegex.hasMatch(trimmed)
-          ? 'Email không hợp lệ (ví dụ: ten@gmail.com).'
+          ? s.authBadEmailExample
           : null;
     });
   }
 
   void _validatePassword(String value) {
+    final s = AppStrings.of(context);
     setState(() {
-      _passwordError = value.length < 8 ? 'Mật khẩu tối thiểu 8 ký tự.' : null;
+      _passwordError = value.length < 8 ? s.authPasswordTooShort : null;
       if (_confirm.text.isNotEmpty) {
-        _confirmError = _confirm.text != value
-            ? 'Hai ô mật khẩu chưa khớp.'
-            : null;
+        _confirmError = _confirm.text != value ? s.authPasswordMismatch : null;
       }
     });
   }
 
   void _validateConfirm(String value) {
+    final s = AppStrings.of(context);
     setState(() {
-      _confirmError = value != _password.text
-          ? 'Hai ô mật khẩu chưa khớp.'
-          : null;
+      _confirmError = value != _password.text ? s.authPasswordMismatch : null;
     });
   }
 
@@ -494,12 +497,13 @@ class _RegisterPageState extends State<RegisterPage> {
     }
     if (!_termsAccepted) {
       setState(() {
-        _serverError = 'Vui lòng đồng ý với điều khoản sử dụng để tiếp tục.';
+        _serverError = AppStrings.of(context).authNeedTerms;
       });
       return;
     }
     FocusManager.instance.primaryFocus?.unfocus();
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final successMessage = AppStrings.of(context).authRegisterSuccess;
     setState(() {
       _busy = true;
       _serverError = null;
@@ -513,11 +517,7 @@ class _RegisterPageState extends State<RegisterPage> {
         termsAccepted: _termsAccepted,
       );
       messenger?.showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Đăng ký thành công! Vui lòng kiểm tra email xác minh và đăng nhập.',
-          ),
-        ),
+        SnackBar(content: Text(successMessage)),
       );
       if (!mounted) return;
       if (widget.onSwitchToLogin != null) {
@@ -583,9 +583,10 @@ class _RegisterPageState extends State<RegisterPage> {
   @override
   Widget build(BuildContext context) {
     final hw = HeatWatchColors.of(context);
+    final s = AppStrings.of(context);
     return _AuthShell(
-      title: 'Đăng ký tài khoản',
-      subtitle: 'Tạo tài khoản HeatWatch mới',
+      title: s.authRegisterTitle,
+      subtitle: s.authRegisterSubtitle,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -604,8 +605,8 @@ class _RegisterPageState extends State<RegisterPage> {
             textInputAction: TextInputAction.next,
             onChanged: _validateName,
             decoration: InputDecoration(
-              labelText: 'Họ tên',
-              hintText: 'Nguyễn Văn A',
+              labelText: s.authFullNameLabel,
+              hintText: s.authFullNameHint,
               prefixIcon: const Icon(Icons.person_outline_rounded),
               errorText: _nameError,
               suffixIcon: _isNameValid
@@ -622,8 +623,8 @@ class _RegisterPageState extends State<RegisterPage> {
             textInputAction: TextInputAction.next,
             onChanged: _validateEmail,
             decoration: InputDecoration(
-              labelText: 'Email',
-              hintText: 'ten@gmail.com',
+              labelText: s.authEmailLabel,
+              hintText: s.authEmailHint,
               prefixIcon: const Icon(Icons.email_outlined),
               errorText: _emailError,
               suffixIcon: _isEmailValid
@@ -640,7 +641,7 @@ class _RegisterPageState extends State<RegisterPage> {
             textInputAction: TextInputAction.next,
             onChanged: _validatePassword,
             decoration: InputDecoration(
-              labelText: 'Mật khẩu (tối thiểu 8 ký tự)',
+              labelText: s.authPasswordMinLabel,
               prefixIcon: const Icon(Icons.lock_outline_rounded),
               errorText: _passwordError,
               suffixIcon: Row(
@@ -672,7 +673,7 @@ class _RegisterPageState extends State<RegisterPage> {
             onChanged: _validateConfirm,
             onSubmitted: (_) => _submit(),
             decoration: InputDecoration(
-              labelText: 'Nhập lại mật khẩu',
+              labelText: s.authConfirmLabel,
               prefixIcon: const Icon(Icons.lock_reset_rounded),
               errorText: _confirmError,
               suffixIcon: Row(
@@ -706,9 +707,9 @@ class _RegisterPageState extends State<RegisterPage> {
                   }),
             controlAffinity: ListTileControlAffinity.leading,
             contentPadding: EdgeInsets.zero,
-            title: const Text(
-              'Tôi đồng ý với Điều khoản sử dụng và Chính sách bảo mật',
-              style: TextStyle(fontSize: 13),
+            title: Text(
+              s.authTermsCheckbox,
+              style: const TextStyle(fontSize: 13),
             ),
           ),
           const SizedBox(height: 8),
@@ -724,7 +725,7 @@ class _RegisterPageState extends State<RegisterPage> {
                     height: 18,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Text('Đăng ký'),
+                : Text(s.authRegisterButton),
           ),
           // Bản web: thư viện Google không trả idToken nên chưa dùng được.
           if (!kIsWeb) ...[
@@ -736,11 +737,11 @@ class _RegisterPageState extends State<RegisterPage> {
                 padding: const EdgeInsets.symmetric(vertical: 13),
               ),
               icon: const Icon(Icons.g_mobiledata_rounded, size: 22),
-              label: const Text('Đăng ký bằng Google'),
+              label: Text(s.authGoogleSignUp),
             ),
             const SizedBox(height: 6),
             Text(
-              'Đăng ký bằng Google nghĩa là bạn đồng ý với Điều khoản sử dụng và Chính sách bảo mật.',
+              s.authGoogleTerms,
               textAlign: TextAlign.center,
               style: TextStyle(color: hw.muted, fontSize: 12),
             ),
@@ -751,13 +752,13 @@ class _RegisterPageState extends State<RegisterPage> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(
-                'Đã có tài khoản? ',
+                s.authHaveAccount,
                 style: TextStyle(color: hw.muted, fontSize: 13.5),
               ),
               TextButton(
                 key: const ValueKey('register-to-login'),
                 onPressed: _busy ? null : _goToLogin,
-                child: const Text('Đăng nhập'),
+                child: Text(s.authSignInLink),
               ),
             ],
           ),
@@ -791,10 +792,15 @@ class _AuthShell extends StatelessWidget {
               child: Container(
                 key: const ValueKey('account-sheet'),
                 decoration: elevatedCardDecoration(hw, radius: 24),
-                padding: const EdgeInsets.fromLTRB(20, 24, 20, 18),
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 18),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    const Align(
+                      alignment: Alignment.centerRight,
+                      child: _AuthLanguageToggle(),
+                    ),
+                    const SizedBox(height: 4),
                     Container(
                       width: 56,
                       height: 56,
@@ -864,6 +870,62 @@ class _StatusBanner extends StatelessWidget {
       child: Text(
         text,
         style: TextStyle(color: color, fontSize: 13, height: 1.35),
+      ),
+    );
+  }
+}
+
+/// Nút đổi ngôn ngữ ngay trên màn đăng nhập/đăng ký, vì Cài đặt chỉ mở được
+/// sau khi đăng nhập.
+class _AuthLanguageToggle extends StatelessWidget {
+  const _AuthLanguageToggle();
+
+  @override
+  Widget build(BuildContext context) {
+    final hw = HeatWatchColors.of(context);
+    final scope = AppScope.maybeOf(context);
+    final language = scope?.language ?? AppLanguage.vi;
+
+    Widget item(String label, AppLanguage value) {
+      final selected = language == value;
+      return InkWell(
+        borderRadius: BorderRadius.circular(9),
+        onTap: () => scope?.setLanguage(value),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            gradient: selected
+                ? LinearGradient(colors: [hw.blue, hw.turquoise])
+                : null,
+            borderRadius: BorderRadius.circular(9),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: selected ? Colors.white : hw.muted,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      key: const ValueKey('auth-language-toggle'),
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: hw.subtleSurface,
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(color: hw.cardBorder),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          item('VI', AppLanguage.vi),
+          item('EN', AppLanguage.en),
+        ],
       ),
     );
   }

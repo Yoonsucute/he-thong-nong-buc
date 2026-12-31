@@ -319,4 +319,28 @@ void main() {
       expect(valid.user?.email, 'user@example.com');
     },
   );
+
+  testWidgets('login screen language toggle switches VI to English', (
+    tester,
+  ) async {
+    final server = AccountServer();
+    final session = AccountSession();
+    await tester.pumpWidget(host(server.api(), session));
+    await tester.tap(find.byKey(const ValueKey('account-open-login')));
+    await tester.pumpAndSettle();
+
+    // Bắt đầu tiếng Việt.
+    expect(find.text('Đăng nhập'), findsWidgets);
+    expect(find.text('Quên mật khẩu?'), findsOneWidget);
+
+    // Bấm EN ngay trên màn đăng nhập (chưa cần đăng nhập để vào Cài đặt).
+    expect(find.byKey(const ValueKey('auth-language-toggle')), findsOneWidget);
+    await tester.tap(find.text('EN'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Đăng nhập'), findsNothing);
+    expect(find.text('Sign in'), findsWidgets);
+    expect(find.text('Forgot password?'), findsOneWidget);
+    expect(find.text("Don't have an account? "), findsOneWidget);
+  });
 }

@@ -377,11 +377,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
     );
     if (sent == true && mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Đã gửi yêu cầu hỗ trợ. Quản trị viên sẽ sớm phản hồi!',
-          ),
-        ),
+        SnackBar(content: Text(AppStrings.of(context).supportSent)),
       );
     }
   }
@@ -471,9 +467,10 @@ class _SupportDialogState extends State<_SupportDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
     return AlertDialog(
       key: const ValueKey('support-dialog'),
-      title: const Text('Cần hỗ trợ'),
+      title: Text(s.supportTitle),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -482,13 +479,16 @@ class _SupportDialogState extends State<_SupportDialog> {
             DropdownButtonFormField<String>(
               key: const ValueKey('support-category'),
               initialValue: _category,
-              decoration: const InputDecoration(
-                labelText: 'Loại vấn đề',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: s.supportCategoryLabel,
+                border: const OutlineInputBorder(),
               ),
               items: [
                 for (final c in _categories)
-                  DropdownMenuItem(value: c, child: Text(c)),
+                  DropdownMenuItem(
+                    value: c,
+                    child: Text(s.supportCategoryLabelFor(c)),
+                  ),
               ],
               onChanged: _sending
                   ? null
@@ -504,8 +504,8 @@ class _SupportDialogState extends State<_SupportDialog> {
               maxLength: 2000,
               enabled: !_sending,
               decoration: InputDecoration(
-                labelText: 'Mô tả vấn đề',
-                hintText: 'Nhập chi tiết vấn đề bạn đang gặp…',
+                labelText: s.supportDescLabel,
+                hintText: s.supportDescHint,
                 errorText: _error,
                 border: const OutlineInputBorder(),
               ),
@@ -516,7 +516,7 @@ class _SupportDialogState extends State<_SupportDialog> {
       actions: [
         TextButton(
           onPressed: _sending ? null : () => Navigator.of(context).pop(false),
-          child: const Text('Hủy'),
+          child: Text(s.cancel),
         ),
         FilledButton(
           key: const ValueKey('support-submit-btn'),
@@ -525,7 +525,7 @@ class _SupportDialogState extends State<_SupportDialog> {
               : () async {
                   final desc = _description.text.trim();
                   if (desc.isEmpty) {
-                    setState(() => _error = 'Vui lòng nhập mô tả.');
+                    setState(() => _error = s.supportNeedDesc);
                     return;
                   }
                   setState(() {
@@ -555,7 +555,7 @@ class _SupportDialogState extends State<_SupportDialog> {
                   height: 16,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Text('Gửi'),
+              : Text(s.supportSend),
         ),
       ],
     );

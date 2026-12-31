@@ -173,7 +173,7 @@ class _AppUpdateScreenState extends State<AppUpdateScreen> {
       if (!mounted) return;
       setState(() {
         _phase = _UpdatePhase.error;
-        _message = 'Chưa tải được bản cập nhật. Kiểm tra mạng rồi bấm Thử lại.';
+        _message = AppStrings.of(context).updateDownloadFailed;
       });
     }
   }
@@ -197,26 +197,22 @@ class _AppUpdateScreenState extends State<AppUpdateScreen> {
         ? await widget.onInstall!(path, widget.release.sha256)
         : await AppUpdater.installApk(path, widget.release.sha256);
     if (!mounted) return;
+    final s = AppStrings.of(context);
     if (res.launched) {
       setState(() {
         _phase = _UpdatePhase.readyToInstall;
-        _message =
-            'Đã mở trình cài đặt Android. Chọn "Cập nhật" để nâng cấp mà vẫn giữ nguyên dữ liệu.';
+        _message = s.updateInstallerOpened;
       });
     } else if (res.needsPermission) {
       setState(() {
         _phase = _UpdatePhase.readyToInstall;
-        _message = res.message.isNotEmpty
-            ? res.message
-            : 'Hãy cho phép HeatWatch cài đặt ứng dụng, sau đó quay lại bấm "Cài đặt ngay".';
+        _message = res.message.isNotEmpty ? res.message : s.updateAllowInstall;
       });
     } else {
       _badFile = true;
       setState(() {
         _phase = _UpdatePhase.error;
-        _message = res.message.isNotEmpty
-            ? res.message
-            : 'Cài đặt không thành công.';
+        _message = res.message.isNotEmpty ? res.message : s.updateInstallFailed;
       });
     }
   }

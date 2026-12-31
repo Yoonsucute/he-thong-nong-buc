@@ -1,8 +1,14 @@
 # Tiến độ dự án HeatWatch
 
-Cập nhật: 26/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md) (báo cáo cũ 05/12 đã lưu trữ ở [docs_archive/BAO_CAO_TINH_TRANG.md](docs_archive/BAO_CAO_TINH_TRANG.md)). Dựa trên mã nguồn hiện tại và cấu hình `backend/.env` trên máy phát triển.
+Cập nhật: 31/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md) (báo cáo cũ 05/12 đã lưu trữ ở [docs_archive/BAO_CAO_TINH_TRANG.md](docs_archive/BAO_CAO_TINH_TRANG.md)). Dựa trên mã nguồn hiện tại và cấu hình `backend/.env` trên máy phát triển.
 
 ## ✅ Đã làm được
+
+### Đưa toàn bộ lên GitHub riêng tư (31/12/2026)
+- [x] Kiểm tra trước khi đẩy: backend 460/460, Flutter 324 đạt (2 bỏ qua), `flutter analyze` sạch; không thấy mật khẩu Gmail, token Telegram, khóa Gemini trong mã nguồn hay lịch sử git.
+- [x] `tool/sao_luu_mat.ps1`: gom MySQL `iot_db`, `backend/.env`, `backend/instance` (trừ APK) và CSV huấn luyện thành một file 7z mã hóa AES-256 `sao_luu/heatwatch_du_lieu_mat.7z`; mật khẩu tự gõ, không lưu ở đâu. Đã thử bằng mật khẩu tạm.
+- [ ] Người dùng chuyển repo GitHub sang **Private** (31/12 vẫn đang công khai).
+- [ ] Người dùng chạy `tool/sao_luu_mat.ps1`, tự gõ mật khẩu; sau đó commit file 7z và đẩy lên.
 
 ### Video demo nộp trường (kiểm tra 19–20/12/2026)
 Yêu cầu: tên `STT_Họ Và Tên_Lớp_Video Demo.mp4`, khoảng 5 phút trình diễn sản phẩm. Bản hiện có `bao_ve_do_an/HeatWatch_Demo_Bao_Ve.mp4` (dựng bằng `tool/make_demo_video.py`) **chưa đạt**; chi tiết trong [bao_ve_do_an/video_demo/KET_QUA_KIEM_TRA_VIDEO.md](bao_ve_do_an/video_demo/KET_QUA_KIEM_TRA_VIDEO.md):
@@ -236,6 +242,7 @@ Yêu cầu: tên `STT_Họ Và Tên_Lớp_Video Demo.mp4`, khoảng 5 phút trì
 - [x] Tìm đường tránh nóng, tô màu từng đoạn; báo mưa từ trạm thật gần tuyến.
 - [x] Thẻ "Môi trường & Cảnh báo sức khỏe".
 - [x] Giao diện sáng/tối, tiếng Việt/tiếng Anh, đổi địa chỉ máy chủ ngay trong app.
+- [x] Dịch tiếng Anh phủ kín màn Đăng nhập/Đăng ký/Quên mật khẩu và các hộp thoại còn sót (Cần hỗ trợ, cập nhật app, liên kết Telegram, trạng thái tài khoản); thêm nút gạt VI/EN ngay màn đăng nhập để chọn tiếng Anh trước khi vào Cài đặt. Test `test/account_test.dart` ("login screen language toggle"), 29/12/2026.
 - [x] APK release: `build/app/outputs/flutter-apk/app-release.apk`, build lúc 19:46 ngày 03/12/2026. Bản này chưa có các sửa đổi app của buổi tối.
 - [x] Bản web release chạy nhanh (`.\tool\check_flutter.ps1 web`, mở ở `localhost:8080`): hiện dữ liệu sau ~0,5 giây, có màn chờ nền tối, CanvasKit đóng gói kèm; bản đồ nền tối khi chờ ảnh vệ tinh, không hủy ô ảnh giữa chừng, 06/12/2026.
 - [x] Trợ lý giọng nói: nút mic nghe tiếng Việt, app tự tìm đường tránh nóng (trước 11/12 gọi là "tránh mưa"), xem thời tiết một nơi, mở tab, định vị; đọc câu trả lời. Backend `/api/assistant` dùng Claude khi có khóa, không thì dùng bộ hiểu lệnh tiếng Việt có sẵn (`backend/voice_assistant.py`), 06/12/2026.
