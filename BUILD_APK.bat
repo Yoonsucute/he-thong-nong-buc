@@ -1,0 +1,20 @@
+@echo off
+cd /d "%~dp0"
+echo === Build APK voi link cong khai co dinh ===
+rem Duong dan co dau nhay ' (Due'bass) lam Gradle loi, nen build qua o dia ao.
+set "DRV="
+if exist Z:\pubspec.yaml set "DRV=Z:"
+if not defined DRV if not exist Y:\ (subst Y: "%~dp0." & set "DRV=Y:")
+if not defined DRV (echo Khong tao duoc o dia ao. & pause & exit /b 1)
+cd /d %DRV%\
+echo Dung cac Gradle daemon cu de giai phong RAM...
+call android\gradlew.bat -p android --stop >nul 2>&1
+echo Dang build tai %DRV%\ ...
+echo App luon vao may chu qua link cong khai (khong dung Wi-Fi nha).
+call flutter build apk --release --dart-define=API_BASE_URL=https://heatwatch.tail74c864.ts.net > "%~dp0build_apk.log" 2>&1
+set "KQ=%errorlevel%"
+type "%~dp0build_apk.log"
+echo.
+if "%KQ%"=="0" (echo === BUILD THANH CONG: build\app\outputs\flutter-apk\app-release.apk ===) else (echo === BUILD LOI - gui anh man hinh nay cho Claude ===)
+pause
+exit /b %KQ%

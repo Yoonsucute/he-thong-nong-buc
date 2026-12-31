@@ -77,29 +77,40 @@ BoxDecoration elevatedCardDecoration(
   ],
 );
 
+/// Màu 5 mức thang NOAA (xem kHeatLevelThresholds): An toàn, Thận trọng,
+/// Rất thận trọng, Nguy hiểm, Cực kỳ nguy hiểm; xám khi chưa có số.
 Color levelColor(int level) => switch (level) {
-  2 => const Color(0xFFDC2626),
-  1 => const Color(0xFFD97706),
+  4 => const Color(0xFF9F1239),
+  3 => const Color(0xFFDC2626),
+  2 => const Color(0xFFEA580C),
+  1 => const Color(0xFFCA8A04),
   0 => const Color(0xFF0D9488),
   _ => const Color(0xFF64748B),
 };
 
-Color adaptiveLevelColor(BuildContext context, int level) {
-  final hw = HeatWatchColors.of(context);
-  return switch (level) {
-    2 => hw.danger,
-    1 => hw.caution,
-    0 => hw.safe,
-    _ => hw.offline,
-  };
-}
+Color adaptiveLevelColor(BuildContext context, int level) =>
+    heatLevelColor(HeatWatchColors.of(context), level);
+
+Color heatLevelColor(HeatWatchColors hw, int level) => switch (level) {
+  4 => Color.lerp(hw.danger, const Color(0xFF9333EA), .45)!,
+  3 => hw.danger,
+  2 => Color.lerp(hw.caution, hw.danger, .45)!,
+  1 => hw.caution,
+  0 => hw.safe,
+  _ => hw.offline,
+};
 
 Color _levelColorOnSky(int level) => switch (level) {
-  2 => const Color(0xFFFFB4BA),
+  4 => const Color(0xFFF0ABFC),
+  3 => const Color(0xFFFFB4BA),
+  2 => const Color(0xFFFDBA74),
   1 => const Color(0xFFFDE68A),
   0 => const Color(0xFF99F6E4),
   _ => const Color(0xFFE2EEFF),
 };
+
+/// Thanh màu chỉ số nóng bức hiện từ 20 °C tới 60 °C.
+const _spectrumMin = 20.0, _spectrumMax = 60.0;
 
 class StatusBadge extends StatelessWidget {
   const StatusBadge({super.key, required this.level, this.onDark = false});
@@ -353,7 +364,7 @@ class Metrics extends StatelessWidget {
                     border: Border.all(color: hw.cardBorder),
                   ),
                   child: Text(
-                    'Trạm',
+                    AppStrings.of(context).isVi ? 'Trạm' : 'Station',
                     style: TextStyle(
                       fontSize: 9,
                       fontWeight: FontWeight.w700,
@@ -401,9 +412,10 @@ class HeatIndexCard extends StatelessWidget {
 
   double? _spectrumFraction(double? heat) {
     if (heat == null) return null;
-    if (heat <= 32) return ((heat - 20) / 12 * 0.476).clamp(0.02, 0.476);
-    if (heat <= 38) return 0.476 + (heat - 32) / 6 * 0.286;
-    return (0.762 + (heat - 38) / 6 * 0.238).clamp(0.762, 0.98);
+    return ((heat - _spectrumMin) / (_spectrumMax - _spectrumMin)).clamp(
+      0.02,
+      0.98,
+    );
   }
 
   @override
@@ -491,39 +503,33 @@ class HeatIndexCard extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      Expanded(
-                        flex: 48,
-                        child: Container(
-                          height: 6,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFF2DD4BF),
-                            borderRadius: BorderRadius.horizontal(
-                              left: Radius.circular(999),
+                      for (final (i, from) in [
+                        _spectrumMin,
+                        ...kHeatLevelThresholds,
+                      ].indexed) ...[
+                        if (i > 0) const SizedBox(width: 3),
+                        Expanded(
+                          flex:
+                              (((i < kHeatLevelThresholds.length
+                                              ? kHeatLevelThresholds[i]
+                                              : _spectrumMax) -
+                                          from) *
+                                      10)
+                                  .round(),
+                          child: Container(
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: _levelColorOnSky(i),
+                              borderRadius: BorderRadius.horizontal(
+                                left: Radius.circular(i == 0 ? 999 : 0),
+                                right: Radius.circular(
+                                  i == kHeatLevelThresholds.length ? 999 : 0,
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 3),
-                      Expanded(
-                        flex: 28,
-                        child: Container(
-                          height: 6,
-                          color: const Color(0xFFFBBF24),
-                        ),
-                      ),
-                      const SizedBox(width: 3),
-                      Expanded(
-                        flex: 24,
-                        child: Container(
-                          height: 6,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFFF87171),
-                            borderRadius: BorderRadius.horizontal(
-                              right: Radius.circular(999),
-                            ),
-                          ),
-                        ),
-                      ),
+                      ],
                     ],
                   ),
                   Positioned(
@@ -551,30 +557,53 @@ class HeatIndexCard extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 6),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Flexible(
-                  child: Text(
-                    s.thresholdScaleSafe,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 10,
-                      color: Color(0xFFD0E7FF),
-                    ),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final width = constraints.maxWidth;
+                // Đặt từng nhãn mốc nhiệt đúng theo tỉ lệ tuyến tính 20..60 °C
+                // để khớp từng vạch phân đoạn màu và vị trí chấm chỉ báo.
+                return SizedBox(
+                  height: 15,
+                  width: width,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Positioned(
+                        left: 0,
+                        top: 0,
+                        child: Text(
+                          s.warningLabel(0),
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: Color(0xFFD0E7FF),
+                          ),
+                        ),
+                      ),
+                      for (final from in kHeatLevelThresholds)
+                        Positioned(
+                          left:
+                              ((from - _spectrumMin) /
+                                          (_spectrumMax - _spectrumMin) *
+                                          width -
+                                      14)
+                                  .clamp(0.0, math.max(0.0, width - 28)),
+                          top: 0,
+                          child: SizedBox(
+                            width: 28,
+                            child: Text(
+                              '${from.round()}°C',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 10,
+                                color: Color(0xFFD0E7FF),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-                ),
-                const SizedBox(width: 6),
-                const Text(
-                  '32°C',
-                  style: TextStyle(fontSize: 10, color: Color(0xFFD0E7FF)),
-                ),
-                const SizedBox(width: 6),
-                const Text(
-                  '38°C+',
-                  style: TextStyle(fontSize: 10, color: Color(0xFFD0E7FF)),
-                ),
-              ],
+                );
+              },
             ),
           ],
         ],
@@ -640,6 +669,7 @@ class StationQuickView extends StatelessWidget {
                           ),
                         ),
                       ),
+                      if (station.isVirtual) const SimulatedBadge(),
                       // Tên riêng (ví dụ trạm ảo "Ảo 01 · Chợ Bến Thành"):
                       // ghi thêm số trạm; tên đã là "Trạm 01" thì thôi.
                       if (station.code != station.name)
@@ -941,12 +971,8 @@ class _TrendPainter extends CustomPainter {
     if (values.length <= 12) {
       for (var i = 0; i < points.length; i++) {
         final point = points[i];
-        final dotColor = switch (warningLevel(values[i])) {
-          2 => hw.danger,
-          1 => hw.caution,
-          0 => hw.safe,
-          _ => color,
-        };
+        final level = warningLevel(values[i]);
+        final dotColor = level < 0 ? color : heatLevelColor(hw, level);
         canvas.drawCircle(point, 5.5, Paint()..color = hw.cardSurface);
         canvas.drawCircle(point, 3.6, Paint()..color = dotColor);
       }
@@ -960,4 +986,80 @@ class _TrendPainter extends CustomPainter {
       oldDelegate.high != high ||
       oldDelegate.forecast != forecast ||
       oldDelegate.hw != hw;
+}
+
+/// Huy hiệu "MÔ PHỎNG" cho trạm ảo (số liệu giả lập): viền nét xám, để không
+/// lẫn với trạm IoT thật ở danh sách, chi tiết trạm và bản đồ.
+class SimulatedBadge extends StatelessWidget {
+  const SimulatedBadge({
+    super.key,
+    this.fontSize = 11,
+    this.semanticNote = true,
+  });
+
+  final double fontSize;
+  final bool semanticNote;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final hw = HeatWatchColors.of(context);
+    final badge = Container(
+      key: const ValueKey('simulated-badge'),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: hw.subtleSurface,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: hw.muted, width: 1.2),
+      ),
+      child: Text(
+        s.simulatedBadge,
+        style: TextStyle(
+          fontSize: fontSize,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.4,
+          color: hw.muted,
+        ),
+      ),
+    );
+    if (!semanticNote) {
+      return ExcludeSemantics(child: badge);
+    }
+    return Semantics(label: s.simulatedStationNote, child: badge);
+  }
+}
+
+/// Ghi chú nền xám cho số liệu/dự báo của trạm mô phỏng.
+class SimulatedNote extends StatelessWidget {
+  const SimulatedNote({super.key, required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final hw = HeatWatchColors.of(context);
+    return Container(
+      key: const ValueKey('simulated-note'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: hw.subtleSurface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: hw.cardBorder),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.science_outlined, size: 15, color: hw.muted),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(fontSize: 11, color: hw.muted, height: 1.4),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

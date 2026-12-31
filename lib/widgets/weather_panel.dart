@@ -13,6 +13,10 @@ import '../services/user_location_service.dart';
 import '../theme/app_theme.dart';
 import 'dashboard_widgets.dart';
 
+/// Bán kính lấy số đo trạm cho một vị trí; khớp SENSOR_RADIUS_KM (3 km) của
+/// backend/weather.py.
+const kWeatherStationRadiusMeters = 3000;
+
 class WeatherPanel extends StatefulWidget {
   const WeatherPanel({
     super.key,
@@ -22,6 +26,7 @@ class WeatherPanel extends StatefulWidget {
     required this.autoRefresh,
     this.onLocationSelected,
     this.onLocationCleared,
+    this.nowProvider,
   });
 
   final ApiService api;
@@ -30,6 +35,7 @@ class WeatherPanel extends StatefulWidget {
   final bool autoRefresh;
   final void Function(LatLng point, String label)? onLocationSelected;
   final VoidCallback? onLocationCleared;
+  final DateTime Function()? nowProvider;
 
   @override
   State<WeatherPanel> createState() => WeatherPanelState();
@@ -70,9 +76,12 @@ class WeatherPanelState extends State<WeatherPanel> {
   static const _city = LatLng(10.78, 106.70);
   static const _recentPlacesKey = 'heatwatch_recent_weather_places_v1';
   Timer? _timer;
+  Timer? _clockTimer;
+  String _clockHourKey = '';
+  int _selectedForecastIndex = 0;
   LocalWeather? _data;
   String? _stationId, _loadedKey, _error;
-  String? _forecastStationId, _forecastError;
+  String? _forecastStationId, _forecastError, _forecastErrorCode;
   Forecast? _forecast;
   bool _forecastLoading = false;
   int _forecastRevision = 0;
@@ -88,6 +97,7 @@ class WeatherPanelState extends State<WeatherPanel> {
   List<_SavedPlace> _recentPlaces = const [];
   _SavedPlace? _selectedPlace;
   bool _busy = false, _locating = false, _locationFailed = false;
+  String? _errorCode;
   int _revision = 0;
 
   Station? get _station {
@@ -96,6 +106,8 @@ class WeatherPanelState extends State<WeatherPanel> {
       const dist = Distance();
       Station? nearest;
       double? bestMeters;
+      // Trạm thật trong bán kính luôn được chọn trước trạm mô phỏng (giống
+      // /api/weather của máy chủ).
       for (final st in widget.stations) {
         final loc = st.location;
         if (loc == null) continue;
@@ -104,22 +116,28 @@ class WeatherPanelState extends State<WeatherPanel> {
           target,
           LatLng(loc.latitude, loc.longitude),
         );
-        if (meters <= 3000 && (bestMeters == null || meters < bestMeters)) {
+        final better =
+            nearest == null ||
+            (nearest.isVirtual && !st.isVirtual) ||
+            (nearest.isVirtual == st.isVirtual && meters < bestMeters!);
+        if (meters <= kWeatherStationRadiusMeters && better) {
           bestMeters = meters;
           nearest = st;
         }
       }
       return nearest;
     }
+    // Mặc định là trạm IoT thật; trạm mô phỏng chỉ khi chưa có trạm thật.
     return widget.stations
             .where((station) => station.id == _stationId)
             .firstOrNull ??
+        widget.stations.where((station) => !station.isVirtual).firstOrNull ??
         widget.stations.firstOrNull;
   }
 
   /// Số đo trạm chỉ coi là "hiện tại" khi trạm đang kết nối (máy chủ báo
-  /// `is_online` theo lần gửi gần nhất). Trạm mất kết nối thì dùng Open-Meteo,
-  /// số đo cũ chỉ hiện khi không có gì khác và ghi rõ là số cũ.
+  /// `is_online` theo lần gửi gần nhất). Trạm mất kết nối thì số đo cũ chỉ hiện
+  /// khi không có gì khác và ghi rõ là số cũ.
   Reading? get _freshReading {
     final station = _station;
     return station != null && station.online ? station.latest : null;
@@ -140,7 +158,9 @@ class WeatherPanelState extends State<WeatherPanel> {
     final station = _station;
     if (station == null || !station.hasLocation) return s.defaultCity;
     // Trạm chưa đặt tên riêng ("Trạm 01"): ghi khu vực, không ghi tên trạm.
-    final isRawCode = station.name == station.code;
+    // Trạm mô phỏng luôn ghi tên ("Trạm mô phỏng 11") để số liệu giả lập không
+    // bị hiểu là số đo thật tại khu vực.
+    final isRawCode = station.name == station.code && !station.isVirtual;
     if (station.online) {
       return isRawCode
           ? (s.isVi ? 'Khu vực hiện tại' : 'Current area')
@@ -149,9 +169,12 @@ class WeatherPanelState extends State<WeatherPanel> {
     return s.isVi ? 'Vị trí gần nhất' : 'Last known location';
   }
 
+  DateTime _now() => (widget.nowProvider ?? DateTime.now)();
+
   @override
   void initState() {
     super.initState();
+    _clockHourKey = hourKeyOf(_now());
     unawaited(_restoreRecentPlaces());
     unawaited(_load());
     unawaited(_loadForecast());
@@ -161,6 +184,15 @@ class WeatherPanelState extends State<WeatherPanel> {
         unawaited(_load(force: true));
         unawaited(_loadForecast(force: true));
         unawaited(_loadEnvironment());
+      });
+      _clockTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+        final nextKey = hourKeyOf(_now());
+        if (nextKey != _clockHourKey) {
+          _clockHourKey = nextKey;
+          if (mounted) setState(() {});
+          unawaited(_load(force: true));
+          unawaited(_loadForecast(force: true));
+        }
       });
     }
   }
@@ -274,13 +306,21 @@ class WeatherPanelState extends State<WeatherPanel> {
       await _searchAddress(AppStrings.of(context), autoPick: true);
       if (_searchError != null) return _searchError;
     }
-    final deadline = DateTime.now().add(ApiService.openMeteoTimeout);
+    final deadline = DateTime.now().add(ApiService.weatherTimeout);
     while (mounted && _busy && DateTime.now().isBefore(deadline)) {
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
     if (!mounted) return null;
     // Lần tải mới cho câu hỏi này lỗi hoặc chưa xong: báo lỗi, không đọc số
     // cũ đang hiện trên màn hình.
+    if (_errorCode == 'weather_unavailable') {
+      // Không có trạm đo trong bán kính: nói rõ, không đọc số của nơi khác.
+      final s = AppStrings.of(context);
+      final where = place.trim().isEmpty ? null : place.trim();
+      return s.isVi
+          ? 'Chưa có trạm đo gần ${where ?? 'chỗ bạn'}.'
+          : 'There is no measuring station near ${where ?? 'you'} yet.';
+    }
     if (_error != null) return _error;
     if (_busy || _data == null) {
       return AppStrings.of(context).isVi
@@ -296,7 +336,11 @@ class WeatherPanelState extends State<WeatherPanel> {
     final reading = _freshReading;
     final temperature = reading?.temperature ?? current?.temperature;
     if (temperature == null) return null;
-    return weatherSpeech(
+    // Số liệu của trạm mô phỏng: nói rõ, không để người nghe tưởng là đo thật.
+    final simulated = reading != null
+        ? (_station?.isVirtual ?? false)
+        : (_data?.simulated ?? false);
+    final speech = weatherSpeech(
       // Đọc tên ngắn ("Huế"), không đọc cả tỉnh, nước.
       place: _selectedPlace?.label.split(',').first.trim(),
       temperature: temperature,
@@ -304,7 +348,7 @@ class WeatherPanelState extends State<WeatherPanel> {
       heatIndex:
           reading?.heatIndex ??
           computeHeatIndex(current?.temperature, current?.humidity),
-      rainChance: current?.rainProbability,
+      rainDetected: reading?.rainDetected ?? current?.rainDetected,
       description: english
           ? null
           : skyNow(current, reading, english: false).description,
@@ -314,6 +358,10 @@ class WeatherPanelState extends State<WeatherPanel> {
           : current?.time,
       english: english,
     );
+    if (!simulated) return speech;
+    return english
+        ? '$speech These numbers come from a simulated station, not a real sensor.'
+        : '$speech Số liệu theo trạm mô phỏng, không phải cảm biến thật.';
   }
 
   void _selectPlace(_SavedPlace place) {
@@ -334,7 +382,7 @@ class WeatherPanelState extends State<WeatherPanel> {
     widget.onLocationSelected?.call(place.point, place.shortLabel);
     unawaited(_load(force: true));
     unawaited(_loadForecast(force: true));
-    unawaited(_loadEnvironment(fresh: true));
+    unawaited(_loadEnvironment());
   }
 
   void _removeRecentPlace(_SavedPlace place) {
@@ -372,7 +420,7 @@ class WeatherPanelState extends State<WeatherPanel> {
   }
 
   /// [fresh]: người dùng vừa hỏi hoặc chọn nơi, lấy số mới từ máy chủ.
-  Future<void> _loadEnvironment({bool fresh = false}) async {
+  Future<void> _loadEnvironment() async {
     final revision = ++_envRevision;
     final point = _point;
     final key =
@@ -384,7 +432,6 @@ class WeatherPanelState extends State<WeatherPanel> {
       final env = await widget.api.environment(
         point,
         heatIndex: _freshReading?.heatIndex,
-        fresh: fresh,
       );
       if (mounted && revision == _envRevision) {
         setState(() {
@@ -400,6 +447,7 @@ class WeatherPanelState extends State<WeatherPanel> {
   @override
   void dispose() {
     _timer?.cancel();
+    _clockTimer?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -412,6 +460,7 @@ class WeatherPanelState extends State<WeatherPanel> {
       _forecastStationId = id;
       _forecastLoading = id != null;
       _forecastError = null;
+      _forecastErrorCode = null;
       _forecast = null;
     });
     if (id == null) return;
@@ -427,6 +476,7 @@ class WeatherPanelState extends State<WeatherPanel> {
       if (mounted && revision == _forecastRevision) {
         setState(() {
           _forecastError = '$error';
+          _forecastErrorCode = error is ApiException ? error.code : null;
           _forecastLoading = false;
         });
       }
@@ -445,13 +495,18 @@ class WeatherPanelState extends State<WeatherPanel> {
       _loadedKey = key;
       _busy = true;
       _error = null;
+      _errorCode = null;
     });
     try {
-      // Bấm làm mới, chọn nơi, hỏi trợ lý: lấy số mới, không dùng số đã lưu.
-      final data = await widget.api.weather(point, fresh: force);
+      final data = await widget.api.weather(point);
       if (mounted && revision == _revision) setState(() => _data = data);
     } catch (error) {
-      if (mounted && revision == _revision) setState(() => _error = '$error');
+      if (mounted && revision == _revision) {
+        setState(() {
+          _error = '$error';
+          _errorCode = error is ApiException ? error.code : null;
+        });
+      }
     } finally {
       if (mounted && revision == _revision) setState(() => _busy = false);
     }
@@ -476,7 +531,7 @@ class WeatherPanelState extends State<WeatherPanel> {
     widget.onLocationCleared?.call();
     await _load(force: true);
     unawaited(_loadForecast(force: true));
-    unawaited(_loadEnvironment(fresh: true));
+    unawaited(_loadEnvironment());
   }
 
   @override
@@ -485,7 +540,7 @@ class WeatherPanelState extends State<WeatherPanel> {
     final hw = HeatWatchColors.of(context);
     final data = _data;
     final espReading = _freshReading;
-    // Chưa có Open-Meteo mà trạm chỉ có số cũ: vẫn hiện nhưng ghi rõ là số cũ.
+    // Chưa có thời tiết từ máy chủ mà trạm chỉ có số cũ: vẫn hiện nhưng ghi rõ là số cũ.
     final shownReading = espReading ?? (data == null ? _station?.latest : null);
     final locationLabel = _locationLabel(s);
     return Column(
@@ -507,9 +562,9 @@ class WeatherPanelState extends State<WeatherPanel> {
                 Text(
                   espReading != null
                       ? (s.isVi
-                            ? 'Số đo trực tiếp từ trạm · Mưa & môi trường từ ${_data?.source ?? 'Open-Meteo'}'
-                            : 'Live station sensor · Rain & environment from ${_data?.source ?? 'Open-Meteo'}')
-                      : s.weatherHeaderFrom(_data?.source ?? 'Open-Meteo'),
+                            ? 'Số đo trực tiếp từ trạm · Mưa & môi trường theo khu vực'
+                            : 'Live station sensor · Local rain & environment')
+                      : s.weatherHeader,
                   style: TextStyle(fontSize: 13, color: hw.muted),
                 ),
               ],
@@ -518,19 +573,44 @@ class WeatherPanelState extends State<WeatherPanel> {
             final searchBar = Row(
               children: [
                 Expanded(
-                  child: TextField(
-                    controller: _searchCtrl,
-                    textInputAction: TextInputAction.search,
-                    onSubmitted: (_) => _searchAddress(s),
-                    decoration: InputDecoration(
-                      hintText: s.isVi
-                          ? 'Nhập địa chỉ cần xem thời tiết...'
-                          : 'Search address for weather...',
-                      prefixIcon: const Icon(Icons.search, size: 20),
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 11,
+                  child: ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: _searchCtrl,
+                    builder: (context, value, _) => TextField(
+                      controller: _searchCtrl,
+                      textInputAction: TextInputAction.search,
+                      onSubmitted: (_) => _searchAddress(s),
+                      decoration: InputDecoration(
+                        hintText: s.isVi
+                            ? 'Nhập địa chỉ cần xem thời tiết...'
+                            : 'Search address for weather...',
+                        prefixIcon: const Icon(Icons.search, size: 20),
+                        suffixIcon: value.text.isEmpty
+                            ? null
+                            : IconButton(
+                                key: const ValueKey('weather-search-clear'),
+                                tooltip: s.isVi ? 'Xóa' : 'Clear',
+                                icon: const Icon(Icons.close, size: 18),
+                                onPressed: () {
+                                  _searchCtrl.clear();
+                                  final hadPlace = _selectedPlace != null;
+                                  setState(() {
+                                    _searchResults = const [];
+                                    _searchError = null;
+                                    if (hadPlace) _selectedPlace = null;
+                                  });
+                                  if (hadPlace) {
+                                    widget.onLocationCleared?.call();
+                                    unawaited(_load(force: true));
+                                    unawaited(_loadForecast(force: true));
+                                    unawaited(_loadEnvironment());
+                                  }
+                                },
+                              ),
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 11,
+                        ),
                       ),
                     ),
                   ),
@@ -763,13 +843,22 @@ class WeatherPanelState extends State<WeatherPanel> {
         else
           LayoutBuilder(
             builder: (context, constraints) {
+              final directSimulated =
+                  _selectedPlace == null &&
+                  _user == null &&
+                  (_station?.isVirtual ?? false);
               final current = _current(
                 hw,
                 s,
-                data?.current,
+                // Khi người dùng chọn đích danh trạm mô phỏng từ danh sách,
+                // không trộn mô tả/mưa của trạm thật từ /api/weather vào thẻ.
+                directSimulated ? null : data?.current,
                 shownReading,
                 locationLabel,
                 stale: espReading == null,
+                simulated:
+                    directSimulated ||
+                    (espReading == null && (data?.simulated ?? false)),
               );
               final hourly = _forecastCard(context, hw, s);
               if (constraints.maxWidth < 680) {
@@ -803,6 +892,7 @@ class WeatherPanelState extends State<WeatherPanel> {
     Reading? espReading,
     String locationLabel, {
     bool stale = false,
+    bool simulated = false,
   }) {
     final temp = espReading?.temperature ?? current?.temperature;
     final humidity = espReading?.humidity ?? current?.humidity;
@@ -810,9 +900,22 @@ class WeatherPanelState extends State<WeatherPanel> {
         espReading?.heatIndex ??
         computeHeatIndex(current?.temperature, current?.humidity);
     final oldReading = stale && espReading != null;
+    final rainDetected = current != null
+        ? current.rainDetected
+        : espReading?.rainDetected;
     final sky = skyNow(current, espReading, english: !s.isVi);
-    final iconCode = sky.icon;
-    final description = sky.description;
+    final hour = _now().hour;
+    final isNight = hour < 6 || hour >= 18;
+    final iconCode = current == null && espReading != null
+        ? (espReading.rainDetected == true ? 'rain' : 'clear')
+        : sky.icon;
+    final description = simulated && current == null
+        ? (espReading?.rainDetected == true
+              ? (s.isVi
+                    ? 'Có mưa · ${s.simulatedStationNote}'
+                    : 'Raining · ${s.simulatedStationNote}')
+              : s.simulatedStationNote)
+        : sky.description;
     final updatedText = oldReading
         ? s.staleReadingAt(
             _station?.name ?? '',
@@ -840,7 +943,11 @@ class WeatherPanelState extends State<WeatherPanel> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        (oldReading ? s.staleReadingLabel : s.currentLabel)
+                        (oldReading
+                                ? s.staleReadingLabel
+                                : simulated
+                                ? s.simulatedBadge
+                                : s.currentLabel)
                             .toUpperCase(),
                         key: const ValueKey('weather-current-label'),
                         style: TextStyle(
@@ -872,7 +979,7 @@ class WeatherPanelState extends State<WeatherPanel> {
                   child: Icon(
                     espReading != null && current == null
                         ? Icons.sensors
-                        : _weatherIcon(iconCode),
+                        : _weatherIcon(iconCode, isNight: isNight),
                     size: 32,
                     color: const Color(0xFFFDE68A),
                   ),
@@ -901,14 +1008,10 @@ class WeatherPanelState extends State<WeatherPanel> {
                 _weatherMetric(s.humidityLabel, measurement(humidity, '%')),
                 if (heatIndex != null)
                   _weatherMetric(s.heatIndexLabel, measurement(heatIndex)),
-                if (current != null)
+                if (current != null || rainDetected != null)
                   _weatherMetric(
-                    current.rainUntil == null
-                        ? s.rainChance
-                        : s.rainChanceUntil(current.rainUntil!),
-                    current.rainProbability == null
-                        ? '—'
-                        : '${current.rainProbability!.round()}%',
+                    s.stationRainLabel,
+                    s.stationRainValue(rainDetected),
                   ),
               ],
             ),
@@ -949,18 +1052,56 @@ class WeatherPanelState extends State<WeatherPanel> {
   );
 
   Widget _forecastCard(BuildContext context, HeatWatchColors hw, AppStrings s) {
-    final useLstm = _station != null && _forecast != null;
-    final openMeteoHours = (_data?.hourly ?? const <CurrentWeather>[])
-        .map((item) {
-          final hi =
-              computeHeatIndex(item.temperature, item.humidity) ??
-              item.temperature;
-          return hi == null ? null : (time: item.time, value: hi);
-        })
-        .whereType<({String time, double value})>()
-        .take(5)
-        .toList();
-    final useOpenMeteoFallback = !useLstm && openMeteoHours.isNotEmpty;
+    final now = _now();
+    final slots = buildForecastSlots(now);
+    final useLstm =
+        _station != null && _forecast != null && _forecast!.values.isNotEmpty;
+
+    final todayDateKey = hourKeyOf(now).substring(0, 10);
+    final items =
+        <
+          ({
+            int offset,
+            String timeLabel,
+            String dateLabel,
+            bool crossesMidnight,
+            String timestampKey,
+            double heatIndex,
+          })
+        >[];
+
+    if (useLstm) {
+      final forecast = _forecast!;
+      final count = forecast.values.length < 5 ? forecast.values.length : 5;
+      for (var i = 0; i < count; i++) {
+        final dt = i < forecast.times.length ? forecast.times[i] : null;
+        final key = dt != null ? hourKeyOf(dt) : slots[i].hourKey;
+        final crossesMidnight = dt != null
+            ? hourKeyOf(dt).substring(0, 10) != todayDateKey
+            : slots[i].crossesMidnight;
+        final tLabel = dt != null
+            ? '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}'
+            : slots[i].timeLabel;
+        final dLabel = dt != null
+            ? '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}'
+            : slots[i].dateLabel;
+        items.add((
+          offset: i + 1,
+          timeLabel: tLabel,
+          dateLabel: dLabel,
+          crossesMidnight: crossesMidnight,
+          timestampKey: key,
+          heatIndex: forecast.values[i],
+        ));
+      }
+    }
+
+    final selectedIdx = items.isEmpty
+        ? 0
+        : _selectedForecastIndex.clamp(0, items.length - 1);
+    final selectedItem = items.isNotEmpty ? items[selectedIdx] : null;
+
+    String levelText(int lvl) => s.warningLabel(lvl < 0 ? 0 : lvl);
 
     return Container(
       decoration: elevatedCardDecoration(hw),
@@ -988,157 +1129,231 @@ class WeatherPanelState extends State<WeatherPanel> {
                   vertical: 5,
                 ),
                 decoration: BoxDecoration(
-                  color: (useOpenMeteoFallback ? hw.blue : hw.turquoise)
-                      .withValues(alpha: 0.14),
+                  color: hw.turquoise.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
-                  useOpenMeteoFallback ? 'Open-Meteo' : 'LSTM',
+                  'LSTM',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
-                    color: useOpenMeteoFallback ? hw.blue : hw.turquoise,
+                    color: hw.turquoise,
                   ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 12),
-          if (_forecastLoading && !useOpenMeteoFallback)
+          if ((_station?.isVirtual ?? false) ||
+              (_forecast?.simulated ?? false)) ...[
+            SimulatedNote(text: s.simulatedForecastNote),
+            const SizedBox(height: 12),
+          ],
+          if (_forecastLoading)
             Text(s.loadingForecast, style: TextStyle(color: hw.muted))
-          else if (useOpenMeteoFallback)
+          else if (items.isNotEmpty) ...[
             Row(
               children: [
-                for (final (index, item) in openMeteoHours.indexed)
+                for (final (index, item) in items.indexed)
                   () {
                     final color = adaptiveLevelColor(
                       context,
-                      warningLevel(item.value),
+                      warningLevel(item.heatIndex),
                     );
+                    final isSelected = index == selectedIdx;
                     return Expanded(
-                      child: Container(
-                        margin: EdgeInsets.only(
-                          right: index == openMeteoHours.length - 1 ? 0 : 6,
+                      child: Padding(
+                        padding: EdgeInsets.only(
+                          right: index == items.length - 1 ? 0 : 6,
                         ),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 11,
-                        ),
-                        decoration: BoxDecoration(
-                          color: color.withValues(alpha: 0.10),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: color.withValues(alpha: 0.30),
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            key: ValueKey('forecast-hour-${item.offset}'),
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: () =>
+                                setState(() => _selectedForecastIndex = index),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 160),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isSelected
+                                    ? hw.blue.withValues(alpha: 0.16)
+                                    : hw.subtleSurface,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: isSelected
+                                      ? hw.blue
+                                      : color.withValues(alpha: 0.32),
+                                  width: isSelected ? 2 : 1,
+                                ),
+                              ),
+                              child: Column(
+                                children: [
+                                  Text(
+                                    item.timeLabel,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: isSelected
+                                          ? FontWeight.w800
+                                          : FontWeight.w700,
+                                      color: isSelected ? hw.blue : hw.muted,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 5),
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      '${item.heatIndex.toStringAsFixed(1)}°',
+                                      style: TextStyle(
+                                        fontSize: 15.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: color,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    item.crossesMidnight
+                                        ? '+${item.offset}h · ${item.dateLabel}'
+                                        : '+${item.offset}h',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: isSelected
+                                          ? FontWeight.w700
+                                          : FontWeight.w600,
+                                      color: isSelected ? hw.blue : hw.muted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
-                        child: Column(
-                          children: [
-                            Text(
-                              item.time,
-                              style: TextStyle(
-                                fontSize: 11.5,
+                      ),
+                    );
+                  }(),
+              ],
+            ),
+            if (selectedItem != null) ...[
+              const SizedBox(height: 12),
+              () {
+                final lvl = warningLevel(selectedItem.heatIndex);
+                final color = adaptiveLevelColor(context, lvl);
+                final timeHeading = selectedItem.crossesMidnight
+                    ? '${selectedItem.timeLabel} · ${selectedItem.dateLabel} (+${selectedItem.offset}h)'
+                    : '${selectedItem.timeLabel} (+${selectedItem.offset}h)';
+                return Container(
+                  key: const ValueKey('forecast-selected-detail'),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: hw.subtleSurface,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: hw.cardBorder),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              s.isVi
+                                  ? 'Dự báo lúc $timeHeading'
+                                  : 'Forecast at $timeHeading',
+                              style: const TextStyle(
+                                fontSize: 12.5,
                                 fontWeight: FontWeight.w700,
-                                color: hw.muted,
                               ),
                             ),
-                            const SizedBox(height: 6),
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                '${item.value.toStringAsFixed(1)}°',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w800,
-                                  color: color,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              '+${index + 1}h',
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w600,
-                                color: hw.muted,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  }(),
-              ],
-            )
-          else if (_forecastError != null)
-            Text(
-              '${s.forecastUnavailableTitle}. $_forecastError',
-              style: TextStyle(color: hw.muted),
-            )
-          else if (_forecast case final forecast?)
-            Row(
-              children: [
-                for (final (index, value) in forecast.values.indexed)
-                  () {
-                    final color = adaptiveLevelColor(
-                      context,
-                      warningLevel(value),
-                    );
-                    return Expanded(
-                      child: Container(
-                        margin: EdgeInsets.only(
-                          right: index == forecast.values.length - 1 ? 0 : 6,
-                        ),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 11,
-                        ),
-                        decoration: BoxDecoration(
-                          color: hw.subtleSurface,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: color.withValues(alpha: 0.35),
                           ),
-                        ),
-                        child: Column(
-                          children: [
-                            Text(
-                              index < forecast.times.length &&
-                                      forecast.times[index] != null
-                                  ? displayTime(
-                                      forecast.times[index],
-                                      date: false,
-                                    )
-                                  : '+${index + 1}h',
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: color.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              levelText(lvl),
                               style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: hw.muted,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: color,
                               ),
                             ),
-                            const SizedBox(height: 5),
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                '${value.toStringAsFixed(1)}°',
-                                style: TextStyle(
-                                  color: color,
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 15,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        child: _forecastMetricTile(
+                          hw,
+                          label: s.isVi
+                              ? 'Chỉ số nóng bức (LSTM)'
+                              : 'Heat Index (LSTM)',
+                          value:
+                              '${selectedItem.heatIndex.toStringAsFixed(1)} °C',
+                          valueColor: color,
                         ),
                       ),
-                    );
-                  }(),
-              ],
+                    ],
+                  ),
+                );
+              }(),
+            ],
+          ] else if (_forecastError != null)
+            Text(
+              '${s.forecastUnavailableTitle}. ${s.forecastErrorText(_forecastErrorCode, _forecastError!)}',
+              style: TextStyle(color: hw.muted),
             )
           else
             Text(s.noStationForForecast, style: TextStyle(color: hw.muted)),
+        ],
+      ),
+    );
+  }
+
+  Widget _forecastMetricTile(
+    HeatWatchColors hw, {
+    required String label,
+    required String value,
+    Color? valueColor,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      decoration: BoxDecoration(
+        color: hw.cardSurface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: hw.cardBorder),
+      ),
+      child: Column(
+        children: [
+          Text(label, style: TextStyle(fontSize: 10.5, color: hw.muted)),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              value,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w800,
+                color: valueColor,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -1150,39 +1365,27 @@ class WeatherPanelState extends State<WeatherPanel> {
     AppStrings s,
   ) {
     final env = _env!;
-    final uv = env['uv_index'];
-    final uvMap = env['uv'] is Map
-        ? Map<String, dynamic>.from(env['uv'] as Map)
-        : const <String, dynamic>{};
-    final uvLevel = uvMap['level']?.toString() ?? 'unknown';
-    // Máy chủ chỉ viết nhãn tiếng Việt: tiếng Anh thì dịch theo mức.
-    final uvLabel = s.isVi
-        ? uvMap['label']?.toString() ?? '—'
-        : englishUvLabel(uvLevel);
-
     final pm25 = env['pm2_5'];
     final airMap = env['air_quality'] is Map
         ? Map<String, dynamic>.from(env['air_quality'] as Map)
         : const <String, dynamic>{};
     final airLevel = airMap['level']?.toString() ?? 'unknown';
+    // Máy chủ chỉ viết nhãn tiếng Việt: tiếng Anh thì dịch theo mức.
     final airLabel = s.isVi
         ? airMap['label']?.toString() ?? '—'
         : englishAirLabel(airLevel);
 
-    final rainMm = env['rain_mm'];
-    final rainProb = env['rain_probability'];
-    // Cảm biến mưa của trạm gần đó là số đo thật: có nó thì theo nó, không
-    // để lượng mưa mô hình (Open-Meteo) nói "có mưa" khi trạm thấy khô.
-    final isRainingNow = env['rain_source'] == 'esp32'
-        ? env['is_raining'] == true
-        : (rainMm is num && rainMm > 0.1) || env['is_raining'] == true;
-    final rainBadgeText = isRainingNow
-        ? (s.isVi ? 'Đang mưa tại chỗ' : 'Raining now')
-        : (s.isVi
-              ? (rainProb is num
-                    ? 'Xác suất ${rainProb.round()}%'
-                    : 'Trời khô ráo')
-              : (rainProb is num ? 'Chance ${rainProb.round()}%' : 'Dry'));
+    // Mưa chỉ có từ cảm biến của trạm (esp32 thật / simulated); HeatWatch
+    // không dự báo mưa nên không có "xác suất" hay "trời khô ráo" đoán.
+    final rainSource = env['rain_source']?.toString() ?? 'none';
+    final hasRainReading = rainSource == 'esp32' || rainSource == 'simulated';
+    final rainSimulated = rainSource == 'simulated';
+    final isRainingNow = hasRainReading && env['is_raining'] == true;
+    final rainBadgeText = !hasRainReading
+        ? (s.isVi ? 'Chưa có số đo' : 'No reading')
+        : rainSimulated
+        ? (s.isVi ? 'Trạm mô phỏng' : 'Simulated station')
+        : (s.isVi ? 'Cảm biến mưa' : 'Rain sensor');
 
     final advisory = env['advisory'] is Map
         ? Map<String, dynamic>.from(env['advisory'] as Map)
@@ -1190,8 +1393,6 @@ class WeatherPanelState extends State<WeatherPanel> {
     final overallLevel = advisory['overall_level']?.toString() ?? 'normal';
     final recs = !s.isVi
         ? englishAdvice(
-            uvIndex: uv is num ? uv : null,
-            uvLevel: uvLevel,
             heatIndex: env['heat_index'] is num
                 ? env['heat_index'] as num
                 : null,
@@ -1203,70 +1404,81 @@ class WeatherPanelState extends State<WeatherPanel> {
         ? (advisory['recommendations'] as List).map((e) => '$e').toList()
         : const <String>[];
 
-    Color levelColor(String level) => switch (level) {
-      'low' || 'good' || 'normal' => const Color(0xFF16A34A),
-      'moderate' || 'caution' => const Color(0xFFD97706),
-      'high' || 'sensitive' => const Color(0xFFEA580C),
-      'very_high' ||
-      'extreme' ||
-      'unhealthy' ||
-      'hazardous' ||
-      'danger' => const Color(0xFFDC2626),
-      _ => hw.muted,
-    };
+    // Mã mức nóng của máy chủ theo thang NOAA (backend/heat_levels.py).
+    const heatCodes = [
+      'safe',
+      'caution',
+      'extreme_caution',
+      'danger',
+      'extreme_danger',
+    ];
+    Color levelColor(String level) => heatCodes.contains(level)
+        ? heatLevelColor(hw, heatCodes.indexOf(level))
+        : switch (level) {
+            'low' || 'good' || 'normal' => const Color(0xFF16A34A),
+            'moderate' => const Color(0xFFD97706),
+            'high' || 'sensitive' => const Color(0xFFEA580C),
+            'very_high' ||
+            'extreme' ||
+            'unhealthy' ||
+            'hazardous' => const Color(0xFFDC2626),
+            _ => hw.muted,
+          };
 
     final overallColor = levelColor(overallLevel);
-    final overallText = switch (overallLevel) {
-      'danger' => s.isVi ? 'Nguy hiểm' : 'Danger',
-      'caution' => s.isVi ? 'Cảnh báo' : 'Caution',
-      _ => s.isVi ? 'Ổn định' : 'Safe',
-    };
+    final overallText = heatCodes.contains(overallLevel)
+        ? s.warningLabel(heatCodes.indexOf(overallLevel))
+        : (s.isVi ? 'Ổn định' : 'Safe');
 
-    // UV/mưa đo tại trạm ESP32 gần đó (≤ 2 km) được ưu tiên hơn Open-Meteo.
+    // Mưa lấy từ cảm biến của trạm gần đó (≤ 2 km); trạm mô phỏng thì nói rõ.
     final sensor = env['sensor'] is Map
         ? Map<String, dynamic>.from(env['sensor'] as Map)
         : null;
-    final uvFromStation = env['uv_source'] == 'esp32';
-    final rainFromStation = env['rain_source'] == 'esp32';
-    final sensorNote = sensor == null || !(uvFromStation || rainFromStation)
+    final sensorName = sensor == null
+        ? ''
+        : stationLabel('${sensor['station_name'] ?? sensor['station_id']}');
+    final sensorNote = sensor == null || !hasRainReading
         ? null
         : s.isVi
-        ? '${uvFromStation && rainFromStation ? 'UV và mưa' : (uvFromStation ? 'UV' : 'Mưa')} '
-              'đo tại ${stationLabel('${sensor['station_name'] ?? sensor['station_id']}')} '
-              '(cách ${sensor['distance_km']} km); còn lại theo Open-Meteo.'
-        : '${uvFromStation && rainFromStation ? 'UV and rain' : (uvFromStation ? 'UV' : 'Rain')} '
-              'measured at ${stationLabel('${sensor['station_name'] ?? sensor['station_id']}')} '
-              '(${sensor['distance_km']} km away); the rest from Open-Meteo.';
+        ? 'Mưa đo tại $sensorName (cách ${sensor['distance_km']} km)'
+              '${rainSimulated ? ', là trạm mô phỏng, không phải số đo thật' : ''}.'
+        : 'Rain measured at $sensorName (${sensor['distance_km']} km away)'
+              '${rainSimulated ? ', a simulated station, not a real reading' : ''}.';
 
-    final uvTile = _envStatusTile(
-      hw,
-      icon: Icons.wb_sunny_rounded,
-      title: uvFromStation
-          ? (s.isVi ? 'UV TẠI TRẠM' : 'STATION UV')
-          : (s.isVi ? 'CHỈ SỐ UV' : 'UV INDEX'),
-      value: uv == null ? '—' : (uv as num).toStringAsFixed(1),
-      badge: uvLabel,
-      accent: levelColor(uvLevel),
-    );
+    // Cảm biến bụi chưa hiệu chuẩn: chỉ hiện số ước tính màu xám, không xếp
+    // loại chất lượng không khí.
+    final dustCalibrated = env['dust_calibrated'] == true;
+    final dustUncalibrated = pm25 != null && !dustCalibrated;
     final pmTile = _envStatusTile(
       hw,
       icon: Icons.air_rounded,
-      title: s.isVi ? 'BỤI MỊN PM2.5' : 'PM2.5 DUST',
+      title: dustUncalibrated
+          ? s.dustUncalibratedTitle
+          : (s.isVi ? 'BỤI MỊN PM2.5' : 'PM2.5 DUST'),
       value: pm25 == null ? '—' : '${(pm25 as num).toStringAsFixed(1)} µg/m³',
-      badge: airLabel,
-      accent: levelColor(airLevel),
+      badge: dustUncalibrated
+          ? (s.isVi ? 'Chỉ tham khảo' : 'Reference only')
+          : airLabel,
+      accent: dustUncalibrated ? hw.muted : levelColor(airLevel),
     );
-    final rainTile = _envStatusTile(
-      hw,
-      icon: isRainingNow ? Icons.umbrella_rounded : Icons.water_drop_rounded,
-      title: rainFromStation
-          ? (s.isVi ? 'MƯA TẠI TRẠM' : 'STATION RAIN')
-          : (s.isVi ? 'MƯA TẠI CHỖ' : 'LOCAL RAIN'),
-      value: isRainingNow
-          ? (s.isVi ? 'Có mưa' : 'Raining')
-          : (s.isVi ? 'Không mưa' : 'No rain'),
-      badge: rainBadgeText,
-      accent: isRainingNow ? hw.blue : const Color(0xFF16A34A),
+    final rainTile = KeyedSubtree(
+      key: const ValueKey('env-rain-tile'),
+      child: _envStatusTile(
+        hw,
+        icon: isRainingNow ? Icons.umbrella_rounded : Icons.water_drop_rounded,
+        title: s.isVi ? 'MƯA TẠI TRẠM' : 'STATION RAIN',
+        value: !hasRainReading
+            ? '—'
+            : isRainingNow
+            ? (s.isVi ? 'Có mưa' : 'Raining')
+            : (s.isVi ? 'Không mưa' : 'No rain'),
+        badge: rainBadgeText,
+        accent: !hasRainReading
+            ? hw.muted
+            : isRainingNow
+            ? hw.blue
+            : const Color(0xFF16A34A),
+      ),
     );
 
     return Container(
@@ -1305,8 +1517,8 @@ class WeatherPanelState extends State<WeatherPanel> {
                     const SizedBox(height: 2),
                     Text(
                       s.isVi
-                          ? 'Chỉ số UV, bụi mịn PM2.5 và mưa tại khu vực'
-                          : 'Local UV index, PM2.5 dust and rain status',
+                          ? 'Bụi và mưa tại khu vực'
+                          : 'Local dust and rain status',
                       style: TextStyle(fontSize: 12, color: hw.muted),
                     ),
                   ],
@@ -1337,38 +1549,32 @@ class WeatherPanelState extends State<WeatherPanel> {
             ],
           ),
           const SizedBox(height: 14),
-          // Lưới 3 ô đều nhau (responsive: 3 cột rộng hoặc 2+1 trên điện thoại)
-          LayoutBuilder(
-            builder: (context, constraints) {
-              if (constraints.maxWidth >= 460) {
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: uvTile),
-                    const SizedBox(width: 10),
-                    Expanded(child: pmTile),
-                    const SizedBox(width: 10),
-                    Expanded(child: rainTile),
-                  ],
-                );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(child: uvTile),
-                      const SizedBox(width: 10),
-                      Expanded(child: pmTile),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  rainTile,
-                ],
-              );
-            },
+          // 2 ô đều nhau: bụi mịn và mưa.
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: pmTile),
+              const SizedBox(width: 10),
+              Expanded(child: rainTile),
+            ],
           ),
+          if (dustUncalibrated) ...[
+            const SizedBox(height: 10),
+            Row(
+              key: const ValueKey('dust-uncalibrated-note'),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.info_outline_rounded, size: 14, color: hw.muted),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    s.dustUncalibratedNote,
+                    style: TextStyle(fontSize: 11.5, color: hw.muted),
+                  ),
+                ),
+              ],
+            ),
+          ],
           if (sensorNote != null) ...[
             const SizedBox(height: 10),
             Row(
@@ -1518,9 +1724,11 @@ class WeatherPanelState extends State<WeatherPanel> {
     ),
   );
 
-  IconData _weatherIcon(String icon) => switch (icon) {
+  IconData _weatherIcon(String icon, {required bool isNight}) => switch (icon) {
+    'clear' when isNight => Icons.nightlight_outlined,
     'clear' => Icons.wb_sunny_outlined,
     'night' => Icons.nightlight_outlined,
+    'partly-cloudy' when isNight => Icons.nights_stay_outlined,
     'partly-cloudy' => Icons.wb_cloudy_outlined,
     'partly-cloudy-night' => Icons.nights_stay_outlined,
     'cloudy' => Icons.cloud_outlined,
@@ -1532,10 +1740,10 @@ class WeatherPanelState extends State<WeatherPanel> {
   };
 }
 
-/// Câu đọc thời tiết: nhiệt độ, độ ẩm, chỉ số nóng bức, khả năng mưa và lời
-/// khuyên ngắn. [place] null là chỗ người dùng đang đứng.
-/// Trời đang thế nào: theo Open-Meteo/MET Norway, nhưng cảm biến mưa của trạm
-/// ESP32 gần đó (≤ 3 km, đang kết nối) là số đo thật nên được ưu tiên.
+/// Câu đọc thời tiết: nhiệt độ, độ ẩm, chỉ số nóng bức, mưa đo tại trạm và
+/// lời khuyên ngắn. [place] null là chỗ người dùng đang đứng.
+/// Trời đang thế nào: theo dữ liệu máy chủ trả về; cảm biến mưa của trạm ESP32
+/// gần đó (≤ 3 km, đang kết nối) là số đo thật nên được ưu tiên.
 ({String icon, String description}) skyNow(
   CurrentWeather? current,
   Reading? station, {
@@ -1561,6 +1769,31 @@ class WeatherPanelState extends State<WeatherPanel> {
           : 'Đang mưa (trạm đo gần đó)',
     );
   }
+  if (english && description.isNotEmpty) {
+    if (description == 'Trạm ghi nhận có mưa') {
+      return (icon: icon, description: 'Station reports rain');
+    }
+    if (description.startsWith('Đo tại ')) {
+      return (
+        icon: icon,
+        description: 'Measured at ${description.substring('Đo tại '.length)}',
+      );
+    }
+    if (description.startsWith('Có mưa, theo trạm mô phỏng ')) {
+      return (
+        icon: icon,
+        description:
+            'Raining, simulated station ${description.substring('Có mưa, theo trạm mô phỏng '.length)}',
+      );
+    }
+    if (description.startsWith('theo trạm mô phỏng ')) {
+      return (
+        icon: icon,
+        description:
+            'Simulated station ${description.substring('theo trạm mô phỏng '.length)}',
+      );
+    }
+  }
   return (icon: icon, description: description);
 }
 
@@ -1569,7 +1802,7 @@ String weatherSpeech({
   required double temperature,
   double? humidity,
   double? heatIndex,
-  double? rainChance,
+  bool? rainDetected,
   String? description,
   String? at,
   bool english = false,
@@ -1585,14 +1818,16 @@ String weatherSpeech({
     if (humidity != null) parts.add('humidity ${n(humidity)}%');
     if (heatIndex != null) parts.add('heat index ${n(heatIndex)} degrees');
     var text = '${parts.join(', ')}.';
-    if (rainChance != null) text += ' Chance of rain ${n(rainChance)}%.';
+    if (rainDetected == true) text += ' The station is seeing rain.';
     if (at != null && at.isNotEmpty) text += ' Measured at $at.';
-    if (heatIndex != null && heatIndex >= 38) {
-      advice.add('Dangerous heat, avoid going out at midday.');
-    } else if (heatIndex != null && heatIndex >= 32) {
-      advice.add('Drink plenty of water.');
-    }
-    if (rainChance != null && rainChance >= 50) advice.add('Bring a raincoat.');
+    final tip = switch (warningLevel(heatIndex)) {
+      4 => 'Extremely dangerous heat, stay indoors in a cool place.',
+      3 => 'Dangerous heat, avoid going out at midday.',
+      2 => 'Drink plenty of water and rest in the shade.',
+      _ => null,
+    };
+    if (tip != null) advice.add(tip);
+    if (rainDetected == true) advice.add('Bring a raincoat.');
     return [text, ...advice].join(' ');
   }
   final head = place == null || place.isEmpty ? 'Chỗ bạn' : 'Ở $place';
@@ -1603,26 +1838,19 @@ String weatherSpeech({
   if (humidity != null) parts.add('độ ẩm ${n(humidity)}%');
   if (heatIndex != null) parts.add('chỉ số nóng bức ${n(heatIndex)} độ');
   var text = '${parts.join(', ')}.';
-  if (rainChance != null) text += ' Khả năng mưa ${n(rainChance)}%.';
+  if (rainDetected == true) text += ' Trạm đang ghi nhận có mưa.';
   if (at != null && at.isNotEmpty) text += ' Số liệu lúc $at.';
-  if (heatIndex != null && heatIndex >= 38) {
-    advice.add('Nóng nguy hiểm, hạn chế ra ngoài buổi trưa.');
-  } else if (heatIndex != null && heatIndex >= 32) {
-    advice.add('Nhớ uống đủ nước.');
-  }
-  if (rainChance != null && rainChance >= 50) advice.add('Nhớ mang áo mưa.');
+  // Lời khuyên theo thang NOAA (kHeatLevelThresholds), cùng thang với máy chủ.
+  final tip = switch (warningLevel(heatIndex)) {
+    4 => 'Nóng cực kỳ nguy hiểm, ở trong nhà nơi mát.',
+    3 => 'Nóng nguy hiểm, hạn chế ra ngoài buổi trưa.',
+    2 => 'Nhớ uống đủ nước và nghỉ chỗ mát.',
+    _ => null,
+  };
+  if (tip != null) advice.add(tip);
+  if (rainDetected == true) advice.add('Nhớ mang áo mưa.');
   return [text, ...advice].join(' ');
 }
-
-/// Nhãn UV tiếng Anh theo mức máy chủ trả về.
-String englishUvLabel(String level) => switch (level) {
-  'low' => 'Low UV',
-  'moderate' => 'Moderate UV',
-  'high' => 'High UV',
-  'very_high' => 'Very high UV',
-  'extreme' => 'Extreme UV',
-  _ => 'No UV data',
-};
 
 /// Nhãn bụi mịn PM2.5 tiếng Anh theo mức máy chủ trả về.
 String englishAirLabel(String level) => switch (level) {
@@ -1637,32 +1865,27 @@ String englishAirLabel(String level) => switch (level) {
 /// Lời khuyên sức khỏe tiếng Anh, cùng ý với câu tiếng Việt của máy chủ
 /// (`health_advisory` trong backend/alerts_notifier.py).
 List<String> englishAdvice({
-  num? uvIndex,
-  required String uvLevel,
   num? heatIndex,
   num? pm25,
   required String airLevel,
   required bool raining,
 }) {
   final out = <String>[];
-  final uvText = uvIndex == null ? '' : ' (${uvIndex.toStringAsFixed(1)})';
-  final uvAdvice = switch (uvLevel) {
-    'low' => 'safe, no special protection needed.',
-    'moderate' => 'wear sunglasses and a hat when riding.',
-    'high' => 'wear sun-protective clothes and SPF 30+ sunscreen.',
-    'very_high' => 'limit sun exposure from 10 am to 3 pm, cover up well.',
-    'extreme' => 'avoid strong sun; sunburn can happen very quickly.',
-    _ => null,
-  };
-  if (uvAdvice != null) out.add('${englishUvLabel(uvLevel)}$uvText: $uvAdvice');
   if (heatIndex != null) {
     final hi = heatIndex.toStringAsFixed(1);
+    final level = warningLevel(heatIndex.toDouble());
+    final tip = switch (level) {
+      4 =>
+        'stay indoors as much as possible and watch for signs of heat stroke.',
+      3 =>
+        'avoid long sun exposure, drink water regularly and pick a cooler route.',
+      2 =>
+        'drink enough water, wear sun-protective clothes when riding, rest in the shade.',
+      1 => 'it is hot, drink enough water.',
+      _ => 'safe temperature.',
+    };
     out.add(
-      heatIndex >= 38
-          ? 'Dangerous heat (HI $hi °C): avoid long sun exposure, drink water regularly and pick a cooler route.'
-          : heatIndex >= 32
-          ? 'Hot weather (HI $hi °C): drink enough water and wear sun-protective clothes when riding.'
-          : 'Safe temperature (HI $hi °C).',
+      '${const AppStrings(AppLanguage.en).warningLabel(level)} (HI $hi °C): $tip',
     );
   }
   final airAdvice = switch (airLevel) {
@@ -1678,9 +1901,7 @@ List<String> englishAdvice({
     );
   }
   if (raining) {
-    out.add(
-      'Rain or a high chance of rain: bring a raincoat and slow down when riding.',
-    );
+    out.add('Rain at the station: bring a raincoat and slow down when riding.');
   }
   return out;
 }

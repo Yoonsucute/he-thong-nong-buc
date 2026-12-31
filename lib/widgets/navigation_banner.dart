@@ -75,7 +75,7 @@ class NavigationBanner extends StatelessWidget {
             fallbackRoute!.durationSeconds,
           )
         : '';
-    final rain = update?.rainAhead;
+    final rainNote = update?.rainNote;
     final background = warn ? const Color(0xFFB45309) : scheme.primary;
     return Container(
       key: const ValueKey('navigation-banner'),
@@ -136,9 +136,9 @@ class NavigationBanner extends StatelessWidget {
                   remaining,
                   style: const TextStyle(color: Colors.white, fontSize: 12.5),
                 ),
-              if (rain != null && rain >= 30)
+              if (rainNote != null)
                 Text(
-                  s.navRainAhead(rain),
+                  s.navRainNoticeShort,
                   style: const TextStyle(color: Colors.white, fontSize: 12.5),
                 ),
               if (destination.isNotEmpty)

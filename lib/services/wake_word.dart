@@ -23,23 +23,24 @@ String _plain(String text) {
       .trim();
 }
 
-/// "HeatWatch" theo cách máy nhận dạng giọng nói tiếng Việt hay viết ra:
-/// heatwatch, heat watch, hít oát, hít quát, hit wat, hích goát…
+/// "trợ lý" (kèm tùy chọn "AI" / "ảo") theo cách máy nhận dạng giọng nói hay
+/// viết ra (đã bỏ dấu): trợ lý, trợ lí, chợ lý, trợ lý AI… Tiếng Anh:
+/// "assistant" / "AI assistant".
 const _name =
-    r'(heats? ?watch(es)?|heats? ?(wat|watt|what|wash|woot)|heath ?watch|heap watch|'
-    r'hit ?(watch|watt|wat|oat|oac|oach|quat|goat|woat|uat|uot|wach|wash|what|vat)|'
-    r'hits? watch|hitch ?(watch|wat)|hip ?(watch|oat)|'
-    r'hich ?(watch|oat|quat|goat)|hit wot|it watch|eat watch|heatwash)';
+    r'((tro|cho|trao|chro) (ly|li)( (ay ai|ei ai|a i|ai|ay ay|ei|ao))?|'
+    r'((a i|ai|ay ai) )?(assistant|assistance))';
 
-/// Câu gọi: "xin chào HeatWatch", "chào HeatWatch", "hey/hây/hê/hi/hello/ok
-/// HeatWatch", "HeatWatch ơi", "alo HeatWatch".
+/// Câu gọi: "xin chào trợ lý", "chào trợ lý", "hey/hây/hê/hi/hello/ok
+/// trợ lý", "trợ lý ơi", "alo trợ lý", "hey assistant" (vẫn nhận khi nói
+/// thêm "AI").
 final _wake = RegExp(
-  '^(.*?\\b)?(xin chao|xin trao|sin chao|chao|hey|hay|hei|he|hi|hello|ok|okay|alo|a lo|e)\\s+$_name\\b(\\s+oi\\b)?'
-  '|^(.*?\\b)?$_name\\s+oi\\b',
+  r'^(?:(?:o|uh|um|a|alo)\s+)*'
+  '(?:(xin chao|xin trao|sin chao|chao|hey|hay|hei|he|hi|hello|ok|okay|alo|a lo|e)\\s+$_name\\b(\\s+oi\\b)?'
+  '|$_name\\s+oi\\b)',
 );
 
 /// Câu nghe được có phải câu gọi trợ lý không. Phải thì trả về phần nói sau
-/// câu gọi (rỗng nếu chỉ gọi, ví dụ "xin chào HeatWatch thời tiết ở Huế" →
+/// câu gọi (rỗng nếu chỉ gọi, ví dụ "xin chào trợ lý AI thời tiết ở Huế" →
 /// "thời tiết ở Huế"); không phải thì trả về null.
 String? matchWakePhrase(String heard) {
   final plain = _plain(heard);
@@ -64,7 +65,12 @@ String? matchWakePhrase(String heard) {
       .trim();
 }
 
-/// Bật/tắt câu gọi "Xin chào HeatWatch" (mặc định bật), lưu trên máy.
+final _liveWake = RegExp(r'^xin chao tro (ly|li)\b');
+
+/// Gemini Live trên Android chỉ mở trợ lý theo câu gọi được công bố.
+bool isLiveWakePhrase(String heard) => _liveWake.hasMatch(_plain(heard));
+
+/// Bật/tắt câu gọi "Xin chào trợ lý AI" (mặc định bật), lưu trên máy.
 class WakeWordPrefs {
   static const key = 'heatwatch_wake_word_v1';
 
@@ -103,7 +109,7 @@ enum WakeListenState {
   blocked,
 }
 
-/// Nghe câu gọi "Xin chào HeatWatch" khi app đang mở trên màn hình.
+/// Nghe câu gọi "Xin chào trợ lý AI" khi app đang mở trên màn hình.
 ///
 /// Nghe từng lượt bằng micro của trợ lý; nghe được câu gọi thì gọi [onWake]
 /// với phần nói sau câu gọi và tự dừng (màn hình chính bật lại sau khi tắt
@@ -114,20 +120,33 @@ class WakeWordListener {
   WakeWordListener({
     required this.voice,
     required this.onWake,
-    this.gap = const Duration(milliseconds: 300),
+    this.gap = const Duration(milliseconds: 400),
+    this.maxTurn = const Duration(minutes: 2),
+    this.longTurn = const Duration(seconds: 15),
+    // Mạng 4G chập chờn làm rớt kết nối nghe: nghe lại nhanh (trước đây chờ
+    // tới 60 giây, nói câu gọi lúc đó thì trợ lý "không nhận").
     this.backoff = const [
-      Duration(seconds: 3),
+      Duration(seconds: 2),
+      Duration(seconds: 5),
       Duration(seconds: 10),
-      Duration(seconds: 30),
-      Duration(seconds: 60),
+      Duration(seconds: 15),
     ],
   });
 
   final VoiceIO voice;
   final void Function(String rest) onWake;
 
-  /// Nghỉ giữa hai lượt nghe.
+  /// Nghỉ giữa hai lượt nghe (lượt cũ đã dừng hẳn, micro rảnh).
   final Duration gap;
+
+  /// Một lượt nghe quá lâu chưa xong (kết nối mạng treo mà không báo đóng):
+  /// dừng và nghe lượt mới, không chờ mãi. Trước đây lượt treo làm câu gọi
+  /// "chết" tới khi mở lại app.
+  final Duration maxTurn;
+
+  /// Lượt đã nghe lâu chừng này rồi mới hỏng (máy chủ đóng phiên nghe dài,
+  /// đổi mạng) là hết phiên bình thường: nghe lại sau [gap], không tính lỗi.
+  final Duration longTurn;
 
   /// Nghỉ sau lỗi thứ 1, 2, 3…; lỗi nhiều hơn thì nghỉ bằng mục cuối.
   final List<Duration> backoff;
@@ -163,10 +182,8 @@ class WakeWordListener {
     _generation++;
     _endPause();
     final turn = _turn;
+    if (turn != null && !turn.isCompleted) turn.complete();
     await voice.stopListening();
-    if (turn != null && !turn.isCompleted) {
-      await turn.future.timeout(const Duration(seconds: 1), onTimeout: () {});
-    }
   }
 
   /// Dừng hẳn khi màn hình đóng: không chờ lượt đang nghe.
@@ -174,6 +191,8 @@ class WakeWordListener {
     _running = false;
     _generation++;
     _endPause();
+    final turn = _turn;
+    if (turn != null && !turn.isCompleted) turn.complete();
     unawaited(voice.stopListening());
     state.dispose();
   }
@@ -200,19 +219,87 @@ class WakeWordListener {
       final turn = _turn = Completer<void>();
       String? heard;
       var failed = false;
-      final started = await voice.listen(
-        onWords: (words, done) {
-          if (!done || turn.isCompleted) return;
-          heard = words;
-          turn.complete();
-        },
-        onError: (error) {
-          if (turn.isCompleted) return;
-          failed = true;
-          turn.complete();
-        },
-      );
+      var permBlocked = false;
+      var stuck = false;
+      var lasted = false;
+      Timer? interimWake;
+      final watchdog = Timer(maxTurn, () {
+        if (turn.isCompleted) return;
+        stuck = true;
+        turn.complete();
+      });
+      final lastedTimer = Timer(longTurn, () => lasted = true);
+      final v = voice;
+      // Gemini Live (Android): chỉ đúng câu "Xin chào trợ lý" mới mở trợ lý;
+      // nói câu khác thì bỏ qua và nghe tiếp.
+      final liveOnly = v is DeviceVoiceIO && v.usesGeminiConversation;
+      bool isWake(String words) =>
+          liveOnly ? isLiveWakePhrase(words) : matchWakePhrase(words) != null;
+      final started = v is DeviceVoiceIO
+          ? await v.listen(
+              allowServerFallback: false,
+              wakePhraseMatches: v.usesGeminiConversation
+                  ? isLiveWakePhrase
+                  : (words) => matchWakePhrase(words) != null,
+              onWords: (words, done) {
+                if (turn.isCompleted) return;
+                if (done) {
+                  interimWake?.cancel();
+                  heard = words;
+                  turn.complete();
+                  return;
+                }
+                if (isWake(words)) {
+                  heard = words;
+                  interimWake?.cancel();
+                  interimWake = Timer(const Duration(milliseconds: 450), () {
+                    if (!turn.isCompleted) turn.complete();
+                  });
+                }
+              },
+              onError: (error) {
+                interimWake?.cancel();
+                if (turn.isCompleted) return;
+                failed = true;
+                permBlocked = RegExp(
+                  'permission|not-allowed|not_allowed|service-not-allowed|speech_unavailable|speech-unavailable|insufficient',
+                  caseSensitive: false,
+                ).hasMatch(error);
+                turn.complete();
+              },
+            )
+          : await v.listen(
+              onWords: (words, done) {
+                if (turn.isCompleted) return;
+                if (done) {
+                  interimWake?.cancel();
+                  heard = words;
+                  turn.complete();
+                  return;
+                }
+                if (isWake(words)) {
+                  heard = words;
+                  interimWake?.cancel();
+                  interimWake = Timer(const Duration(milliseconds: 450), () {
+                    if (!turn.isCompleted) turn.complete();
+                  });
+                }
+              },
+              onError: (error) {
+                interimWake?.cancel();
+                if (turn.isCompleted) return;
+                failed = true;
+                permBlocked = RegExp(
+                  'permission|not-allowed|not_allowed|service-not-allowed|speech_unavailable|speech-unavailable|insufficient',
+                  caseSensitive: false,
+                ).hasMatch(error);
+                turn.complete();
+              },
+            );
       if (!started) {
+        watchdog.cancel();
+        lastedTimer.cancel();
+        interimWake?.cancel();
         if (!turn.isCompleted) turn.complete();
         if (generation == _generation) {
           _running = false;
@@ -221,18 +308,38 @@ class WakeWordListener {
         return;
       }
       await turn.future;
+      watchdog.cancel();
+      lastedTimer.cancel();
+      interimWake?.cancel();
       if (!alive()) return;
+      if (stuck || (failed && lasted && !permBlocked)) {
+        // Lượt treo hoặc hết phiên nghe dài: dừng hẳn lượt cũ rồi nghe lại.
+        errors = 0;
+        await voice.stopListening();
+        if (!alive()) return;
+        await _wait(gap);
+        continue;
+      }
       if (failed) {
-        // Mất mạng, micro bận…: nghỉ lâu dần rồi nghe lại, không bỏ hẳn.
         errors++;
+        if (permBlocked && errors >= 3) {
+          _running = false;
+          state.value = WakeListenState.blocked;
+          return;
+        }
+        // Mất mạng, micro bận…: nghỉ lâu dần rồi nghe lại, không bỏ hẳn.
         state.value = WakeListenState.retrying;
         await _wait(backoff[(errors - 1).clamp(0, backoff.length - 1)]);
         if (alive()) state.value = WakeListenState.listening;
         continue;
       }
       errors = 0;
-      final rest = heard == null ? null : matchWakePhrase(heard!);
+      final rest = heard == null || !isWake(heard!)
+          ? null
+          : (matchWakePhrase(heard!) ?? '');
       if (rest != null) {
+        await voice.stopListening();
+        if (!alive()) return;
         _running = false;
         state.value = WakeListenState.idle;
         onWake(rest);

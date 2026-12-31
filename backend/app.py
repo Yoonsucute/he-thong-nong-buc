@@ -14,31 +14,45 @@ from flask_cors import CORS
 import pymysql
 try:
     from .cloud_voice import bp as voice_api, start_warm_up as start_voice_warm_up
+    from . import accounts
+    from . import support
     from .admin_auth import admin_required, init_admin_auth
-    from .alerts_notifier import dispatch_alert_async, health_advisory
+    from .alerts_notifier import dispatch_alert_async, dust_calibrated, health_advisory
     from .env_file import load_env_file
-    from .notify_links import bp as notify_api, start_bots as start_notify_bots
+    from . import heat_levels
+    from .notify_links import bp as notify_api, init_admin_routes as init_notify_admin_routes, start_bots as start_notify_bots
     from .rain_routes import http_json, init_rain_routes
     from .virtual_devices import is_virtual
     from .station_names import display_name as station_display_name
     from .voice_assistant import bp as assistant_api
     from .weather import weather_api
+    from . import app_updates
+    from .live_transcription import init_live_transcription
 except ImportError:
     from cloud_voice import bp as voice_api, start_warm_up as start_voice_warm_up
+    import accounts
+    import support
     from admin_auth import admin_required, init_admin_auth
-    from alerts_notifier import dispatch_alert_async, health_advisory
+    from alerts_notifier import dispatch_alert_async, dust_calibrated, health_advisory
     from env_file import load_env_file
-    from notify_links import bp as notify_api, start_bots as start_notify_bots
+    import heat_levels
+    from notify_links import bp as notify_api, init_admin_routes as init_notify_admin_routes, start_bots as start_notify_bots
     from rain_routes import http_json, init_rain_routes
     from virtual_devices import is_virtual
     from station_names import display_name as station_display_name
     from voice_assistant import bp as assistant_api
     from weather import weather_api
+    import app_updates
+    from live_transcription import init_live_transcription
 load_env_file()
 try:
     from .ml.ml_service import calculate_heat_index, run_lstm_forecast, ForecastUnavailable
+    from .ml.real_data import real_device_filter, status_report as real_data_status_report
+    from .virtual_devices import LEGACY_PREFIX, VIRTUAL_IDS
 except ImportError:
     from ml.ml_service import calculate_heat_index, run_lstm_forecast, ForecastUnavailable
+    from ml.real_data import real_device_filter, status_report as real_data_status_report
+    from virtual_devices import LEGACY_PREFIX, VIRTUAL_IDS
 
 app = Flask(__name__, instance_path=str(Path(__file__).resolve().parent / "instance"))
 app.config["TEMPLATES_AUTO_RELOAD"] = True
@@ -46,10 +60,29 @@ init_admin_auth(app)
 app.register_blueprint(weather_api)
 app.register_blueprint(assistant_api)
 app.register_blueprint(voice_api)
+init_live_transcription(app)
 app.register_blueprint(notify_api)
+# Tài khoản người dùng app (số điện thoại + mật khẩu); lưu MySQL, xem backend/accounts.py.
+app.register_blueprint(accounts.bp)
+accounts.init_admin_routes(app, admin_required)
+init_notify_admin_routes(app, admin_required)
+app.register_blueprint(support.bp)
+support.init_admin_routes(app, admin_required)
+app.register_blueprint(app_updates.bp)
+app_updates.init_admin_routes(app, admin_required)
 app.logger.setLevel(os.getenv("LOG_LEVEL", "INFO"))
 app.json.ensure_ascii = False
-CORS(app, resources={r"/api/*": {"origins": os.getenv("CORS_ORIGINS", "*").split(",")}})
+if os.getenv("TRUST_PROXY", "0").lower() in ("1", "true", "yes"):
+    from werkzeug.middleware.proxy_fix import ProxyFix
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
+_cors_origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()]
+_cors_wildcard = not _cors_origins or _cors_origins == ["*"]
+CORS(
+    app,
+    resources={r"/api/*": {"origins": "*" if _cors_wildcard else _cors_origins}},
+    supports_credentials=not _cors_wildcard,
+    allow_headers=["Content-Type", "Authorization", "X-CSRF-Token", "ngrok-skip-browser-warning"],
+)
 LOCAL_TZ = timezone(timedelta(hours=7))
 DB_CONFIG = {
     # Local Laragon uses 3307; the separate MySQL 8.0 service keeps 3306.
@@ -71,8 +104,9 @@ LOCATION_MAX_AGE_SECONDS = 600
 LOCATION_SOURCES = ("manual", "lbs", "gnss", "gps", "unknown")
 GPS_SOURCES = ("gps", "atgm336h", "gps_atgm336h", "atgm336h_gps")
 GPS_METADATA = {"gps_valid": "BOOLEAN NULL", "satellites": "TINYINT UNSIGNED NULL"}
-# Số đo môi trường thật từ cảm biến UV GUVA-S12SD, mưa LM393 và bụi Sharp GP2Y1010.
-ENV_SENSOR_COLUMNS = {"uv_index": "DOUBLE NULL", "rain_detected": "BOOLEAN NULL", "dust_ug_m3": "DOUBLE NULL"}
+# Số đo môi trường thật từ cảm biến mưa LM393 và bụi Sharp GP2Y1010.
+# (Cảm biến UV đã hỏng và bị bỏ: cột uv_index cũ trong MySQL, nếu còn, không được đọc hay ghi nữa.)
+ENV_SENSOR_COLUMNS = {"rain_detected": "BOOLEAN NULL", "dust_ug_m3": "DOUBLE NULL"}
 _schema_ready = False
 _schema_lock = threading.Lock()
 _alert_subscribers = set()
@@ -131,7 +165,7 @@ def ensure_schema(connection):
                 latitude DOUBLE NULL, longitude DOUBLE NULL,
                 location_source VARCHAR(16) NULL DEFAULT 'unknown', location_updated_at DATETIME NULL,
                 gps_valid BOOLEAN NULL, satellites TINYINT UNSIGNED NULL,
-                uv_index DOUBLE NULL, rain_detected BOOLEAN NULL, dust_ug_m3 DOUBLE NULL,
+                rain_detected BOOLEAN NULL, dust_ug_m3 DOUBLE NULL,
                 created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 INDEX idx_sensor_device_time (device_id, created_at, id)) CHARACTER SET utf8mb4""")
             cursor.execute("""CREATE TABLE IF NOT EXISTS devices (
@@ -148,6 +182,10 @@ def ensure_schema(connection):
                 payload TEXT NOT NULL,
                 updated_at DATETIME NOT NULL
                 ) CHARACTER SET utf8mb4""")
+            # Tài khoản người dùng app; bảng cũ app_users/app_sessions để nguyên, không dùng.
+            for statement in accounts.SCHEMA_SQL + support.SCHEMA_SQL:
+                cursor.execute(statement)
+            accounts.ensure_schema(cursor)
             # Add only missing columns, including on installations with old tables.
             cursor.execute("SHOW COLUMNS FROM devices LIKE 'location_pending'")
             if not cursor.fetchone():
@@ -166,6 +204,16 @@ def ensure_schema(connection):
                 for column, definition in metadata.items():
                     if column not in fields:
                         cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+            # Đảm bảo các chỉ mục đọc nhanh cho bảng sensor_logs (kể cả DB tạo trước đó).
+            cursor.execute("SHOW INDEX FROM sensor_logs")
+            existing_indexes = {row["Key_name"] for row in cursor.fetchall()}
+            for index_name, columns in (
+                ("idx_sensor_device_id", "(device_id, id)"),
+                ("idx_sensor_device_time", "(device_id, created_at, id)"),
+                ("idx_sensor_created_id", "(created_at, id)"),
+            ):
+                if index_name not in existing_indexes:
+                    cursor.execute(f"ALTER TABLE sensor_logs ADD INDEX {index_name} {columns}")
             cursor.execute("""INSERT IGNORE INTO devices (device_id, name, latitude, longitude, location_source, location_updated_at)
                 SELECT s.device_id, s.device_id, s.latitude, s.longitude,
                        COALESCE(s.location_source, 'unknown'), s.location_updated_at FROM sensor_logs s
@@ -192,6 +240,9 @@ def database():
         raise
     finally:
         connection.close()
+
+accounts.set_store(accounts.MySQLAccountStore(database))
+support.set_store(support.MySQLSupportStore(database))
 
 def local_datetime(value):
     if value in (None, ""):
@@ -244,20 +295,22 @@ def gps_json(values):
             "satellites": satellites if type(satellites) is int else None}
 
 def warning_for(value):
-    if value >= 38:
-        return "danger", "CỰC KỲ NGUY HIỂM"
-    if value >= 32:
-        return "caution", "CẢNH BÁO NÓNG"
-    return "normal", "AN TOÀN"
+    """Mức cảnh báo theo thang NOAA trong heat_levels.py: (mã, nhãn viết hoa)."""
+    level = heat_levels.level_for(value)
+    return level["code"], level["label"].upper()
 
 def reading_json(row):
     result = {key: float(value) if isinstance(value, Decimal) else value for key, value in row.items()}
+    result.pop("uv_index", None)  # cột cũ của cảm biến UV đã bỏ
     for key in ("temperature", "humidity", "heat_index"):
         result[key] = float(result[key]) if result.get(key) is not None else None
     if result["heat_index"] is None and result["temperature"] is not None and result["humidity"] is not None:
         result["heat_index"] = calculate_heat_index(result["temperature"], result["humidity"])
     if result.get("rain_detected") is not None:
         result["rain_detected"] = bool(result["rain_detected"])
+    if result.get("dust_ug_m3") is not None:
+        # Web/app hiện nhãn "chưa hiệu chuẩn" khi cờ này là false.
+        result["dust_calibrated"] = dust_calibrated()
     result["created_at"] = iso_datetime(row.get("created_at"))
     result.update(location_json(row))
     result.update(gps_json(row))
@@ -311,6 +364,15 @@ def filter_arguments():
         raise ApiError("Thời gian bắt đầu phải trước thời gian kết thúc.")
     return (" WHERE " + " AND ".join(conditions) if conditions else ""), parameters
 
+@app.context_processor
+def inject_heat_scale():
+    # Web đọc thang NOAA từ đây (window.HEATWATCH_SCALE), không tự đặt ngưỡng.
+    return {"heat_scale": heat_levels.scale_json()}
+
+@app.get("/api/heat-levels")
+def heat_level_scale():
+    return jsonify(heat_levels.scale_json() | {"push_min": heat_levels.push_threshold()})
+
 @app.get("/")
 def website():
     return render_template("index.html", admin_view=False)
@@ -359,7 +421,7 @@ def extract_hardware_diagnostics(data):
     """Chuẩn hóa thông tin chẩn đoán phần cứng ESP32 từ bản tin MQTT."""
     if not isinstance(data, dict):
         return None
-    diag_keys = ("hw", "uv_index", "uv_mv", "rain_detected", "rain_ao", "lte", "uptime_s", "free_heap")
+    diag_keys = ("hw", "rain_detected", "rain_ao", "lte", "uptime_s", "free_heap")
     if not any(key in data for key in diag_keys):
         return None
 
@@ -401,16 +463,6 @@ def extract_hardware_diagnostics(data):
             "rx_bytes": _clean_int(g.get("rx_bytes"), 0, 2_000_000_000),
         }
 
-    if isinstance(raw_hw.get("uv"), dict):
-        u = raw_hw["uv"]
-        components["uv"] = {
-            "ok": _clean_bool(u.get("ok")),
-            "index": _clean_number(u.get("index"), 0, 30),
-            "mv": _clean_int(u.get("mv"), 0, 5000),
-            "spread_mv": _clean_int(u.get("spread_mv"), 0, 5000),
-            "at_adc_floor": uv_at_adc_floor(raw_hw),
-        }
-
     if isinstance(raw_hw.get("rain"), dict):
         r = raw_hw["rain"]
         components["rain"] = {
@@ -434,8 +486,6 @@ def extract_hardware_diagnostics(data):
     return {
         "uptime_s": _clean_int(data.get("uptime_s"), 0, 2_000_000_000),
         "free_heap": _clean_int(data.get("free_heap"), 0, 16_000_000),
-        "uv_index": _clean_number(data.get("uv_index"), 0, 30),
-        "uv_mv": _clean_int(data.get("uv_mv"), 0, 5000),
         "rain_detected": _clean_bool(data.get("rain_detected")),
         "rain_ao": _clean_int(data.get("rain_ao"), 0, 4095),
         "lte": _clean_text(data.get("lte"), 16),
@@ -443,20 +493,8 @@ def extract_hardware_diagnostics(data):
     }
 
 
-UV_ADC_FLOOR_MV = 160
-
-
-def uv_at_adc_floor(hw):
-    """ADC ESP32 (suy hao 6 dB) trả ~142 mV cố định, dao động 0 khi chân UV ≈ 0 V.
-    Firmware cũ đổi mức sàn này thành UV ~1,4 dù cảm biến không nhận tia UV nào (bị che, mất nguồn),
-    nên coi là không đo được và để /api/environment dùng Open-Meteo."""
-    part = hw.get("uv") if isinstance(hw.get("uv"), dict) else {}
-    mv, spread = _clean_int(part.get("mv"), 0, 5000), _clean_int(part.get("spread_mv"), 0, 5000)
-    return part.get("floor") is True or (mv is not None and spread == 0 and mv <= UV_ADC_FLOOR_MV)
-
-
 def environment_readings(data):
-    """UV, mưa, bụi từ ESP32; bỏ giá trị của cảm biến tự báo lỗi (hw.<tên>.ok = false)."""
+    """Mưa, bụi từ ESP32; bỏ giá trị của cảm biến tự báo lỗi (hw.<tên>.ok = false)."""
     hw = data.get("hw") if isinstance(data.get("hw"), dict) else {}
 
     def healthy(name):
@@ -464,11 +502,10 @@ def environment_readings(data):
         return not (isinstance(part, dict) and part.get("ok") is False)
 
     dust_part = hw.get("dust") if isinstance(hw.get("dust"), dict) else {}
-    uv = _clean_number(data.get("uv_index"), 0, 30) if healthy("uv") and not uv_at_adc_floor(hw) else None
     rain = _clean_bool(data.get("rain_detected")) if healthy("rain") else None
     raw_dust = data.get("dust_ug_m3_estimate", dust_part.get("ug_m3"))
     dust = _clean_number(raw_dust, 0, 5000) if healthy("dust") else None
-    return uv, rain, dust
+    return rain, dust
 
 
 def hardware_json(row):
@@ -485,12 +522,12 @@ def hardware_json(row):
         "reported_at": iso_datetime(row.get("diagnostics_updated_at")),
         "uptime_s": parsed.get("uptime_s"),
         "free_heap": parsed.get("free_heap"),
-        "uv_index": parsed.get("uv_index"),
-        "uv_mv": parsed.get("uv_mv"),
         "rain_detected": parsed.get("rain_detected"),
         "rain_ao": parsed.get("rain_ao"),
         "lte": parsed.get("lte"),
-        "components": parsed.get("components") if isinstance(parsed.get("components"), dict) else {},
+        # Bỏ khối "uv" còn lưu từ trước khi bỏ cảm biến UV.
+        "components": {name: value for name, value in parsed["components"].items() if name != "uv"}
+        if isinstance(parsed.get("components"), dict) else {},
     }
 
 
@@ -629,16 +666,63 @@ def get_history():
         rows = cursor.fetchall()
     return jsonify([reading_json(row) for row in reversed(rows)])
 
+# Tab Cảnh báo/chuông/thông báo nền: từ mức "Rất thận trọng" (heat_levels.ALERT_LIST_MIN).
+ALERT_LIST_HEAT_INDEX = heat_levels.ALERT_LIST_MIN
+# Hai bản tin vượt ngưỡng của cùng một trạm cách nhau không quá 30 phút thuộc cùng một đợt nóng.
+ALERT_EPISODE_GAP = timedelta(minutes=30)
+ALERT_SCAN_ROWS = 5000
+
+
+def alert_episodes(readings, limit):
+    """Gộp bản tin vượt ngưỡng (mới nhất trước) thành từng đợt của mỗi trạm.
+
+    Mỗi đợt giữ dạng một bản đo (để app/web cũ vẫn đọc được) lấy từ bản tin có chỉ số cao nhất,
+    thêm started_at/ended_at/readings; created_at là thời điểm mới nhất của đợt.
+    """
+    episodes, current = [], {}
+    for reading in readings:
+        at = local_datetime(reading["created_at"])
+        episode = current.get(reading["device_id"])
+        if episode and at is not None and episode["_start"] - at <= ALERT_EPISODE_GAP:
+            episode["_start"] = at
+            episode["readings"] += 1
+            if reading["heat_index"] > episode["peak"]["heat_index"]:
+                episode["peak"] = reading
+            continue
+        episode = {"_start": at, "_end": at, "readings": 1, "peak": reading}
+        current[reading["device_id"]] = episode
+        episodes.append(episode)
+    result = []
+    for episode in episodes[:limit]:
+        ended = iso_datetime(episode["_end"])
+        result.append({**episode["peak"], "peak_at": episode["peak"]["created_at"], "created_at": ended,
+                       "started_at": iso_datetime(episode["_start"]), "ended_at": ended,
+                       "readings": episode["readings"]})
+    return result
+
+
 @app.get("/api/alerts")
 def alerts():
+    """Các đợt nóng (chỉ số từ mức "Rất thận trọng", 32 °C), mới nhất trước.
+
+    Mặc định bỏ trạm mô phỏng để chúng không làm ngập danh sách; thêm include_simulated=1 để lấy cả,
+    hoặc chỉ định device_id (xem cảnh báo của đúng một trạm).
+    """
     where, parameters = filter_arguments()
-    where += (" AND " if where else " WHERE ")+"(heat_index >= 32 OR heat_index IS NULL)"
+    where += (" AND " if where else " WHERE ")+"(heat_index >= %s OR heat_index IS NULL)"
+    parameters = list(parameters) + [ALERT_LIST_HEAT_INDEX]
+    if not request.args.get("device_id") and request.args.get("include_simulated") != "1":
+        real_where, real_params = real_device_filter(VIRTUAL_IDS, LEGACY_PREFIX)
+        where += " AND " + real_where
+        parameters += list(real_params)
     limit = request_limit()
     with database() as connection, connection.cursor() as cursor:
-        cursor.execute("SELECT * FROM sensor_logs"+where+" ORDER BY created_at DESC,id DESC LIMIT %s", parameters+[limit])
+        cursor.execute("SELECT * FROM sensor_logs"+where+" ORDER BY created_at DESC,id DESC LIMIT %s",
+                       parameters+[min(ALERT_SCAN_ROWS, limit * 50)])
         rows = cursor.fetchall()
     readings = [reading_json(row) for row in rows]
-    return jsonify([row for row in readings if row["heat_index"] is not None and row["heat_index"] >= 32])
+    hot = [row for row in readings if row["heat_index"] is not None and row["heat_index"] >= ALERT_LIST_HEAT_INDEX]
+    return jsonify(alert_episodes(hot, limit))
 
 
 @app.get("/api/alerts/stream")
@@ -697,14 +781,19 @@ def forecast_model_metadata():
             "Mô hình hiện tại được huấn luyện bằng dữ liệu mô phỏng; cần đánh giá bằng dữ liệu thực tế.",
         )
     overall = (report.get("metrics") or {}).get("overall") or {}
-    source_label = "dữ liệu lịch sử CSV" if report.get("source") == "csv" else "dữ liệu cảm biến MySQL"
-    mae = overall.get("mae")
-    rmse = overall.get("rmse")
-    r2 = overall.get("r2")
-    if all(isinstance(v, (int, float)) for v in (mae, rmse, r2)):
-        note = f"Mô hình LSTM đã huấn luyện bằng {source_label} (MAE {mae:.2f} °C · RMSE {rmse:.2f} °C · R² {r2:.2f})."
+    mae, rmse, r2 = overall.get("mae"), overall.get("rmse"), overall.get("r2")
+    scores = (f"MAE {mae:.2f} °C · RMSE {rmse:.2f} °C · R² {r2:.2f}"
+              if all(isinstance(v, (int, float)) for v in (mae, rmse, r2)) else "")
+    if report.get("source") == "mysql":
+        # train_model.py đọc MySQL đã bỏ trạm mô phỏng: chỉ số đo trên số đo cảm biến thật.
+        note = "Mô hình LSTM huấn luyện và đánh giá trên số đo cảm biến thật (MySQL)"
+        note += f" ({scores})." if scores else "."
     else:
-        note = f"Mô hình LSTM đã huấn luyện bằng {source_label}."
+        # Tệp CSV đi kèm (phu_hoa_tdm_45d.csv) là Open-Meteo + dao động mô phỏng, xem README.
+        note = ("Mô hình LSTM huấn luyện nền trên dữ liệu khí tượng dài hạn, tinh chỉnh trên dữ liệu mô phỏng "
+                "(Open-Meteo + dao động giả lập)")
+        note += (f"; {scores} đo trên dữ liệu mô phỏng, chưa kiểm chứng trên cảm biến thật." if scores
+                 else "; chưa kiểm chứng trên cảm biến thật.")
     return "trained", note
 
 
@@ -719,8 +808,17 @@ def model_metrics():
     return jsonify(available=True, **report)
 
 
+@app.get("/api/model/real-data-status")
+def model_real_data_status():
+    """Trạm IoT thật đã có bao nhiêu giờ liên tục: đủ dự báo chưa, đủ đánh giá LSTM chưa (chỉ đọc)."""
+    now = datetime.now(LOCAL_TZ).replace(tzinfo=None)
+    with database() as connection, connection.cursor() as cursor:
+        report = real_data_status_report(cursor, VIRTUAL_IDS, LEGACY_PREFIX, now)
+    return jsonify(**report)
+
+
 def impute_missing_hours(rows, latest):
-    """Bù các giờ khuyết trong chuỗi 12 giờ bằng nội suy ngắn hoặc Open-Meteo tại tọa độ thiết bị."""
+    """Bù các giờ khuyết nhỏ trong chuỗi 12 giờ bằng nội suy tuyến tính thuần trên số đo cảm biến."""
     if not latest:
         return rows, 0
     seen = local_datetime(latest.get("created_at"))
@@ -738,68 +836,10 @@ def impute_missing_hours(rows, latest):
     if all(h in by_hour for h in target_hours):
         return [by_hour[h] for h in target_hours], 0
 
-    # Bước 1: kéo Open-Meteo past_days=2 nếu thiết bị có tọa độ để bù các khoảng trống dài
-    om_by_hour = {}
-    lat, lon = latest.get("latitude"), latest.get("longitude")
-    if lat is not None and lon is not None:
-        try:
-            data = http_json(
-                app.config.get("OPEN_METEO_URL", "https://api.open-meteo.com/v1/forecast"),
-                params={
-                    "latitude": f"{float(lat):.4f}",
-                    "longitude": f"{float(lon):.4f}",
-                    "hourly": "temperature_2m,relative_humidity_2m",
-                    "past_days": 2,
-                    "forecast_days": 1,
-                    "timezone": "Asia/Ho_Chi_Minh",
-                },
-                provider="imputation",
-                ttl=600,
-            )
-            hourly = (data or {}).get("hourly") or {}
-            for t_str, t_val, h_val in zip(
-                hourly.get("time") or [],
-                hourly.get("temperature_2m") or [],
-                hourly.get("relative_humidity_2m") or [],
-            ):
-                if t_val is None or h_val is None:
-                    continue
-                dt = datetime.fromisoformat(t_str).replace(tzinfo=LOCAL_TZ)
-                om_by_hour[dt] = (float(t_val), float(h_val))
-        except Exception:
-            om_by_hour = {}
-
-    # Tính sai lệch (offset) trung bình giữa cảm biến và Open-Meteo tại các giờ trùng nhau
-    t_diffs, h_diffs = [], []
-    for h, row in by_hour.items():
-        if h in om_by_hour and row.get("temperature") is not None and row.get("humidity") is not None:
-            om_t, om_h = om_by_hour[h]
-            t_diffs.append(float(row["temperature"]) - om_t)
-            h_diffs.append(float(row["humidity"]) - om_h)
-    t_offset = sum(t_diffs) / len(t_diffs) if t_diffs else 0.0
-    h_offset = sum(h_diffs) / len(h_diffs) if h_diffs else 0.0
-
-    filled = []
+    filled = [by_hour.get(h) for h in target_hours]
     imputed_count = 0
-    for h in target_hours:
-        if h in by_hour:
-            filled.append(by_hour[h])
-        elif h in om_by_hour:
-            om_t, om_h = om_by_hour[h]
-            adj_t = round(om_t + t_offset, 1)
-            adj_h = round(max(0.0, min(100.0, om_h + h_offset)), 1)
-            filled.append({
-                "hour": h.strftime("%Y-%m-%d %H:00:00"),
-                "temperature": adj_t,
-                "humidity": adj_h,
-                "heat_index": calculate_heat_index(adj_t, adj_h),
-                "imputed": True,
-            })
-            imputed_count += 1
-        else:
-            filled.append(None)
 
-    # Bước 2: nội suy tuyến tính cho khoảng trống nhỏ còn sót lại nếu có hai đầu mút
+    # Nội suy tuyến tính cho khoảng trống nhỏ còn sót lại nếu có hai đầu mút cảm biến thật
     for idx in range(len(filled)):
         if filled[idx] is not None:
             continue
@@ -835,11 +875,14 @@ def get_ai_forecast():
     )
     with database() as connection, connection.cursor() as cursor:
         if not device_id:
-            cursor.execute("SELECT device_id FROM sensor_logs ORDER BY id DESC LIMIT 1")
-            latest = cursor.fetchone()
-            if not latest:
+            # Không chỉ định trạm: ưu tiên trạm IoT thật gửi gần nhất, chỉ dùng trạm mô phỏng
+            # khi chưa có trạm thật nào (trạm ảo gửi dày nên thường là bản ghi mới nhất).
+            cursor.execute("""SELECT device_id FROM sensor_logs GROUP BY device_id
+                ORDER BY MAX(id) DESC""")
+            candidates = [row["device_id"] for row in cursor.fetchall()]
+            if not candidates:
                 raise ApiError("Chưa có dữ liệu để dự báo.", 422, "insufficient_data")
-            device_id = latest["device_id"]
+            device_id = next((item for item in candidates if not is_virtual(item)), candidates[0])
         cursor.execute("""SELECT DATE_FORMAT(created_at, '%%Y-%%m-%%d %%H:00:00') AS hour,
             AVG(temperature) AS temperature, AVG(humidity) AS humidity,
             AVG(heat_index) AS heat_index FROM sensor_logs
@@ -867,7 +910,9 @@ def get_ai_forecast():
         model_status=model_status,
         model_note=model_note,
         imputed_hours=imputed_hours,
-        data_source="sensor+open_meteo_imputation" if imputed_hours > 0 else "sensor",
+        data_source="sensor+linear_imputation" if imputed_hours > 0 else "sensor",
+        # Trạm mô phỏng: chuỗi đầu vào là số liệu giả lập, giao diện phải ghi rõ.
+        simulated=is_virtual(device_id),
     )
     payload["advisory"] = health_advisory(heat_index=max(predictions))
     return jsonify(**payload)
@@ -1023,14 +1068,14 @@ def on_message(client, userdata, msg):
             reading_event = None
             if has_reading:
                 hi = calculate_heat_index(temperature, humidity)
-                uv_index, rain_detected, dust_ug_m3 = environment_readings(data)
+                rain_detected, dust_ug_m3 = environment_readings(data)
                 cursor.execute("""INSERT INTO sensor_logs
                 (device_id,temperature,humidity,heat_index,latitude,longitude,created_at,location_source,location_updated_at,gps_valid,satellites,
-                 uv_index,rain_detected,dust_ug_m3)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                 rain_detected,dust_ug_m3)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                                (device_id, temperature, humidity, hi, latitude, longitude,
                                 received_at_db, source, fixed_at, gps_valid, satellites if is_gps else None,
-                                uv_index, rain_detected, dust_ug_m3))
+                                rain_detected, dust_ug_m3))
                 reading_event = reading_json({
                     "id": cursor.lastrowid,
                     "device_id": device_id,
@@ -1044,12 +1089,11 @@ def on_message(client, userdata, msg):
                     "location_updated_at": fixed_at,
                     "gps_valid": gps_valid,
                     "satellites": satellites if is_gps else None,
-                    "uv_index": uv_index,
                     "rain_detected": rain_detected,
                     "dust_ug_m3": dust_ug_m3,
                     "created_at": received_at_db,
                 })
-                if hi >= 32:
+                if hi >= ALERT_LIST_HEAT_INDEX:
                     alert_event = reading_event
             connection.commit()
             if alert_event is not None:
@@ -1061,7 +1105,7 @@ def on_message(client, userdata, msg):
                     "received_at": received_at.isoformat(timespec="seconds"),
                 })
             if reading_event is not None and not is_virtual(device_id):
-                # không gửi Telegram/Zalo cho trạm ảo; tự kiểm tra ngưỡng HI>=38 / UV>=8 / Bụi>=55.5 bên trong.
+                # không gửi Telegram/Zalo cho trạm ảo; tự kiểm tra ngưỡng (heat_levels.push_threshold) bên trong.
                 dispatch_alert_async(device_id, reading_event)
             app.logger.info("MQTT saved device=%s location=%s pending=%s received_at=%s",
                             device_id, source, pending, received_at.isoformat())
@@ -1150,4 +1194,6 @@ if __name__ == "__main__":
     start_virtual_devices()
     start_notify_bots(app.logger)
     start_voice_warm_up(app.logger)
+    from ngrok_tunnel import start_ngrok
+    start_ngrok(int(os.getenv("PORT", "5000")), app.logger)
     app.run(host="0.0.0.0", port=int(os.getenv("PORT", "5000")), debug=os.getenv("FLASK_DEBUG", "0")=="1", use_reloader=False, threaded=True)

@@ -20,8 +20,11 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='refresh.css', v='ui-v18') }}">
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"></script>
-  <link rel="stylesheet" href="{{ url_for('static', filename='admin.css', v='ui-v25') }}">
-  <script defer src="{{ url_for('static', filename='dashboard.js', v='ui-v25') }}"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='admin.css', v='ui-v34') }}">
+  <script>window.HEATWATCH_SCALE = {{ heat_scale|tojson }};</script>
+  <style>{% for level in heat_scale.levels %}.lvl-{{ level.code }}{--heat:{{ level.color }}}{% endfor %}</style>
+  <link rel="stylesheet" href="{{ url_for('static', filename='heat_levels.css', v='ui-v2') }}">
+  <script defer src="{{ url_for('static', filename='dashboard.js', v='ui-v40') }}"></script>
 </head>
 <body class="admin-view theme-dark" data-active-tab="overview">
   <a class="skip-link" href="#main">Đến nội dung chính</a>
@@ -36,6 +39,9 @@
       {% if admin_view %}<a href="#devices" data-admin-tab="devices" class="nav-item"><span class="nav-ico" aria-hidden="true">📡</span> Quản lý thiết bị</a>{% endif %}
       <a href="#history" data-admin-tab="history" class="nav-item"><span class="nav-ico" aria-hidden="true">📈</span> Lịch sử &amp; CSV</a>
       <a href="#forecast" data-admin-tab="forecast" class="nav-item"><span class="nav-ico" aria-hidden="true">🤖</span> Dự báo &amp; AI</a>
+      {% if admin_view %}<a href="#users" data-admin-tab="users" class="nav-item"><span class="nav-ico" aria-hidden="true">👤</span> Người dùng</a>{% endif %}
+      {% if admin_view %}<a href="#telegram-bot" data-admin-tab="telegram-bot" class="nav-item"><span class="nav-ico" aria-hidden="true">✈️</span> Cài đặt bot Telegram</a>{% endif %}
+      {% if admin_view %}<a href="#support" data-admin-tab="support" class="nav-item"><span class="nav-ico" aria-hidden="true">🛟</span> Yêu cầu hỗ trợ</a>{% endif %}
       <a href="#alerts" data-admin-tab="alerts" class="nav-item"><span class="nav-bell-wrap" aria-hidden="true"><span class="nav-ico">🔔</span><span id="nav-alert-count" class="nav-count nav-bell-badge" hidden>0</span></span> Cảnh báo</a>
     </nav>
     <div class="sidebar-footer">
@@ -103,7 +109,7 @@
               </div>
             </div>
             <div id="station-map" role="region" aria-label="Bản đồ vị trí các trạm IoT"><div class="map-loading">Đang tải bản đồ…</div></div>
-            <div class="map-footer"><span><i class="legend-dot"></i> Đang kết nối <i class="legend-dot warning"></i> Cảnh báo <i class="legend-dot offline"></i> Vị trí gần nhất</span><span>Ảnh vệ tinh · GPS / LBS</span></div>
+            <div class="map-footer"><span><i class="legend-dot"></i> Đang kết nối <i class="legend-dot warning"></i> Cảnh báo <i class="legend-dot offline"></i> Vị trí gần nhất <i class="legend-dot simulated"></i> Trạm mô phỏng</span><span>Ảnh vệ tinh · GPS / LBS</span></div>
             <p id="map-location-message" class="section-message" role="status">Đang kiểm tra vị trí thiết bị…</p>
           </article>
           <aside class="panel stations-panel" aria-label="Danh sách điểm đo">
@@ -130,13 +136,13 @@
       {% if admin_view %}
       <section id="devices" data-admin-panel="devices" class="page-section">
         <div class="section-title"><div><div class="eyebrow">QUẢN LÝ MẠNG LƯỚI</div><h2>Quản lý thiết bị</h2><p>Thêm trạm mới, cập nhật tên/tọa độ thủ công hoặc tạm ngưng theo dõi (giữ nguyên dữ liệu lịch sử).</p></div><button id="add-device" class="btn btn-primary" type="button">+ Thêm thiết bị</button></div>
-        <article class="panel"><div class="table-responsive"><table class="table device-table align-middle mb-0"><thead><tr><th scope="col">Thiết bị</th><th scope="col">Tọa độ</th><th scope="col">Chỉ số nóng bức</th><th scope="col">Trạng thái</th><th scope="col">Bản đo gần nhất</th><th scope="col"><span class="visually-hidden">Thao tác</span></th></tr></thead><tbody id="device-rows"><tr><td colspan="6" class="empty-cell">Đang tải danh sách thiết bị…</td></tr></tbody></table></div></article>
+        <article class="panel"><div class="table-responsive"><table class="table device-table align-middle mb-0"><thead><tr><th scope="col">Thiết bị</th><th scope="col">Tọa độ</th><th scope="col">Chỉ số nóng bức</th><th scope="col">Trạng thái</th><th scope="col">Bản đo gần nhất</th><th scope="col">Thao tác</th></tr></thead><tbody id="device-rows"><tr><td colspan="6" class="empty-cell">Đang tải danh sách thiết bị…</td></tr></tbody></table></div></article>
       </section>
       {% endif %}
 
       <section id="history" data-admin-panel="history" class="page-section">
         <div class="section-title"><div><div class="eyebrow">DỮ LIỆU QUAN TRẮC</div><h2>Lịch sử đo &amp; Xuất CSV</h2><p id="history-subtitle">Dữ liệu của điểm đo đang chọn.</p></div><button id="export-history" class="btn btn-primary" type="button" disabled>↓ Xuất CSV</button></div>
-        <article class="panel"><form id="history-filter" class="history-filters"><div class="history-device"><label for="history-device-select" class="form-label">Thiết bị</label><select id="history-device-select" class="form-select" disabled><option value="">Chưa có thiết bị</option></select></div><div><label for="history-start" class="form-label">Từ ngày</label><input id="history-start" class="form-control" type="date"></div><div><label for="history-end" class="form-label">Đến ngày</label><input id="history-end" class="form-control" type="date"></div><div id="history-range-wrap"><label for="history-limit" class="form-label">Khoảng thời gian</label><select id="history-limit" class="form-select"><option value="3">3 giờ gần nhất</option><option value="6">6 giờ gần nhất</option><option value="12" selected>12 giờ gần nhất</option><option value="24">24 giờ gần nhất</option></select></div><button class="btn btn-primary" type="submit">Áp dụng</button><button id="clear-history" class="btn btn-light" type="button">Đặt lại</button></form><p id="history-message" class="section-message" role="status">Chọn điểm đo để xem lịch sử.</p><div class="chart-wrap" id="history-chart-wrap" hidden><canvas id="history-chart" role="img" aria-label="Biểu đồ nhiệt độ, độ ẩm và chỉ số nóng bức trong lịch sử"></canvas></div><div class="table-responsive history-table-wrap"><table class="table align-middle mb-0"><thead><tr><th scope="col">Thời gian đo</th><th scope="col">Nhiệt độ</th><th scope="col">Độ ẩm</th><th scope="col">Chỉ số nóng bức</th><th scope="col">UV (cảm biến)</th><th scope="col">Mưa</th><th scope="col">Bụi (µg/m³)</th><th scope="col">Mức cảnh báo</th></tr></thead><tbody id="history-rows"><tr><td colspan="8" class="empty-cell">Chưa có dữ liệu</td></tr></tbody></table></div></article>
+        <article class="panel"><form id="history-filter" class="history-filters"><div class="history-device"><label for="history-device-select" class="form-label">Thiết bị</label><select id="history-device-select" class="form-select" disabled><option value="">Chưa có thiết bị</option></select></div><div><label for="history-start" class="form-label">Từ ngày</label><input id="history-start" class="form-control" type="date"></div><div><label for="history-end" class="form-label">Đến ngày</label><input id="history-end" class="form-control" type="date"></div><div id="history-range-wrap"><label for="history-limit" class="form-label">Khoảng thời gian</label><select id="history-limit" class="form-select"><option value="3">3 giờ gần nhất</option><option value="6">6 giờ gần nhất</option><option value="12" selected>12 giờ gần nhất</option><option value="24">24 giờ gần nhất</option></select></div><button class="btn btn-primary" type="submit">Áp dụng</button><button id="clear-history" class="btn btn-light" type="button">Đặt lại</button></form><p id="history-message" class="section-message" role="status">Chọn điểm đo để xem lịch sử.</p><div class="chart-wrap" id="history-chart-wrap" hidden><canvas id="history-chart" role="img" aria-label="Biểu đồ nhiệt độ, độ ẩm và chỉ số nóng bức trong lịch sử"></canvas></div><div class="table-responsive history-table-wrap"><table class="table align-middle mb-0"><thead><tr><th scope="col">Thời gian đo</th><th scope="col">Nhiệt độ</th><th scope="col">Độ ẩm</th><th scope="col">Chỉ số nóng bức</th><th scope="col">Mưa</th><th scope="col" title="Cảm biến bụi chưa hiệu chuẩn: chỉ để tham khảo kỹ thuật">Bụi ước tính* (<span class="unit-preserve">µg/m³</span>)</th><th scope="col">Mức cảnh báo</th></tr></thead><tbody id="history-rows"><tr><td colspan="7" class="empty-cell">Chưa có dữ liệu</td></tr></tbody></table></div><p id="dust-note" class="model-note">* Cảm biến bụi GP2Y1010 chưa hiệu chuẩn với máy đo chuẩn: số liệu chỉ để tham khảo kỹ thuật, không dùng để đánh giá chất lượng không khí hay cảnh báo.</p></article>
       </section>
 
       <section id="forecast" data-admin-panel="forecast" class="page-section">
@@ -155,10 +161,85 @@
             <div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th scope="col">Mốc dự báo</th><th scope="col">MAE (°C)</th><th scope="col">RMSE (°C)</th><th scope="col">R²</th></tr></thead><tbody id="metric-horizon-rows"></tbody></table></div>
           </div>
         </article>
+        <article id="real-data-panel" class="panel metrics-panel mt-3">
+          <div class="panel-heading"><div><span class="eyebrow">DỮ LIỆU TRẠM THẬT</span><h3>Số giờ đo liên tục của trạm IoT thật</h3></div><span id="real-data-badge" class="badge-status neutral">Đang kiểm tra…</span></div>
+          <p id="real-data-message" class="section-message" role="status">Đang đếm số giờ dữ liệu…</p>
+          <div id="real-data-rows" class="real-data-list"></div>
+          <p class="model-note">Chỉ tính trạm IoT thật, bỏ trạm mô phỏng; gom trung bình theo giờ, không bù giờ thiếu. Dự báo cần 12 giờ liên tục đến hiện tại. Đánh giá LSTM trên số đo thật cần khoảng 7 ngày liên tục (152 cửa sổ 17 giờ); chạy <code>python backend/ml/evaluate_real_station.py --device ESP32_01</code> để chấm điểm.</p>
+        </article>
       </section>
 
+      {% if admin_view %}
+      <section id="users" data-admin-panel="users" class="page-section">
+        <div class="section-title"><div><div class="eyebrow">TÀI KHOẢN APP</div><h2>Người dùng</h2><p>Tài khoản đăng ký bằng email (hoặc Google) để nhận cảnh báo qua Telegram. Email và số điện thoại hiện dạng che; tài khoản cũ có số điện thoại thì bấm "Xem số" khi cần. Mật khẩu tạm chỉ hiện một lần.</p></div><button id="users-refresh" class="btn btn-sm admin-tool-btn" type="button">↻ Tải lại</button></div>
+        <div id="user-temp-password" class="temp-password-box" role="status" hidden>
+          <div class="temp-password-head">
+            <strong id="user-temp-title">Mật khẩu tạm (chỉ hiện một lần)</strong>
+            <button id="user-temp-close" class="btn btn-sm btn-light" type="button">Đã ghi lại · Đóng</button>
+          </div>
+          <p class="temp-password-note">Gửi mật khẩu tạm này cho người dùng. Lần đăng nhập tới, người dùng bắt buộc phải đổi mật khẩu mới.</p>
+          <div class="temp-password-row">
+            <code id="user-temp-value" class="temp-password-code"></code>
+            <button id="user-temp-copy" class="btn btn-sm btn-primary" type="button">Sao chép</button>
+          </div>
+        </div>
+        <article class="panel"><p id="users-message" class="users-summary-bar" role="status"></p><div class="table-responsive"><table class="table device-table align-middle mb-0"><thead><tr><th scope="col">Tài khoản</th><th scope="col">Ngày tạo</th><th scope="col">Telegram</th><th scope="col">Trạng thái</th><th scope="col">Thao tác</th></tr></thead><tbody id="user-rows"><tr><td colspan="6" class="empty-cell">Đang tải danh sách người dùng…</td></tr></tbody></table></div></article>
+      </section>
+      {% endif %}
+      {% if admin_view %}
+      <section id="telegram-bot" data-admin-panel="telegram-bot" class="page-section">
+        <div class="section-title">
+          <div>
+            <div class="eyebrow">CÀI ĐẶT BOT</div>
+            <h2>Cài đặt bot Telegram</h2>
+            <p>Xem và cập nhật ảnh đại diện bot Telegram (JPG hoặc PNG, tối đa 2 MB).</p>
+          </div>
+          <button id="bot-refresh" class="btn btn-sm" type="button">↻ Tải lại</button>
+        </div>
+        <article class="panel" style="padding:20px;">
+          <div id="bot-info-line" class="users-summary-bar" role="status">Đang tải thông tin bot…</div>
+          <div style="display:flex;flex-wrap:wrap;gap:24px;align-items:flex-start;margin-top:16px;">
+            <div>
+              <div style="font-size:12px;opacity:.75;margin-bottom:8px;">Ảnh đại diện hiện tại</div>
+              <img id="bot-current-photo" alt="Ảnh bot hiện tại" style="width:110px;height:110px;border-radius:50%;object-fit:cover;border:1px solid rgba(148,163,184,.35);" hidden>
+              <div id="bot-no-photo" style="width:110px;height:110px;border-radius:50%;display:flex;align-items:center;justify-content:center;border:1px dashed rgba(148,163,184,.45);font-size:12px;opacity:.75;">Chưa có ảnh</div>
+            </div>
+            <div>
+              <div style="font-size:12px;opacity:.75;margin-bottom:8px;">Xem trước ảnh mới</div>
+              <img id="bot-preview-photo" alt="Xem trước ảnh mới" style="width:110px;height:110px;border-radius:50%;object-fit:cover;border:1px solid rgba(56,189,248,.5);" hidden>
+              <div id="bot-no-preview" style="width:110px;height:110px;border-radius:50%;display:flex;align-items:center;justify-content:center;border:1px dashed rgba(148,163,184,.45);font-size:12px;opacity:.75;">Chưa chọn</div>
+            </div>
+            <div style="flex:1;min-width:240px;">
+              <label for="bot-photo-input" class="form-label">Chọn ảnh đại diện mới (JPG / PNG)</label>
+              <input id="bot-photo-input" class="form-control" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png">
+              <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap;">
+                <button id="bot-photo-save" class="btn btn-primary" type="button" disabled>Lưu</button>
+                <button id="bot-photo-remove" class="btn btn-light" type="button">Xóa ảnh</button>
+              </div>
+              <div id="bot-photo-status" class="form-text mt-2" role="status"></div>
+            </div>
+          </div>
+        </article>
+      </section>
+      {% endif %}
+      {% if admin_view %}
+      <section id="support" data-admin-panel="support" class="page-section">
+        <div class="section-title">
+          <div>
+            <div class="eyebrow">HỖ TRỢ NGƯỜI DÙNG</div>
+            <h2>Yêu cầu hỗ trợ</h2>
+            <p>Xem yêu cầu từ app/web, cập nhật trạng thái và gửi câu trả lời về Telegram của người dùng.</p>
+          </div>
+          <button id="support-refresh" class="btn btn-sm" type="button">↻ Tải lại</button>
+        </div>
+        <article class="panel" style="padding:18px;">
+          <p id="support-message" class="users-summary-bar" role="status">Đang tải danh sách yêu cầu hỗ trợ…</p>
+          <div id="support-list" style="display:flex;flex-direction:column;gap:14px;"></div>
+        </article>
+      </section>
+      {% endif %}
       <section id="alerts" data-admin-panel="alerts" class="page-section">
-        <div class="section-title"><div><div class="eyebrow">THEO DÕI TRỰC TIẾP</div><h2>Danh sách cảnh báo</h2><p>Các bản đo vượt ngưỡng tại điểm đo đang chọn, tự động cập nhật trực tiếp qua SSE.</p></div><span class="threshold-note">Cảnh báo từ 32°C · Nguy hiểm từ 38°C</span></div>
+        <div class="section-title"><div><div class="eyebrow">THEO DÕI TRỰC TIẾP</div><h2>Danh sách cảnh báo</h2><p>Các bản đo vượt ngưỡng tại điểm đo đang chọn, tự động cập nhật trực tiếp qua SSE.</p></div><span class="threshold-note">{% for band in heat_scale.levels if band["from"] and band["from"] >= heat_scale.alert_min %}{{ band.label }} từ {{ band["from"]|round|int }}°C{% if not loop.last %} · {% endif %}{% endfor %}<br>Thang {{ heat_scale.source }}</span></div>
         <article class="panel">
           <div class="alert-live-bar">
             <span id="alert-live-status" class="alert-live-pill connecting" role="status"><i class="live-pulse-dot" aria-hidden="true"></i><span>Đang kết nối cảnh báo trực tiếp…</span></span>

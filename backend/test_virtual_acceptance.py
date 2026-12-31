@@ -1,7 +1,7 @@
 """Kiểm thử nghiệm thu trạm ảo: các tình huống có thể xảy ra khi chạy thật.
 
-Mỗi test mang mã TCxx khớp với biên bản KIEM_THU_THIET_BI_AO.md. Các tình huống cơ
-bản (vị trí, bản tin, theo trạm thật, Open-Meteo, mặc định, không gửi Telegram) nằm
+Mỗi test mang mã TCxx khớp với biên bản docs_archive/KIEM_THU_THIET_BI_AO.md. Các tình huống cơ
+bản (vị trí, bản tin, theo trạm thật, dừng khi trạm thật tắt, không gửi Telegram) nằm
 trong backend/test_virtual_devices.py.
 """
 from datetime import datetime, timedelta
@@ -10,6 +10,7 @@ import logging
 import random
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase, main
 from unittest.mock import MagicMock, patch
@@ -19,6 +20,7 @@ from backend import virtual_devices as vd
 from backend.rain_routes import distance
 
 ANCHOR = ("ESP32_01", 10.974163, 106.678534)
+REAL = {"temperature": 30.0, "humidity": 70.0, "raining": False}
 
 
 def collector():
@@ -64,32 +66,24 @@ def fake_db_api(answer):
 
 class SensorEdgeCases(TestCase):
     def test_tc07_real_sensor_partly_broken(self):
-        """Trạm thật hỏng UV / không báo mưa: lấy Open-Meteo; Open-Meteo cũng lỗi thì UV theo giờ, không mưa."""
+        """Trạm thật không báo mưa (cảm biến hỏng): trạm ảo coi là không mưa, không lấy nguồn ngoài."""
         fleet = vd.VirtualFleet(rng=random.Random(7))
-        real = {"temperature": 30.0, "humidity": 70.0, "raining": None, "uv": None}
-        weather = [{"temperature": 27.0, "humidity": 90.0, "raining": True, "uv": 4.0}] * 8
-        with patch.object(vd, "latest_conditions", return_value=real), \
-                patch.object(vd, "open_meteo_conditions", return_value=weather):
-            result = fleet.conditions(MagicMock(), "ESP32_01", [(10.97, 106.67)] * 8)
-        self.assertTrue(all(item["raining"] is True and item["uv"] == 4.0 for item in result))
-        self.assertTrue(all(abs(item["temperature"] - 30.0) <= 0.6 + 1e-9 for item in result))  # nhiệt vẫn theo trạm thật
-        with patch.object(vd, "latest_conditions", return_value=real), \
-                patch.object(vd, "open_meteo_conditions", return_value=None):
+        real = {"temperature": 30.0, "humidity": 70.0, "raining": None}
+        with patch.object(vd, "latest_conditions", return_value=real):
             result = fleet.conditions(MagicMock(), "ESP32_01", [(10.97, 106.67)] * 8)
         self.assertEqual(fleet.source, "real_device")
-        self.assertTrue(all(item["raining"] is False and item["uv"] is None for item in result))
-        noon = vd.daylight_uv(datetime(2026, 12, 3, 12, 0))
+        self.assertTrue(all(item["raining"] is False for item in result))
+        self.assertTrue(all(abs(item["temperature"] - 30.0) <= 0.6 + 1e-9 for item in result))
         message = fleet.payload("ESP32_11", 10.97, 106.67, result[0], 30)
-        self.assertLessEqual(message["uv_index"], noon + 0.25)
+        self.assertNotIn("uv_index", message)  # trạm không còn cảm biến UV
 
     def test_tc08_humid_real_device_never_exceeds_100_percent(self):
         """Trạm thật 99,5 % cộng độ lệch +2,5 % vẫn ≤ 100 % và máy chủ nhận bản tin."""
         sent, fake_api = collector()
-        real = {"temperature": 27.0, "humidity": 99.5, "raining": True, "uv": 0.0}
+        real = {"temperature": 27.0, "humidity": 99.5, "raining": True}
         fleet = vd.VirtualFleet(rng=random.Random(8))
         with patch.object(vd, "find_anchor", return_value=ANCHOR), \
-                patch.object(vd, "latest_conditions", return_value=real), \
-                patch.object(vd, "open_meteo_conditions", return_value=None):
+                patch.object(vd, "latest_conditions", return_value=real):
             fleet.send_round(fake_api)
         self.assertEqual(len(sent), 8)
         for message in sent:
@@ -99,43 +93,32 @@ class SensorEdgeCases(TestCase):
     def test_tc09_extreme_heat_is_reported_as_danger(self):
         """Trạm thật 41 °C: trạm ảo cũng nóng, chỉ số nóng ≥ 38 (mức nguy hiểm) và trong khoảng hợp lệ."""
         sent, fake_api = collector()
-        real = {"temperature": 41.0, "humidity": 60.0, "raining": False, "uv": 11.0}
+        real = {"temperature": 41.0, "humidity": 60.0, "raining": False}
         with patch.object(vd, "find_anchor", return_value=ANCHOR), \
-                patch.object(vd, "latest_conditions", return_value=real), \
-                patch.object(vd, "open_meteo_conditions", return_value=None):
+                patch.object(vd, "latest_conditions", return_value=real):
             vd.VirtualFleet(rng=random.Random(9)).send_round(fake_api)
         for message in sent:
             self.assertGreaterEqual(message["heat_index"], 38)
             self.assertLess(message["temperature"], 100)
-            self.assertGreater(message["uv_index"], 10)
 
     def test_tc10_real_reading_with_missing_values_counts_as_offline(self):
         fake_api, _ = fake_db_api(lambda sql, params: [{
-            "temperature": None, "humidity": 70.0, "rain_detected": None, "uv_index": None,
+            "temperature": None, "humidity": 70.0, "rain_detected": None,
             "created_at": datetime.now()}])
         self.assertIsNone(vd.latest_conditions(fake_api, "ESP32_01"))
         future = datetime.now() + timedelta(minutes=5)  # đồng hồ lệch: không tin
         fake_api, _ = fake_db_api(lambda sql, params: [{
-            "temperature": 30.0, "humidity": 70.0, "rain_detected": 0, "uv_index": 1.0, "created_at": future}])
+            "temperature": 30.0, "humidity": 70.0, "rain_detected": 0, "created_at": future}])
         self.assertIsNone(vd.latest_conditions(fake_api, "ESP32_01"))
 
-    def test_tc11_bad_open_meteo_answers_are_rejected(self):
-        cases = [
-            [{"current": {"temperature_2m": 27, "relative_humidity_2m": 120}}],  # độ ẩm vô lý
-            [{"current": {"temperature_2m": 99, "relative_humidity_2m": 80}}],  # nhiệt vô lý
-            [{"hourly": {}}],  # thiếu "current"
-            [{"current": {"temperature_2m": "abc", "relative_humidity_2m": 80}}],
-            "not json list",
-        ]
-        for reply in cases:
-            with self.subTest(reply=reply), patch.object(vd, "http_json", return_value=reply):
-                self.assertIsNone(vd.open_meteo_conditions(api, [(10.97, 106.67)]))
-        with patch.object(vd, "http_json", side_effect=vd.RouteError("timeout", 504, "conditions_timeout")):
-            self.assertIsNone(vd.open_meteo_conditions(api, [(10.97, 106.67)]))
-        self.assertEqual(vd.open_meteo_conditions(api, []), [])
+    def test_tc11_no_external_weather_source_any_more(self):
+        """Trạm ảo không còn lấy Open-Meteo hay giá trị mặc định: chỉ bám theo trạm thật."""
+        self.assertFalse(hasattr(vd, "open_meteo_conditions"))
+        self.assertFalse(hasattr(vd, "OPEN_METEO_URL"))
+        source = Path(vd.__file__).read_text(encoding="utf-8").lower()
+        self.assertNotIn("open-meteo", source.replace("không lấy open-meteo", ""))
+        self.assertNotIn("31.0", source)
 
-
-class AnchorCases(TestCase):
     def test_tc13_two_real_devices_do_not_make_stations_jump(self):
         """Có 2 trạm thật cùng gửi: giữ trạm đã chọn trước, không nhảy qua lại mỗi lượt."""
         def answer(sql, params):
@@ -152,8 +135,7 @@ class AnchorCases(TestCase):
         sent, fake_api = collector()
         fleet = vd.VirtualFleet(rng=random.Random(13))
         with patch.object(vd, "find_anchor", return_value=ANCHOR) as finder, \
-                patch.object(vd, "latest_conditions", return_value=None), \
-                patch.object(vd, "open_meteo_conditions", return_value=None):
+                patch.object(vd, "latest_conditions", return_value=REAL):
             fleet.send_round(fake_api)
             fleet.send_round(fake_api)
         self.assertIsNone(finder.call_args_list[0].kwargs["prefer"])
@@ -163,8 +145,7 @@ class AnchorCases(TestCase):
         sent, fake_api = collector()
         fleet = vd.VirtualFleet(rng=random.Random(14))
         moved = ("ESP32_01", 10.80, 106.70)  # trạm thật được mang sang chỗ khác ~20 km
-        with patch.object(vd, "latest_conditions", return_value=None), \
-                patch.object(vd, "open_meteo_conditions", return_value=None):
+        with patch.object(vd, "latest_conditions", return_value=REAL):
             with patch.object(vd, "find_anchor", return_value=ANCHOR):
                 fleet.send_round(fake_api)
             with patch.object(vd, "find_anchor", return_value=moved):
@@ -244,7 +225,7 @@ class DuplicateSenderCases(TestCase):
         patcher = patch.object(vd, "connect_mysql", side_effect=self.server.connect)
         patcher.start()
         self.addCleanup(patcher.stop)
-        for name, value in (("find_anchor", ANCHOR), ("latest_conditions", None), ("open_meteo_conditions", None)):
+        for name, value in (("find_anchor", ANCHOR), ("latest_conditions", REAL)):
             p = patch.object(vd, name, return_value=value)
             p.start()
             self.addCleanup(p.stop)
@@ -318,8 +299,7 @@ class BackgroundLoopCases(TestCase):
             return ANCHOR
         with patch.object(vd, "hide_legacy"), patch.object(vd.SenderLock, "held", return_value=True), \
                 patch.object(vd, "find_anchor", side_effect=flaky_anchor), \
-                patch.object(vd, "latest_conditions", return_value=None), \
-                patch.object(vd, "open_meteo_conditions", return_value=None):
+                patch.object(vd, "latest_conditions", return_value=REAL):
             logger = self.run_loop(fake_api, rounds=12)
         self.assertEqual(len(sent), 8 * 6)  # 12 lượt − 6 lượt lỗi
         self.assertEqual(logger.exception.call_count, 1)
@@ -361,8 +341,7 @@ class BackgroundLoopCases(TestCase):
         fake_api = MagicMock(on_message=on_message)
         with patch.object(vd, "hide_legacy"), patch.object(vd.SenderLock, "held", return_value=True), \
                 patch.object(vd, "find_anchor", return_value=ANCHOR), \
-                patch.object(vd, "latest_conditions", return_value=None), \
-                patch.object(vd, "open_meteo_conditions", return_value=None):
+                patch.object(vd, "latest_conditions", return_value=REAL):
             self.run_loop(fake_api, rounds=3)
         self.assertEqual(calls["n"], 3 + 8 + 8)  # lượt 1 dừng ở trạm thứ 3, lượt 2–3 đủ 8 trạm
 
@@ -372,8 +351,7 @@ class BackgroundLoopCases(TestCase):
         with patch.object(vd, "hide_legacy"), \
                 patch.object(vd.SenderLock, "held", side_effect=lambda api: next(answers)), \
                 patch.object(vd, "find_anchor", return_value=ANCHOR), \
-                patch.object(vd, "latest_conditions", return_value=None), \
-                patch.object(vd, "open_meteo_conditions", return_value=None):
+                patch.object(vd, "latest_conditions", return_value=REAL):
             logger = self.run_loop(MagicMock(), rounds=5, interval=30)
         self.assertEqual(logger.warning.call_count, 1)
         self.assertIn("nơi khác", logger.warning.call_args.args[0])
@@ -470,7 +448,7 @@ class LongRunCases(TestCase):
     def test_tc27_one_day_of_rounds_stays_consistent(self):
         """2 880 lượt (1 ngày, 30 giây/lượt): bộ đếm tăng đều, bụi trong khoảng, trạng thái không phình."""
         fleet = vd.VirtualFleet(rng=random.Random(27))
-        condition = {"temperature": 30.0, "humidity": 70.0, "raining": False, "uv": 5.0}
+        condition = {"temperature": 30.0, "humidity": 70.0, "raining": False}
         before = {key: dict(value) for key, value in fleet.state.items()}
         last_uptime = before["ESP32_11"]["uptime"]
         for _ in range(2880):
@@ -483,11 +461,13 @@ class LongRunCases(TestCase):
         self.assertEqual(set(fleet.state), set(vd.VIRTUAL_IDS))
         self.assertEqual(len(fleet.state["ESP32_11"]), 3)
 
-    def test_tc28_uv_follows_daylight(self):
-        self.assertEqual(vd.daylight_uv(datetime(2026, 12, 3, 2, 0)), 0.0)
-        self.assertEqual(vd.daylight_uv(datetime(2026, 12, 3, 19, 0)), 0.0)
-        self.assertAlmostEqual(vd.daylight_uv(datetime(2026, 12, 3, 12, 0)), 10.5)
-        self.assertGreater(vd.daylight_uv(datetime(2026, 12, 3, 9, 0)), 5)
+    def test_tc28_no_uv_sensor_any_more(self):
+        """Cảm biến UV đã bỏ: trạm ảo không gửi UV, không có khối UV trong chẩn đoán."""
+        self.assertFalse(hasattr(vd, "daylight_uv"))
+        message = vd.VirtualFleet(rng=random.Random(28)).payload(
+            "ESP32_11", 10.97, 106.67, {"temperature": 30.0, "humidity": 70.0, "raining": False}, 30)
+        self.assertNotIn("uv", message["hw"])
+        self.assertFalse(any(key.startswith("uv") for key in message))
 
 
 if __name__ == "__main__":

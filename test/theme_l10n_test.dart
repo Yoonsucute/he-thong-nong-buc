@@ -149,7 +149,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Regional Weather'), findsOneWidget);
       expect(
-        find.text('Live station sensor · Rain & environment from Open-Meteo'),
+        find.text('Live station sensor · Local rain & environment'),
         findsOneWidget,
       );
 

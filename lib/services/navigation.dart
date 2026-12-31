@@ -32,8 +32,10 @@ class NavUpdate {
     required this.distanceFromRouteM,
     required this.announcements,
     this.nextStep,
+    this.followingStep,
     this.toNextM,
-    this.rainAhead,
+    this.progress = 0,
+    this.rainNote,
     this.heatAhead,
   });
 
@@ -46,13 +48,21 @@ class NavUpdate {
   /// Khoảng cách từ vị trí tới tuyến (m).
   final double distanceFromRouteM;
 
-  /// Bước rẽ sắp tới và còn bao nhiêu mét.
+  /// Bước rẽ sắp tới, bước ngay sau đó ("Sau đó...") và còn bao nhiêu mét.
   final RouteStep? nextStep;
+  final RouteStep? followingStep;
   final double? toNextM;
 
-  /// Khả năng mưa (%) và chỉ số nóng bức (°C) cao nhất trong 5 km phía trước;
-  /// null khi tuyến không có số liệu.
-  final double? rainAhead, heatAhead;
+  /// Tiến độ hoàn thành tuyến (0.0 đến 1.0).
+  final double progress;
+
+  /// Chỉ số nóng bức (°C) cao nhất trong 5 km phía trước; null khi tuyến
+  /// không có số liệu.
+  final double? heatAhead;
+
+  /// Câu báo trạm đo THẬT gần tuyến đang ghi nhận có mưa (không phải dự báo);
+  /// null khi không trạm nào báo mưa.
+  final String? rainNote;
 
   /// Câu cần đọc lên ngay (có thể rỗng).
   final List<String> announcements;
@@ -288,16 +298,15 @@ class NavigationSession {
     return out;
   }
 
-  /// Báo một lần cho mỗi đoạn mưa (≥ 50%) hoặc nóng bức cao phía trước.
+  /// Báo một lần cho mỗi đoạn nóng bức mức Nguy hiểm trở lên (từ 41 °C,
+  /// thang NOAA) phía trước. HeatWatch không dự báo mưa nên không báo mưa ở đây.
   List<String> _weatherNotices() {
     final out = <String>[];
     for (var i = 0; i < route.segments.length; i++) {
       final segment = route.segments[i];
-      final rain = segment.probability;
       final heat = segment.heatIndex;
-      final wet = rain != null && rain >= 50;
-      final hot = segment.risk == RouteRisk.high && heat != null && heat >= 39;
-      if (!wet && !hot) continue;
+      final hot = segment.risk == RouteRisk.high && heat != null;
+      if (!hot) continue;
       final start = _indexAlong(segment.start), end = _indexAlong(segment.end);
       if (end < _progress || start - _progress > lookAhead) continue;
       if (!_segmentsDone.add(i)) continue;
@@ -308,19 +317,11 @@ class NavigationSession {
               'Khoảng ${_meters(start - _progress)} phía trước',
               'About ${_meters(start - _progress)} ahead',
             );
-      final parts = [
-        if (wet)
-          _t(
-            'có khả năng mưa ${rain.round()}%',
-            'has a ${rain.round()}% chance of rain',
-          ),
-        if (hot)
-          _t(
-            'nóng bức cao, chỉ số ${heat.round()} độ',
-            'is very hot, heat index ${heat.round()}°C',
-          ),
-      ];
-      out.add('$where ${parts.join(_t(' và ', ' and '))}.');
+      final what = _t(
+        'nóng bức nguy hiểm, chỉ số ${heat.round()} độ',
+        'is dangerously hot, heat index ${heat.round()}°C',
+      );
+      out.add('$where $what.');
     }
     return out;
   }
@@ -334,13 +335,16 @@ class NavigationSession {
     final remaining = math.max(0.0, totalM - _progress);
     final index = status == NavStatus.arrived ? null : _nextStepIndex();
     final step = index == null ? null : route.steps[index];
-    var rain = -1.0, heat = -1.0;
+    final following = (index != null && index + 1 < route.steps.length)
+        ? route.steps[index + 1]
+        : null;
+    final progressRatio = totalM > 0
+        ? (_progress / totalM).clamp(0.0, 1.0)
+        : 0.0;
+    var heat = -1.0;
     for (final segment in route.segments) {
       final start = _indexAlong(segment.start), end = _indexAlong(segment.end);
       if (end < _progress || start - _progress > summaryAhead) continue;
-      if (segment.probability != null) {
-        rain = math.max(rain, segment.probability!);
-      }
       if (segment.heatIndex != null) heat = math.max(heat, segment.heatIndex!);
     }
     return _last = NavUpdate(
@@ -352,8 +356,10 @@ class NavigationSession {
           : 0,
       distanceFromRouteM: fromRoute,
       nextStep: step,
+      followingStep: following,
       toNextM: step == null ? null : math.max(0, _stepAlong(step) - _progress),
-      rainAhead: rain < 0 ? null : rain,
+      progress: progressRatio,
+      rainNote: route.rainNotes.isEmpty ? null : route.rainNotes.join(' '),
       heatAhead: heat < 0 ? null : heat,
       announcements: List.unmodifiable(said),
     );

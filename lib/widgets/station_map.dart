@@ -21,10 +21,17 @@ class StationMap extends StatefulWidget {
     this.userPosition,
     this.routePlan,
     this.selectedRouteId,
+    this.navigating = false,
+    this.navRoute,
+    this.navPosition,
     this.onLocate,
     this.locating = false,
     this.focusPoint,
     this.focusLabel,
+    this.fullScreen = false,
+    this.recenterSignal = 0,
+    this.searchPins = const [],
+    this.onSearchPinTap,
   });
   final List<Station> stations;
   final ValueChanged<Station> onSelect;
@@ -34,10 +41,17 @@ class StationMap extends StatefulWidget {
   final UserPosition? userPosition;
   final RainPlan? routePlan;
   final String? selectedRouteId;
+  final bool navigating;
+  final RainRoute? navRoute;
+  final LatLng? navPosition;
   final VoidCallback? onLocate;
   final bool locating;
   final LatLng? focusPoint;
   final String? focusLabel;
+  final bool fullScreen;
+  final int recenterSignal;
+  final List<({LatLng point, String label})> searchPins;
+  final ValueChanged<int>? onSearchPinTap;
 
   @override
   State<StationMap> createState() => _StationMapState();
@@ -101,6 +115,8 @@ class _StationMapState extends State<StationMap> {
         LatLng(station.mapLatitude!, station.mapLongitude!),
     ];
     final radii = StationMap.thermalZoneRadii(points);
+    // Trạm mô phỏng: vùng tô rất nhạt, không có lõi đậm, để không trông như
+    // số đo thật của cảm biến.
     return [
       for (var i = 0; i < located.length; i++) ...[
         CircleMarker(
@@ -109,20 +125,21 @@ class _StationMapState extends State<StationMap> {
           useRadiusInMeter: true,
           color: levelColor(
             StationMap.zoneLevel(located[i]),
-          ).withValues(alpha: 0.18),
+          ).withValues(alpha: located[i].isVirtual ? 0.07 : 0.18),
           borderColor: levelColor(
             StationMap.zoneLevel(located[i]),
-          ).withValues(alpha: 0.7),
-          borderStrokeWidth: 1.5,
+          ).withValues(alpha: located[i].isVirtual ? 0.45 : 0.7),
+          borderStrokeWidth: located[i].isVirtual ? 1 : 1.5,
         ),
-        CircleMarker(
-          point: points[i],
-          radius: radii[i] * 0.4,
-          useRadiusInMeter: true,
-          color: levelColor(
-            StationMap.zoneLevel(located[i]),
-          ).withValues(alpha: 0.22),
-        ),
+        if (!located[i].isVirtual)
+          CircleMarker(
+            point: points[i],
+            radius: radii[i] * 0.4,
+            useRadiusInMeter: true,
+            color: levelColor(
+              StationMap.zoneLevel(located[i]),
+            ).withValues(alpha: 0.22),
+          ),
       ],
     ];
   }
@@ -148,58 +165,212 @@ class _StationMapState extends State<StationMap> {
     );
   }
 
+  RainRoute? _activeRoute() {
+    if (widget.navRoute != null) return widget.navRoute;
+    final plan = widget.routePlan;
+    if (plan == null) return null;
+    return plan.routeById(widget.selectedRouteId) ?? plan.primary;
+  }
+
   void _focusRoute() {
     final plan = widget.routePlan;
-    if (!_ready || plan == null) return;
+    final selected = _activeRoute();
+    if (!_ready || (plan == null && selected == null)) return;
     _hasFittedLocations = true;
-    final selected = plan.routeById(widget.selectedRouteId);
+    final points =
+        selected?.geometry ??
+        plan!.routes.expand((route) => route.geometry).toList();
+    if (points.isEmpty) return;
     _controller.fitCamera(
       CameraFit.bounds(
-        bounds: LatLngBounds.fromPoints(
-          selected?.geometry ??
-              plan.routes.expand((route) => route.geometry).toList(),
-        ),
+        bounds: LatLngBounds.fromPoints(points),
         padding: const EdgeInsets.all(35),
-        maxZoom: 15,
+        maxZoom: 16,
       ),
     );
   }
 
+  List<Marker> _routeEndpointMarkers(AppStrings s) {
+    final route = _activeRoute();
+    if (route == null || route.geometry.isEmpty) return const [];
+    final startPoint = widget.navigating
+        ? (widget.navPosition ?? route.geometry.first)
+        : route.geometry.first;
+    final endPoint = route.geometry.last;
+    if (widget.navigating) {
+      return [
+        Marker(
+          point: endPoint,
+          width: 44,
+          height: 44,
+          alignment: Alignment.center,
+          child: Semantics(
+            label: s.isVi ? 'Đích đến (cờ xanh)' : 'Destination flag',
+            child: Container(
+              key: const ValueKey('route-flag-marker'),
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF16A34A), Color(0xFF15803D)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                border: Border.all(color: Colors.white, width: 3),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x6616A34A),
+                    blurRadius: 10,
+                    offset: Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: const Icon(
+                Icons.flag_rounded,
+                color: Colors.white,
+                size: 21,
+              ),
+            ),
+          ),
+        ),
+        Marker(
+          point: startPoint,
+          width: 46,
+          height: 46,
+          alignment: Alignment.center,
+          child: Semantics(
+            label: s.isVi ? 'Xe máy đang đi' : 'Motorcycle on route',
+            child: Container(
+              key: const ValueKey('route-moto-marker'),
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF155EEF), Color(0xFF0EA5A4)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                border: Border.all(color: Colors.white, width: 3),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x66155EEF),
+                    blurRadius: 12,
+                    spreadRadius: 2,
+                  ),
+                ],
+              ),
+              child: const Icon(
+                Icons.two_wheeler_rounded,
+                color: Colors.white,
+                size: 22,
+              ),
+            ),
+          ),
+        ),
+      ];
+    }
+    return [
+      Marker(
+        point: startPoint,
+        width: 30,
+        height: 30,
+        alignment: Alignment.center,
+        child: Container(
+          key: const ValueKey('route-start-a'),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: const Color(0xFF155EEF),
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white, width: 2.5),
+          ),
+          child: const Text(
+            'A',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+      ),
+      Marker(
+        point: endPoint,
+        width: 30,
+        height: 30,
+        alignment: Alignment.center,
+        child: Container(
+          key: const ValueKey('route-end-b'),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: const Color(0xFF0EA5A4),
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white, width: 2.5),
+          ),
+          child: const Text(
+            'B',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+      ),
+    ];
+  }
+
   List<Polyline> _routeLines() {
     final plan = widget.routePlan;
-    if (plan == null) return [];
-    final selected = plan.routeById(widget.selectedRouteId) ?? plan.primary;
+    final selected = _activeRoute();
+    if (selected == null || selected.geometry.length < 2) return const [];
+    final baseColor = selected.segments.isEmpty
+        ? const Color(0xFF2563EB)
+        : routeRiskColor(selected.heatRisk);
+    final geomLen = selected.geometry.length;
     return [
-      for (final alternative in plan.routes)
-        if (alternative != selected)
-          Polyline(
-            points: alternative.geometry,
-            color: const Color(0xFF9A8AC1),
-            strokeWidth: 4,
-            pattern: _alternativePattern,
-          ),
+      if (plan != null && !widget.navigating)
+        for (final alternative in plan.routes)
+          if (alternative.id != selected.id && alternative.geometry.length >= 2)
+            Polyline(
+              points: alternative.geometry,
+              color: const Color(0xCC9A8AC1),
+              strokeWidth: 5,
+              pattern: _alternativePattern,
+            ),
+      // Viền trắng đậm bên ngoài giúp vạch chỉ đường luôn nổi bật trên nền vệ tinh.
       Polyline(
         points: selected.geometry,
-        color: selected.segments.isEmpty
-            ? routeRiskColor(RouteRisk.unknown)
-            : Colors.white,
-        strokeWidth: 8,
+        color: Colors.white,
+        strokeWidth: widget.navigating ? 11 : 9,
+      ),
+      // Lớp nền màu đầy đủ toàn tuyến: đảm bảo không bao giờ bị hở hay mất vạch
+      // kể cả với tuyến rất ngắn hoặc khi segments rỗng.
+      Polyline(
+        points: selected.geometry,
+        color: baseColor,
+        strokeWidth: widget.navigating ? 7 : 5.5,
       ),
       for (final segment in selected.segments)
-        Polyline(
-          points: selected.geometry.sublist(segment.start, segment.end + 1),
-          color: routeRiskColor(segment.risk),
-          strokeWidth: 5,
-          pattern: segment.risk == RouteRisk.unknown
-              ? const StrokePattern.dotted(spacingFactor: 1.8)
-              : switch (segment.source) {
-                  RouteHeatSource.lstm => const StrokePattern.dotted(
-                    spacingFactor: 1.8,
-                  ),
-                  RouteHeatSource.openMeteo => _modeledPattern,
-                  _ => const StrokePattern.solid(),
-                },
-        ),
+        if (segment.start >= 0 &&
+            segment.end < geomLen &&
+            segment.end > segment.start)
+          Polyline(
+            points: selected.geometry.sublist(segment.start, segment.end + 1),
+            color: routeRiskColor(segment.risk),
+            strokeWidth: widget.navigating ? 7 : 5.5,
+            pattern: segment.risk == RouteRisk.unknown
+                ? const StrokePattern.dotted(spacingFactor: 1.8)
+                : switch (segment.source) {
+                    RouteHeatSource.lstm => const StrokePattern.dotted(
+                      spacingFactor: 1.8,
+                    ),
+                    // Trạm mô phỏng: nét đứt riêng, không lẫn với trạm thật.
+                    RouteHeatSource.simulated => _modeledPattern,
+                    _ => const StrokePattern.solid(),
+                  },
+          ),
     ];
   }
 
@@ -232,6 +403,18 @@ class _StationMapState extends State<StationMap> {
   void didUpdateWidget(covariant StationMap oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!_ready) return;
+    if (widget.recenterSignal != oldWidget.recenterSignal) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_ready) return;
+        final pos = widget.navPosition ?? widget.userPosition?.point;
+        if (pos != null) {
+          _controller.move(pos, 17);
+        } else {
+          _focusRoute();
+        }
+      });
+      return;
+    }
     if (widget.focusPoint != null &&
         widget.focusPoint != oldWidget.focusPoint) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -246,9 +429,10 @@ class _StationMapState extends State<StationMap> {
       });
       return;
     }
-    if (widget.routePlan != null &&
+    if ((widget.routePlan != null || widget.navRoute != null) &&
         (widget.routePlan != oldWidget.routePlan ||
-            widget.selectedRouteId != oldWidget.selectedRouteId)) {
+            widget.selectedRouteId != oldWidget.selectedRouteId ||
+            (widget.navigating && !oldWidget.navigating))) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _focusRoute();
       });
@@ -284,28 +468,9 @@ class _StationMapState extends State<StationMap> {
   Widget build(BuildContext context) {
     final hw = HeatWatchColors.of(context);
     final s = AppStrings.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    final mapWidget = Stack(
       children: [
-        Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: hw.cardBorder),
-            boxShadow: [
-              BoxShadow(
-                color: hw.cardShadow,
-                blurRadius: 18,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(21),
-            child: SizedBox(
-              height: 370,
-              child: Stack(
-                children: [
-                  FlutterMap(
+        FlutterMap(
                     mapController: _controller,
                     options: MapOptions(
                       // Nền tối trong lúc ảnh vệ tinh đang tải, tránh ô xám sáng.
@@ -316,15 +481,22 @@ class _StationMapState extends State<StationMap> {
                       maxZoom: 19,
                       onMapReady: () {
                         _ready = true;
-                        if (widget.routePlan != null) {
-                          _focusRoute();
-                        } else if (widget.focusPoint != null) {
-                          _focusSearch();
-                        } else if (widget.userPosition != null) {
-                          _focusUser();
-                        } else {
-                          _focus();
-                        }
+                        // Căn khung ở khung hình sau: dời bản đồ ngay trong
+                        // onMapReady (lúc lớp ảnh nền đang tải lượt đầu ở mức
+                        // 5) làm ô ảnh mức mới tải xong mà không được vẽ trên
+                        // bản web, nền đen tới khi người dùng chạm bản đồ.
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (!mounted) return;
+                          if (_activeRoute() != null) {
+                            _focusRoute();
+                          } else if (widget.focusPoint != null) {
+                            _focusSearch();
+                          } else if (widget.userPosition != null) {
+                            _focusUser();
+                          } else {
+                            _focus();
+                          }
+                        });
                       },
                       interactionOptions: const InteractionOptions(
                         flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
@@ -355,7 +527,6 @@ class _StationMapState extends State<StationMap> {
                             }
                           },
                         ),
-                      PolylineLayer(polylines: _routeLines()),
                       if (_located.isNotEmpty)
                         CircleLayer(circles: _thermalZones()),
                       if (widget.userPosition != null)
@@ -371,6 +542,8 @@ class _StationMapState extends State<StationMap> {
                             ),
                           ],
                         ),
+                      // Vạch chỉ đường vẽ TRÊN vùng nhiệt để luôn hiển thị rõ, không bị che khuất.
+                      PolylineLayer(polylines: _routeLines()),
                       // Labels are tied to geographic coordinates and painted
                       // underneath device pins. They never intercept taps or drags.
                       IgnorePointer(
@@ -402,6 +575,36 @@ class _StationMapState extends State<StationMap> {
                             ),
                         ],
                       ),
+                      if (widget.searchPins.isNotEmpty && !widget.navigating)
+                        MarkerLayer(
+                          markers: [
+                            for (var i = 0; i < widget.searchPins.length; i++)
+                              Marker(
+                                point: widget.searchPins[i].point,
+                                width: 42,
+                                height: 42,
+                                alignment: Alignment.topCenter,
+                                child: GestureDetector(
+                                  onTap: () => widget.onSearchPinTap?.call(i),
+                                  child: Tooltip(
+                                    message: widget.searchPins[i].label,
+                                    child: const Icon(
+                                      Icons.location_on_rounded,
+                                      color: Color(0xFFDC2626),
+                                      size: 38,
+                                      shadows: [
+                                        Shadow(
+                                          color: Color(0x88000000),
+                                          blurRadius: 6,
+                                          offset: Offset(0, 2),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
                       if (widget.focusPoint != null)
                         MarkerLayer(
                           markers: [
@@ -459,7 +662,7 @@ class _StationMapState extends State<StationMap> {
                             ),
                           ],
                         ),
-                      if (widget.userPosition != null)
+                      if (widget.userPosition != null && !widget.navigating)
                         MarkerLayer(
                           markers: [
                             Marker(
@@ -531,12 +734,16 @@ class _StationMapState extends State<StationMap> {
                             ),
                           ],
                         ),
+                      if (_routeEndpointMarkers(s) case final routeMarkers
+                          when routeMarkers.isNotEmpty)
+                        MarkerLayer(markers: routeMarkers),
                     ],
                   ),
-                  Positioned(
-                    top: 12,
-                    right: 12,
-                    child: Container(
+                  if (!widget.fullScreen)
+                    Positioned(
+                      top: 12,
+                      right: 12,
+                      child: Container(
                       decoration: BoxDecoration(
                         color: hw.cardSurface.withValues(alpha: 0.94),
                         borderRadius: BorderRadius.circular(14),
@@ -595,8 +802,26 @@ class _StationMapState extends State<StationMap> {
                     ),
                   ),
                 ],
+              );
+    if (widget.fullScreen) return mapWidget;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: hw.cardBorder),
+            boxShadow: [
+              BoxShadow(
+                color: hw.cardShadow,
+                blurRadius: 18,
+                offset: const Offset(0, 6),
               ),
-            ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(21),
+            child: SizedBox(height: 370, child: mapWidget),
           ),
         ),
         const SizedBox(height: 8),
@@ -637,7 +862,8 @@ class _StationMapState extends State<StationMap> {
       button: true,
       label:
           '${station.name}, '
-          '${station.online ? 'đang kết nối' : 'vị trí đã lưu, mất tín hiệu'}, ${station.locationDescription}',
+          '${station.isVirtual ? '${s.simulatedStationNote}, ' : ''}'
+          '${station.online ? (s.isVi ? 'đang kết nối' : 'connected') : (s.isVi ? 'vị trí đã lưu, mất tín hiệu' : 'last known location, signal lost')}, ${s.stationLocationDescription(station)}',
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => widget.onSelect(station),
@@ -671,13 +897,22 @@ class _StationMapState extends State<StationMap> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Text(
-                    station.code,
+                    // Nhãn ghim hẹp: trạm mô phỏng ghi "Mô phỏng 11".
+                    station.isVirtual
+                        ? station.code.replaceFirst(
+                            'Trạm mô phỏng',
+                            s.isVi ? 'Mô phỏng' : 'Sim.',
+                          )
+                        : station.code,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w800,
-                      color: hw.ink,
+                      fontStyle: station.isVirtual
+                          ? FontStyle.italic
+                          : FontStyle.normal,
+                      color: station.isVirtual ? hw.muted : hw.ink,
                     ),
                   ),
                   Text(
@@ -695,7 +930,14 @@ class _StationMapState extends State<StationMap> {
                 ],
               ),
             ),
-            Icon(Icons.location_on, size: 40, color: pinColor),
+            Icon(
+              // Ghim rỗng cho trạm mô phỏng, ghim đặc cho trạm IoT thật.
+              station.isVirtual
+                  ? Icons.location_on_outlined
+                  : Icons.location_on,
+              size: 40,
+              color: pinColor,
+            ),
           ],
         ),
       ),

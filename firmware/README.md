@@ -12,15 +12,16 @@ Sơ đồ chân tổng thể kèm nguồn điện nằm trong thư mục [so_do_
 | ATGM336H TXD / RXD (UART1, 9600 baud) | GPIO32 (`GPS_RX`) / GPIO33 (`GPS_TX`) |
 | SHT31 và OLED SSD1306 (I²C, OLED 0x3C) | SDA GPIO21, SCL GPIO22 |
 | Cảm biến mưa LM393: DO / AO | GPIO25 / GPIO34 |
-| Cảm biến UV GUVA-S12SD: OUT | GPIO39 |
 | Cảm biến bụi Sharp GP2Y1010AU0F: LED / Vo | GPIO14 (LOW = bật LED) / GPIO27 qua cầu chia áp 0,6 |
 | Tất cả module | GND chung |
+
+Cảm biến UV GUVA-S12SD đã hỏng và được bỏ khỏi trạm (09/12/2026): firmware không đọc chân GPIO39 nữa, bản tin không còn
+trường UV. Trạm còn chạy firmware cũ vẫn gửi UV thì máy chủ bỏ qua; nên nạp lại firmware mới.
 
 Sketch chỉ đọc GPS nên có thể để hở RX của module GPS. Cấp nguồn và mức tín hiệu UART theo tài liệu của bo module thực tế.
 
 Hiệu chuẩn:
 - **Mưa:** coi là mưa khi AO ≤ `RAIN_AO_ON` (2500) và DO ở mức thấp, xác nhận 3 lần liên tiếp; hết mưa khi AO ≥ `RAIN_AO_OFF` (3000).
-- **UV:** bỏ qua tín hiệu dưới 50 mV, quá 1200 mV coi là lỗi. ADC suy hao 6 dB đọc ~142 mV với dao động 0 khi chân OUT gần 0 V; firmware báo UV 0 kèm `hw.uv.floor = true`, máy chủ không lưu số này và dùng UV Open-Meteo. Nếu ban ngày vẫn ở mức sàn, kiểm tra cửa sổ UV trên nắp có bị che, nguồn 3,3 V và dây OUT của GUVA-S12SD (ngoài nắng trưa OUT phải khoảng 0,5–1 V).
 - **Bụi:** `DUST_ZERO_VOLTAGE` (0,9 V) và `DUST_SENSITIVITY` (200 µg/m³ mỗi V) là giá trị danh định; cần đo lại trong không khí sạch để hiệu chuẩn. Đặt `DUST_DIVIDER_RATIO = 1.0` nếu Vo nối thẳng vào ADC. Firmware tự cảnh báo bất thường (`hw.dust.ok = false`) khi ADC bão hòa (`dustRaw >= 3150`) hoặc nhiễu xung lớn (`dustSpread > 1200`).
 
 ## Mở và biên dịch
@@ -48,7 +49,7 @@ Biến `MOBILE_APN` để trống nhằm giữ cấu hình APN của module/SIM.
   vệ tinh tham gia và tọa độ hợp lệ. Fix hết hiệu lực sau 5 giây thiếu cập nhật.
 - Chu kỳ MQTT là 10 giây. Payload có `location_source: "gps"`, `gps_valid`,
   `satellites`, `latitude`, `longitude`. Khi GPS hợp lệ có thêm `location_age_s`.
-- Payload còn có `uv_index`, `uv_mv`, `rain_detected`, `rain_ao`,
+- Payload còn có `rain_detected`, `rain_ao`,
   `dust_ug_m3_estimate` và khối `hw` báo tình trạng từng linh kiện; máy chủ
   lưu chúng cùng số đo để vẽ lịch sử và cảnh báo.
   Khi GPS chưa có fix, hai tọa độ là `null`. Nếu SHT31 chưa có số đo hợp lệ,
@@ -56,6 +57,6 @@ Biến `MOBILE_APN` để trống nhằm giữ cấu hình APN của module/SIM.
 - Flask lưu tọa độ trạm vào MySQL theo `device_id`. Khi GPS mất fix, API
   giữ tọa độ hợp lệ gần nhất cùng thời điểm gốc và báo trạng thái tương ứng.
   Bản tin LBS cũ vẫn tương thích và không ghi đè vị trí GPS đã xác nhận.
-- Mở Serial Monitor ở 115200 baud để xem payload thực tế, trạng thái 7 module phần cứng và ACK MQTT.
-  Màn hình OLED giữ giao diện tối giản, chỉ hiển thị **Nhiệt độ**, **Độ ẩm** và **Chỉ số nóng bức**; chi tiết sóng 4G, vệ tinh GPS, UV, mưa và bụi mịn hiển thị trên Serial Monitor và hộp thoại Chi tiết thiết bị của trang Quản trị (`/admin`).
+- Mở Serial Monitor ở 115200 baud để xem payload thực tế, trạng thái 6 module phần cứng và ACK MQTT.
+  Màn hình OLED giữ giao diện tối giản, chỉ hiển thị **Nhiệt độ**, **Độ ẩm** và **Chỉ số nóng bức**; chi tiết sóng 4G, vệ tinh GPS, mưa và bụi mịn hiển thị trên Serial Monitor và hộp thoại Chi tiết thiết bị của trang Quản trị (`/admin`).
   Kiểm tra cùng `device_id` trên `/api/devices` và hai bản đồ.

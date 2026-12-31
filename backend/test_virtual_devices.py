@@ -1,4 +1,4 @@
-"""Trạm ảo: vị trí quanh trạm thật, số đo từ Open-Meteo, bản tin giống firmware, không gửi Telegram/Zalo."""
+"""Trạm ảo: vị trí quanh trạm thật, số đo bám trạm thật, dừng khi trạm thật tắt, không gửi Telegram/Zalo."""
 import json
 import random
 from unittest import TestCase, main
@@ -39,15 +39,15 @@ class VirtualDeviceTests(TestCase):
 
     def test_payload_has_full_firmware_hardware_block(self):
         fleet = vd.VirtualFleet(rng=random.Random(1))
-        condition = {"temperature": 29.2, "humidity": 76.6, "raining": False, "uv": 3.0}
+        condition = {"temperature": 29.2, "humidity": 76.6, "raining": False}
         message = fleet.payload("ESP32_11", 10.975, 106.6785, condition, 30)
         diagnostics = api.extract_hardware_diagnostics(message)
         self.assertEqual(set(diagnostics["components"]),
-                         {"sht31", "oled", "sim4g", "gps", "uv", "rain", "dust"})
+                         {"sht31", "oled", "sim4g", "gps", "rain", "dust"})  # không còn cảm biến UV
         self.assertTrue(all(part["ok"] for part in diagnostics["components"].values()))
         self.assertEqual(diagnostics["lte"], "ONLINE")
-        uv, rain, dust = api.environment_readings(message)
-        self.assertAlmostEqual(uv, 3.0, delta=0.25)
+        self.assertFalse(any(key.startswith("uv") for key in message))
+        rain, dust = api.environment_readings(message)
         self.assertIs(rain, False)
         self.assertGreater(dust, 0)
         self.assertAlmostEqual(message["temperature"], 29.2, delta=0.25)
@@ -55,34 +55,24 @@ class VirtualDeviceTests(TestCase):
         # GPS dao động vài mét quanh vị trí đặt trạm.
         self.assertLess(distance((10.975, 106.6785), (message["latitude"], message["longitude"])) * 1000, 3)
 
-    def test_uses_open_meteo_when_real_device_is_off(self):
+    def test_stops_when_real_device_is_off(self):
+        """Trạm thật không có số đo mới trong 2 phút: trạm mô phỏng ngừng gửi."""
         sent, fake_api = collector()
         fleet = vd.VirtualFleet(rng=random.Random(2))
-        weather = [{"temperature": 26.0 + i * 0.1, "humidity": 90.0, "raining": True, "uv": 0.0} for i in range(8)]
         with patch.object(vd, "find_anchor", return_value=ANCHOR), \
-                patch.object(vd, "open_meteo_conditions", return_value=weather) as open_meteo, \
                 patch.object(vd, "latest_conditions", return_value=None):
-            self.assertEqual(fleet.send_round(fake_api), ANCHOR)
-        self.assertEqual(fleet.source, "open_meteo")
-        points = open_meteo.call_args.args[1]
-        self.assertEqual(len(points), 8)
-        self.assertEqual([m["device_id"] for m in sent], list(vd.VIRTUAL_IDS))
-        for index, message in enumerate(sent):
-            self.assertAlmostEqual(message["temperature"], 26.0 + index * 0.1, delta=0.25)
-            self.assertAlmostEqual(message["humidity"], 90.0, delta=1.01)
-            self.assertTrue(message["rain_detected"])  # mưa theo Open-Meteo
-            meters = distance(ANCHOR[1:], (message["latitude"], message["longitude"])) * 1000
-            self.assertAlmostEqual(meters, 1200 * vd.PLACEMENTS[index][1], delta=3)
-            self.assertTrue(message["gps_valid"])
+            self.assertIsNone(fleet.send_round(fake_api))
+        self.assertEqual(fleet.source, "real_off")
+        self.assertEqual(sent, [])
+        self.assertEqual(vd.REAL_DEVICE_MAX_AGE_S, 120)
 
     def test_follows_real_device_while_it_is_online(self):
         sent, fake_api = collector()
         fleet = vd.VirtualFleet(rng=random.Random(3))
-        real = {"temperature": 30.0, "humidity": 73.6, "raining": False, "uv": None}  # UV thật hỏng
-        weather = [{"temperature": 26.9, "humidity": 90.0, "raining": True, "uv": 2.5}] * 8
+        real = {"temperature": 30.0, "humidity": 73.6, "raining": False}
+        weather = [{"temperature": 26.9, "humidity": 90.0, "raining": True}] * 8
         with patch.object(vd, "find_anchor", return_value=ANCHOR), \
-                patch.object(vd, "latest_conditions", return_value=real) as latest, \
-                patch.object(vd, "open_meteo_conditions", return_value=weather):
+                patch.object(vd, "latest_conditions", return_value=real) as latest:
             fleet.send_round(fake_api)
         self.assertEqual(latest.call_args.args[1], "ESP32_01")
         self.assertEqual(fleet.source, "real_device")
@@ -93,17 +83,6 @@ class VirtualDeviceTests(TestCase):
             self.assertAlmostEqual(message["humidity"], 73.6 + dh, delta=1.01)
             self.assertLessEqual(abs(message["temperature"] - 30.0), 0.85)  # gần giống trạm thật
             self.assertFalse(message["rain_detected"])  # mưa theo cảm biến thật
-            self.assertAlmostEqual(message["uv_index"], 2.5, delta=0.25)  # UV thật hỏng -> Open-Meteo
-
-    def test_defaults_when_no_real_device_and_open_meteo_fails(self):
-        sent, fake_api = collector()
-        fleet = vd.VirtualFleet(rng=random.Random(4))
-        with patch.object(vd, "find_anchor", return_value=ANCHOR), \
-                patch.object(vd, "latest_conditions", return_value=None), \
-                patch.object(vd, "open_meteo_conditions", return_value=None):
-            fleet.send_round(fake_api)
-        self.assertEqual(fleet.source, "default")
-        self.assertEqual(len(sent), 8)
 
     def test_latest_conditions_ignores_stale_or_missing_readings(self):
         from datetime import datetime, timedelta
@@ -111,32 +90,16 @@ class VirtualDeviceTests(TestCase):
         cursor = connection.cursor.return_value.__enter__.return_value
         fake_api = MagicMock()
         fake_api.database.return_value.__enter__.return_value = connection
-        fresh = {"temperature": 29.8, "humidity": 74.7, "rain_detected": 0, "uv_index": None,
+        fresh = {"temperature": 29.8, "humidity": 74.7, "rain_detected": 0,
                  "created_at": datetime.now() - timedelta(seconds=20)}
         cursor.fetchone.return_value = fresh
         self.assertEqual(vd.latest_conditions(fake_api, "ESP32_01"),
-                         {"temperature": 29.8, "humidity": 74.7, "raining": False, "uv": None})
+                         {"temperature": 29.8, "humidity": 74.7, "raining": False})
         cursor.fetchone.return_value = fresh | {"created_at": datetime.now() - timedelta(minutes=5)}
         self.assertIsNone(vd.latest_conditions(fake_api, "ESP32_01"))
         cursor.fetchone.return_value = None
         self.assertIsNone(vd.latest_conditions(fake_api, "ESP32_01"))
         self.assertIsNone(vd.latest_conditions(fake_api, None))
-
-    def test_open_meteo_parses_one_request_for_all_points(self):
-        reply = [{"current": {"temperature_2m": 26.9, "relative_humidity_2m": 90, "uv_index": 0.0,
-                              "precipitation": 0.4}},
-                 {"current": {"temperature_2m": 27.1, "relative_humidity_2m": 88, "uv_index": 1.2,
-                              "precipitation": 0.0}}]
-        with patch.object(vd, "http_json", return_value=reply) as http:
-            result = vd.open_meteo_conditions(api, [(10.97, 106.67), (10.98, 106.68)])
-        self.assertEqual(http.call_count, 1)
-        self.assertEqual(http.call_args.kwargs["params"]["latitude"], "10.970,10.980")
-        self.assertEqual(result[0], {"temperature": 26.9, "humidity": 90.0, "uv": 0.0, "raining": True})
-        self.assertFalse(result[1]["raining"])
-        with patch.object(vd, "http_json", side_effect=vd.RouteError("x", 503, "conditions_unavailable")):
-            self.assertIsNone(vd.open_meteo_conditions(api, [(10.97, 106.67)]))
-        with patch.object(vd, "http_json", return_value=reply[:1]):  # thiếu điểm
-            self.assertIsNone(vd.open_meteo_conditions(api, [(10.97, 106.67), (10.98, 106.68)]))
 
     def test_send_round_waits_when_no_real_device_has_location(self):
         fake_api = MagicMock()
@@ -144,14 +107,20 @@ class VirtualDeviceTests(TestCase):
             self.assertIsNone(vd.VirtualFleet().send_round(fake_api))
         fake_api.on_message.assert_not_called()
 
-    def test_fixed_center_does_not_need_a_real_device(self):
+    def test_fixed_center_still_follows_the_real_device(self):
+        """--center chỉ đổi chỗ đặt trạm; số đo vẫn bám trạm thật, trạm thật tắt thì dừng."""
         sent, fake_api = collector()
-        weather = [{"temperature": 27.0, "humidity": 85.0, "raining": False, "uv": None}] * 8
-        with patch.object(vd, "find_anchor") as anchor, \
-                patch.object(vd, "open_meteo_conditions", return_value=weather):
+        real = {"temperature": 30.0, "humidity": 70.0, "raining": False}
+        with patch.object(vd, "find_anchor", return_value=ANCHOR), \
+                patch.object(vd, "latest_conditions", return_value=real):
             vd.VirtualFleet(center=(10.77, 106.70)).send_round(fake_api)
-        anchor.assert_not_called()
         self.assertEqual(len(sent), 8)
+        self.assertLess(distance((10.77, 106.70), (sent[0]["latitude"], sent[0]["longitude"])), 1.3)
+        sent.clear()
+        with patch.object(vd, "find_anchor", return_value=ANCHOR), \
+                patch.object(vd, "latest_conditions", return_value=None):
+            vd.VirtualFleet(center=(10.77, 106.70)).send_round(fake_api)
+        self.assertEqual(sent, [])
 
     def test_virtual_alert_reaches_app_but_not_telegram_or_zalo(self):
         connection = MagicMock()

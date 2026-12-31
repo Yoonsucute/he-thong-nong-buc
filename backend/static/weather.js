@@ -10,8 +10,96 @@ window.HeatWatchWeather = (() => {
   };
   let station = city, currentDevice = null, user = null, searchedPlace = null;
   let activeKey, lastAttempt = 0, pending, success, lastData = null;
+  let lastClockHourKey = "";
 
+  const pad2 = (n) => String(n).padStart(2, "0");
   const timeLabel = (value) => value?.slice(11, 16) || "—";
+  const fullTimeLabel = (value) => {
+    if (typeof value !== "string" || value.length < 16) return timeLabel(value);
+    return `${value.slice(11, 16)} · ${value.slice(8, 10)}/${value.slice(5, 7)}/${value.slice(0, 4)}`;
+  };
+  const hourKeyFromIso = (value) => (typeof value === "string" && value.length >= 13 ? value.slice(0, 13) : "");
+  const hourKeyFromDate = (d) =>
+    `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}`;
+  const dateLabelFromIso = (value) =>
+    typeof value === "string" && value.length >= 10 ? `${value.slice(8, 10)}/${value.slice(5, 7)}` : "";
+
+  function computeForecastSlots(now = new Date()) {
+    const base = new Date(now.getTime());
+    base.setMinutes(0, 0, 0);
+    const todayKey = `${base.getFullYear()}-${pad2(base.getMonth() + 1)}-${pad2(base.getDate())}`;
+    const slots = [];
+    for (let offset = 1; offset <= 5; offset++) {
+      const target = new Date(base.getTime() + offset * 3600000);
+      const dayKey = `${target.getFullYear()}-${pad2(target.getMonth() + 1)}-${pad2(target.getDate())}`;
+      slots.push({
+        offset,
+        stepLabel: `+${offset}h`,
+        date: target,
+        hourKey: hourKeyFromDate(target),
+        timeText: `${pad2(target.getHours())}:00`,
+        dateText: `${pad2(target.getDate())}/${pad2(target.getMonth() + 1)}`,
+        crossesMidnight: dayKey !== todayKey,
+      });
+    }
+    return slots;
+  }
+
+  // Thang NOAA do máy chủ gửi (window.HEATWATCH_SCALE từ backend/heat_levels.py).
+  function heatWarning(hi) {
+    const n = numeric(hi);
+    const levels = (window.HEATWATCH_SCALE || {}).levels || [];
+    if (n === null || !levels.length) return { level: "normal", cls: "normal", label: "Chưa rõ" };
+    let band = levels[0];
+    for (const item of levels) if (item.from !== null && n >= item.from) band = item;
+    const css = { safe: "normal", caution: "caution", extreme_caution: "caution", danger: "danger", extreme_danger: "danger" };
+    const level = css[band.code] || "normal";
+    return { level, cls: `${level} lvl-${band.code}`, label: band.label };
+  }
+
+  function renderForecastDetail(item) {
+    const detailEl = $("weather-hour-detail");
+    if (!detailEl) return;
+    if (!item) {
+      detailEl.hidden = true;
+      detailEl.replaceChildren();
+      return;
+    }
+    const warn = heatWarning(item.heatIndex);
+    const datePart = item.dateText ? ` · ${item.dateText}` : "";
+    const head = document.createElement("div");
+    head.className = "forecast-detail-head";
+
+    const title = document.createElement("span");
+    title.className = "forecast-detail-time";
+    title.dataset.timestamp = item.timestamp || "";
+    title.textContent = `Dự báo lúc ${item.timeText}${datePart} (${item.stepLabel})`;
+
+    const badge = document.createElement("span");
+    badge.className = `forecast-detail-badge ${warn.cls}`;
+    badge.textContent = warn.label;
+    head.append(title, badge);
+
+    const grid = document.createElement("div");
+    grid.className = "forecast-detail-grid";
+    grid.style.gridTemplateColumns = "1fr";
+
+    // Mô hình LSTM chỉ dự báo Chỉ số nóng bức (Heat Index).
+    const cell = document.createElement("div");
+    cell.className = "forecast-detail-metric";
+    const lbl = document.createElement("span");
+    lbl.textContent = "Chỉ số nóng bức (LSTM)";
+    const val = document.createElement("strong");
+    val.className = warn.level;
+    val.textContent = measure(item.heatIndex, " °C");
+    cell.append(lbl, val);
+    grid.appendChild(cell);
+
+    detailEl.replaceChildren(head, grid);
+    detailEl.dataset.selectedStep = item.stepLabel;
+    detailEl.dataset.timestamp = item.timestamp || "";
+    detailEl.hidden = false;
+  }
   const decimal = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 1 });
   const numeric = (value) => {
     const n = typeof value === "number" ? value : Number(value);
@@ -63,58 +151,6 @@ window.HeatWatchWeather = (() => {
     return haversineKm(point.latitude, point.longitude, sLat, sLon) <= 3.0;
   }
 
-  function renderOpenMeteoFallbackForecast(data, point) {
-    const hoursEl = $("weather-hours");
-    const msgEl = $("weather-forecast-message");
-    const pillEl = $("weather-hours-pill");
-    const subEl = $("weather-hours-subtitle");
-    const stEl = $("weather-forecast-station");
-    if (!hoursEl || !msgEl) return;
-
-    // Nếu khu vực có trạm đo gần đó và dashboard đã render dự báo LSTM thì giữ nguyên LSTM.
-    if (hasNearbyStation(point) && !hoursEl.hidden && hoursEl.dataset.source === "lstm") {
-      return;
-    }
-    // Nếu không có trạm ở khu vực đang xem (hoặc chưa có LSTM), dùng 5 giờ từ Open-Meteo.
-    const hourly = Array.isArray(data?.hourly) ? data.hourly : [];
-    const items = [];
-    for (const row of hourly) {
-      const hi = calculateHeatIndex(row.temperature, row.humidity);
-      if (hi === null) continue;
-      items.push({ time: timeLabel(row.time), value: hi });
-      if (items.length === 5) break;
-    }
-    if (!items.length) return;
-
-    if (!hasNearbyStation(point) || hoursEl.hidden || hoursEl.dataset.source !== "lstm") {
-      hoursEl.dataset.source = "open-meteo";
-      hoursEl.replaceChildren();
-      items.forEach((item, idx) => {
-        const lvl = item.value >= 38 ? "danger" : item.value >= 32 ? "caution" : "normal";
-        const card = document.createElement("div");
-        card.className = `forecast-hour ${lvl}`;
-        const t = document.createElement("span");
-        t.textContent = item.time;
-        const v = document.createElement("strong");
-        v.textContent = `${decimal.format(item.value)} °C`;
-        const step = document.createElement("small");
-        step.textContent = `+${idx + 1}h`;
-        card.append(t, v, step);
-        hoursEl.appendChild(card);
-      });
-      hoursEl.hidden = false;
-      msgEl.textContent = "Nguồn: Open-Meteo.";
-      msgEl.classList.remove("error");
-      msgEl.hidden = false;
-      if (pillEl) pillEl.textContent = "5 giờ tới";
-      if (subEl) subEl.hidden = true;
-      if (stEl) {
-        stEl.textContent = shortLabel(point.label);
-        stEl.hidden = false;
-      }
-    }
-  }
-
   function render(data) {
     lastData = data;
     const point = activePoint();
@@ -123,30 +159,46 @@ window.HeatWatchWeather = (() => {
     const labelEl = $("weather-now-label");
 
     if (espReading) {
-      if (labelEl) labelEl.textContent = "HIỆN TẠI";
+      const isOffline = !currentDevice?.is_online;
+      const isSimulated = Boolean(currentDevice?.is_virtual);
+      if (labelEl) {
+        labelEl.textContent = isOffline
+          ? "SỐ ĐO CŨ"
+          : (isSimulated ? "TRẠM MÔ PHỎNG" : "HIỆN TẠI");
+      }
       $("weather-temperature").textContent = measure(espReading.temperature, " °C");
       $("weather-humidity").textContent = measure(espReading.humidity, "%");
-      $("weather-icon").textContent = current ? (symbols[current.icon] || symbols.unknown) : "🌡️";
-      $("weather-description").textContent = current?.description || "";
-      $("weather-rain-label").textContent = current?.rain_until
-        ? `Khả năng mưa đến ${timeLabel(current.rain_until)}`
-        : "Khả năng mưa";
-      $("weather-rain").textContent = current ? measure(current.rain_probability, "%") : "—";
-      $("weather-time").textContent = `Cập nhật lúc ${timeLabel(espReading.created_at)}`;
+      $("weather-icon").textContent = espReading.rain_detected ? "🌧️" : "🌡️";
+      if (isOffline) {
+        $("weather-description").textContent = isSimulated
+          ? "Trạm mô phỏng (mất tín hiệu) · số liệu giả lập, không phải cảm biến thật"
+          : "Trạm mất tín hiệu · số đo gần nhất đã lưu";
+      } else if (isSimulated) {
+        $("weather-description").textContent = espReading.rain_detected
+          ? "Có mưa · Trạm mô phỏng (số liệu giả lập, không phải cảm biến thật)"
+          : "Trạm mô phỏng · số liệu giả lập, không phải cảm biến thật";
+      } else {
+        $("weather-description").textContent = espReading.rain_detected ? "Trạm ghi nhận có mưa" : "Đo trực tiếp từ cảm biến SHT31";
+      }
+      $("weather-rain-label").textContent = "Cảm biến mưa";
+      $("weather-rain").textContent = espReading.rain_detected === true ? "Có mưa" : espReading.rain_detected === false ? "Không mưa" : "—";
+      $("weather-time").textContent = isOffline
+        ? `Số đo gần nhất lúc ${fullTimeLabel(espReading.created_at)} (trạm mất tín hiệu)`
+        : `Cập nhật lúc ${timeLabel(espReading.created_at)}`;
       $("weather-current").hidden = false;
       $("weather-status").hidden = true;
-      renderOpenMeteoFallbackForecast(data, point);
       return;
     }
 
     if (!current) return;
-    if (labelEl) labelEl.textContent = searchedPlace ? "ĐỊA CHỈ TÌM KIẾM · OPEN-METEO" : (user ? "VỊ TRÍ CỦA BẠN · OPEN-METEO" : "HIỆN TẠI · OPEN-METEO");
+    if (labelEl) labelEl.textContent = searchedPlace ? "ĐỊA CHỈ TÌM KIẾM" : (user ? "VỊ TRÍ CỦA BẠN" : "HIỆN TẠI");
     $("weather-temperature").textContent = measure(current.temperature, " °C");
     $("weather-icon").textContent = symbols[current.icon] || symbols.unknown;
     $("weather-description").textContent = current.description;
     $("weather-humidity").textContent = measure(current.humidity, "%");
-    $("weather-rain-label").textContent = current.rain_until ? "Khả năng mưa đến " + timeLabel(current.rain_until) : "Khả năng mưa";
-    $("weather-rain").textContent = measure(current.rain_probability, "%");
+    // Cảm biến mưa của trạm chỉ báo có hay không có mưa tại trạm.
+    $("weather-rain-label").textContent = "Mưa tại trạm";
+    $("weather-rain").textContent = current.rain_detected === true ? "Có mưa" : current.rain_detected === false ? "Không mưa" : "—";
     $("weather-time").textContent = "Cập nhật lúc " + timeLabel(current.time);
     $("weather-current").hidden = false;
     $("weather-status").hidden = true;
@@ -154,7 +206,6 @@ window.HeatWatchWeather = (() => {
     if (currentHi !== null) {
       window.HeatWatchSetThermalPoint?.(point.latitude, point.longitude, currentHi, shortLabel(point.label));
     }
-    renderOpenMeteoFallbackForecast(data, point);
   }
 
   async function load(force = false) {
@@ -338,7 +389,7 @@ window.HeatWatchWeather = (() => {
     const help = $("weather-location-help");
     button.disabled = true;
     try {
-      const position = service?.getPosition() || await service?.requestPosition({ focusMap: false });
+      const position = service?.getFreshPosition() || await service?.requestPosition({ focusMap: false }) || service?.getPosition();
       if (!position) {
         help.textContent = "Chưa lấy được vị trí của bạn. Hãy cho phép quyền vị trí rồi thử lại.";
         help.hidden = false;
@@ -366,9 +417,21 @@ window.HeatWatchWeather = (() => {
   });
   $("weather-retry").addEventListener("click", () => void load(true));
 
+  lastClockHourKey = hourKeyFromDate(new Date());
+  setInterval(() => {
+    const currentHourKey = hourKeyFromDate(new Date());
+    if (currentHourKey !== lastClockHourKey) {
+      lastClockHourKey = currentHourKey;
+      void load(true);
+      window.dispatchEvent(new CustomEvent("heatwatch:hour-changed", { detail: { hourKey: currentHourKey } }));
+    }
+  }, 20000);
+
   renderRecentPlaces();
   setTimeout(() => { if (!activeKey) void load(); }, 800);
   return {
+    computeForecastSlots,
+    renderForecastDetail,
     setStation(device, position) {
       currentDevice = device || null;
       station = position
@@ -379,6 +442,21 @@ window.HeatWatchWeather = (() => {
         render(lastData);
       }
       void load();
+    },
+    selectStation(device, position) {
+      searchedPlace = null;
+      user = null;
+      if ($("weather-use-station")) $("weather-use-station").hidden = true;
+      if ($("weather-use-location")) $("weather-use-location").hidden = false;
+      if ($("weather-location-help")) $("weather-location-help").hidden = true;
+      currentDevice = device || null;
+      station = position
+        ? { ...position, label: device.name || device.device_id }
+        : (device ? { ...city, label: device.name || device.device_id } : city);
+      $("weather-location").textContent = shortLabel(station.label);
+      renderRecentPlaces();
+      render(lastData);
+      void load(true);
     },
     setUserPosition(position) {
       if (!position || searchedPlace) return;

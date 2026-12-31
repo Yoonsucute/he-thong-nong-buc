@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/app_strings.dart';
+import '../services/account_session.dart';
 import '../services/api_service.dart';
+import '../services/app_updater.dart';
 import '../services/background_alerts.dart';
-import '../services/notify_links.dart';
 import '../services/wake_word.dart';
 import '../theme/app_theme.dart';
+import 'account_sheet.dart';
 import 'dashboard_widgets.dart';
 import 'notify_consent.dart';
 
@@ -16,6 +18,7 @@ class SettingsPanel extends StatefulWidget {
     required this.serverUrl,
     required this.onOpenServerSettings,
     this.api,
+    this.account,
     this.wakeWord,
     this.onWakeWordChanged,
     this.wakeState,
@@ -28,10 +31,12 @@ class SettingsPanel extends StatefulWidget {
   final String serverUrl;
   final VoidCallback onOpenServerSettings;
 
-  /// Có thì hiện thẻ nhận cảnh báo qua Telegram/Zalo.
+  /// Có (cùng [account]) thì hiện thẻ Tài khoản và thẻ nhận cảnh báo qua
+  /// Telegram/Zalo.
   final ApiService? api;
+  final AccountSession? account;
 
-  /// Câu gọi "Xin chào HeatWatch" đang bật hay tắt; null thì không hiện công
+  /// Câu gọi "Xin chào trợ lý AI" đang bật hay tắt; null thì không hiện công
   /// tắc.
   final bool? wakeWord;
   final ValueChanged<bool>? onWakeWordChanged;
@@ -47,11 +52,18 @@ class SettingsPanel extends StatefulWidget {
 
 class _SettingsPanelState extends State<SettingsPanel> {
   bool _backgroundAlerts = true;
+  InstalledAppVersion? _installedVersion;
 
   @override
   void initState() {
     super.initState();
     if (BackgroundAlerts.supported) _loadBackgroundAlerts();
+    _loadAppVersion();
+  }
+
+  Future<void> _loadAppVersion() async {
+    final v = await AppUpdater.currentVersion();
+    if (mounted) setState(() => _installedVersion = v);
   }
 
   Future<void> _loadBackgroundAlerts() async {
@@ -83,6 +95,16 @@ class _SettingsPanelState extends State<SettingsPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // 0. TÀI KHOẢN — đầu trang (chỉ cần cho cảnh báo qua Zalo / Telegram)
+        if (widget.api != null && widget.account != null) ...[
+          Container(
+            decoration: elevatedCardDecoration(hw, radius: 22),
+            padding: const EdgeInsets.all(18),
+            child: AccountCard(api: widget.api!, session: widget.account!),
+          ),
+          const SizedBox(height: 14),
+        ],
+
         // 1. GIAO DIỆN SÁNG / TỐI & NGÔN NGỮ
         Container(
           decoration: elevatedCardDecoration(hw, radius: 22),
@@ -154,153 +176,124 @@ class _SettingsPanelState extends State<SettingsPanel> {
         ),
         const SizedBox(height: 14),
 
-        // 2. KẾT NỐI MÁY CHỦ
-        Container(
-          decoration: elevatedCardDecoration(hw, radius: 22),
-          padding: const EdgeInsets.all(18),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                s.serverSettingsTitle,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 8),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                onTap: widget.onOpenServerSettings,
-                leading: Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: hw.turquoise.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(11),
-                  ),
-                  child: Icon(Icons.dns_outlined, color: hw.turquoise),
-                ),
-                title: Text(
-                  s.serverUrlLabel,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 14,
-                    color: hw.ink,
-                  ),
-                ),
-                subtitle: Text(
-                  widget.serverUrl,
-                  style: TextStyle(fontSize: 12, color: hw.muted),
-                ),
-                trailing: Icon(Icons.edit_outlined, size: 19, color: hw.blue),
-              ),
-              if (BackgroundAlerts.supported)
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: _backgroundAlerts,
-                  onChanged: _setBackgroundAlerts,
-                  secondary: Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: hw.turquoise.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(11),
-                    ),
-                    child: Icon(
-                      Icons.notifications_active_outlined,
-                      color: hw.turquoise,
-                    ),
-                  ),
-                  title: Text(
-                    s.backgroundAlertsTitle,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 14,
-                      color: hw.ink,
-                    ),
-                  ),
-                  subtitle: Text(
-                    s.backgroundAlertsSubtitle,
-                    style: TextStyle(fontSize: 12, color: hw.muted),
-                  ),
-                ),
-              if (widget.wakeWord case final wakeWord?)
-                SwitchListTile(
-                  key: const ValueKey('wake-word-switch'),
-                  contentPadding: EdgeInsets.zero,
-                  value: wakeWord,
-                  onChanged: widget.onWakeWordChanged,
-                  secondary: Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: hw.turquoise.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(11),
-                    ),
-                    child: Icon(
-                      Icons.record_voice_over_outlined,
-                      color: hw.turquoise,
-                    ),
-                  ),
-                  title: Text(
-                    s.wakeWordTitle,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 14,
-                      color: hw.ink,
-                    ),
-                  ),
-                  subtitle: Text(
-                    s.wakeWordSubtitle,
-                    style: TextStyle(fontSize: 12, color: hw.muted),
-                  ),
-                ),
-              if (widget.wakeWord == true &&
-                  (widget.wakeState == WakeListenState.blocked ||
-                      widget.wakeState == WakeListenState.retrying))
-                Padding(
-                  key: const ValueKey('wake-problem'),
-                  padding: const EdgeInsets.only(left: 52, bottom: 6),
-                  child: Row(
-                    children: [
-                      Icon(Icons.mic_off_outlined, size: 16, color: hw.muted),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          widget.wakeState == WakeListenState.blocked
-                              ? s.wakeBlocked
-                              : s.wakeRetrying,
-                          style: TextStyle(fontSize: 12, color: hw.muted),
-                        ),
-                      ),
-                      if (widget.onRetryWake != null)
-                        TextButton(
-                          key: const ValueKey('wake-retry'),
-                          onPressed: widget.onRetryWake,
-                          child: Text(s.wakeRetry),
-                        ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-
-        // 3. CẢNH BÁO QUA ZALO / TELEGRAM
-        if (widget.api != null) ...[
+        // 2. THÔNG BÁO NỀN & TRỢ LÝ GIỌNG NÓI (ẩn địa chỉ máy chủ khỏi người dùng)
+        if (BackgroundAlerts.supported || widget.wakeWord != null) ...[
           Container(
             decoration: elevatedCardDecoration(hw, radius: 22),
             padding: const EdgeInsets.all(18),
-            child: NotifyChannelsCard(
-              // Đổi máy chủ thì tải lại trạng thái kết nối.
-              key: ValueKey(widget.api!.baseUrl),
-              api: widget.api!,
-              clientId: NotifyPrefs.clientId,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (BackgroundAlerts.supported)
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: _backgroundAlerts,
+                    onChanged: _setBackgroundAlerts,
+                    secondary: Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: hw.turquoise.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      child: Icon(
+                        Icons.notifications_active_outlined,
+                        color: hw.turquoise,
+                      ),
+                    ),
+                    title: Text(
+                      s.backgroundAlertsTitle,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                        color: hw.ink,
+                      ),
+                    ),
+                    subtitle: Text(
+                      s.backgroundAlertsSubtitle,
+                      style: TextStyle(fontSize: 12, color: hw.muted),
+                    ),
+                  ),
+                if (widget.wakeWord case final wakeWord?)
+                  SwitchListTile(
+                    key: const ValueKey('wake-word-switch'),
+                    contentPadding: EdgeInsets.zero,
+                    value: wakeWord,
+                    onChanged: widget.onWakeWordChanged,
+                    secondary: Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: hw.turquoise.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      child: Icon(
+                        Icons.record_voice_over_outlined,
+                        color: hw.turquoise,
+                      ),
+                    ),
+                    title: Text(
+                      s.wakeWordTitle,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                        color: hw.ink,
+                      ),
+                    ),
+                    subtitle: Text(
+                      s.wakeWordSubtitle,
+                      style: TextStyle(fontSize: 12, color: hw.muted),
+                    ),
+                  ),
+                if (widget.wakeWord == true &&
+                    (widget.wakeState == WakeListenState.blocked ||
+                        widget.wakeState == WakeListenState.retrying))
+                  Padding(
+                    key: const ValueKey('wake-problem'),
+                    padding: const EdgeInsets.only(left: 52, bottom: 6),
+                    child: Row(
+                      children: [
+                        Icon(Icons.mic_off_outlined, size: 16, color: hw.muted),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            widget.wakeState == WakeListenState.blocked
+                                ? s.wakeBlocked
+                                : s.wakeRetrying,
+                            style: TextStyle(fontSize: 12, color: hw.muted),
+                          ),
+                        ),
+                        if (widget.onRetryWake != null)
+                          TextButton(
+                            key: const ValueKey('wake-retry'),
+                            onPressed: widget.onRetryWake,
+                            child: Text(s.wakeRetry),
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
             ),
           ),
           const SizedBox(height: 14),
         ],
 
-        // 4. PHIÊN BẢN ỨNG DỤNG
+        // 4. CẢNH BÁO QUA TELEGRAM
+        if (widget.api != null && widget.account != null) ...[
+          Container(
+            decoration: elevatedCardDecoration(hw, radius: 22),
+            padding: const EdgeInsets.all(18),
+            child: NotifyChannelsCard(
+              // Đổi máy chủ thì tải lại trạng thái kết nối.
+              key: ValueKey(widget.api!.configuredUrl),
+              api: widget.api!,
+              session: widget.account!,
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
+
+        // 5. PHIÊN BẢN ỨNG DỤNG
         Container(
           decoration: elevatedCardDecoration(hw, radius: 22),
           padding: const EdgeInsets.all(18),
@@ -345,7 +338,9 @@ class _SettingsPanelState extends State<SettingsPanel> {
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(
-                    'v${SettingsPanel.appVersion} (Build ${SettingsPanel.appBuild})',
+                    _installedVersion != null
+                        ? 'v${_installedVersion!.version} (Build ${_installedVersion!.build})'
+                        : 'v${SettingsPanel.appVersion} (Build ${SettingsPanel.appBuild})',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w800,
@@ -354,11 +349,37 @@ class _SettingsPanelState extends State<SettingsPanel> {
                   ),
                 ),
               ),
+              if (widget.api != null) ...[
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('settings-support'),
+                    onPressed: _openSupportDialog,
+                    icon: const Icon(Icons.support_agent_rounded, size: 18),
+                    label: Text(s.isVi ? 'Cần hỗ trợ' : 'Get support'),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
       ],
     );
+  }
+
+  Future<void> _openSupportDialog() async {
+    final api = widget.api;
+    if (api == null) return;
+    final sent = await showDialog<bool>(
+      context: context,
+      builder: (_) => _SupportDialog(api: api, token: widget.account?.token),
+    );
+    if (sent == true && mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(AppStrings.of(context).supportSent)),
+      );
+    }
   }
 
   Widget _segmentedBox(HeatWatchColors hw, List<Widget> children) => Container(
@@ -412,4 +433,131 @@ class _SettingsPanelState extends State<SettingsPanel> {
       ),
     ),
   );
+}
+
+/// Hộp thoại "Cần hỗ trợ": giữ ô mô tả trong State để chỉ hủy khi hộp thoại
+/// đã đóng hẳn (sau hiệu ứng đóng).
+class _SupportDialog extends StatefulWidget {
+  const _SupportDialog({required this.api, this.token});
+
+  final ApiService api;
+  final String? token;
+
+  @override
+  State<_SupportDialog> createState() => _SupportDialogState();
+}
+
+class _SupportDialogState extends State<_SupportDialog> {
+  static const _categories = [
+    'Lỗi app',
+    'Không nhận cảnh báo',
+    'Tài khoản',
+    'Khác',
+  ];
+  final _description = TextEditingController();
+  var _category = _categories.first;
+  String? _error;
+  var _sending = false;
+
+  @override
+  void dispose() {
+    _description.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    return AlertDialog(
+      key: const ValueKey('support-dialog'),
+      title: Text(s.supportTitle),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            DropdownButtonFormField<String>(
+              key: const ValueKey('support-category'),
+              initialValue: _category,
+              decoration: InputDecoration(
+                labelText: s.supportCategoryLabel,
+                border: const OutlineInputBorder(),
+              ),
+              items: [
+                for (final c in _categories)
+                  DropdownMenuItem(
+                    value: c,
+                    child: Text(s.supportCategoryLabelFor(c)),
+                  ),
+              ],
+              onChanged: _sending
+                  ? null
+                  : (v) {
+                      if (v != null) setState(() => _category = v);
+                    },
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const ValueKey('support-description'),
+              controller: _description,
+              maxLines: 4,
+              maxLength: 2000,
+              enabled: !_sending,
+              decoration: InputDecoration(
+                labelText: s.supportDescLabel,
+                hintText: s.supportDescHint,
+                errorText: _error,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _sending ? null : () => Navigator.of(context).pop(false),
+          child: Text(s.cancel),
+        ),
+        FilledButton(
+          key: const ValueKey('support-submit-btn'),
+          onPressed: _sending
+              ? null
+              : () async {
+                  final desc = _description.text.trim();
+                  if (desc.isEmpty) {
+                    setState(() => _error = s.supportNeedDesc);
+                    return;
+                  }
+                  setState(() {
+                    _sending = true;
+                    _error = null;
+                  });
+                  try {
+                    await widget.api.submitSupport(
+                      category: _category,
+                      description: desc,
+                      token: widget.token,
+                    );
+                    if (context.mounted) {
+                      Navigator.of(context).pop(true);
+                    }
+                  } catch (err) {
+                    if (!mounted) return;
+                    setState(() {
+                      _sending = false;
+                      _error = '$err';
+                    });
+                  }
+                },
+          child: _sending
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Text(s.supportSend),
+        ),
+      ],
+    );
+  }
 }

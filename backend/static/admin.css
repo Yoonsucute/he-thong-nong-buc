@@ -266,7 +266,10 @@ body.admin-view[data-active-tab="overview"] [data-admin-panel="overview"],
 body.admin-view[data-active-tab="devices"] [data-admin-panel="devices"],
 body.admin-view[data-active-tab="history"] [data-admin-panel="history"],
 body.admin-view[data-active-tab="forecast"] [data-admin-panel="forecast"],
-body.admin-view[data-active-tab="alerts"] [data-admin-panel="alerts"] {
+body.admin-view[data-active-tab="alerts"] [data-admin-panel="alerts"],
+body.admin-view[data-active-tab="users"] [data-admin-panel="users"],
+body.admin-view[data-active-tab="telegram-bot"] [data-admin-panel="telegram-bot"],
+body.admin-view[data-active-tab="support"] [data-admin-panel="support"] {
   display: block !important;
   animation: adminFadeIn 0.2s ease;
 }
@@ -827,3 +830,154 @@ body.admin-view:not(.theme-dark) .page-footer span { color: #566b80 !important; 
 /* Dark scrollbars inside admin panels (alert list, tables, dialogs) */
 body.admin-view.theme-dark { color-scheme: dark; }
 body.admin-view.theme-dark .alert-list { scrollbar-color: #33486e #131d31; scrollbar-width: thin; }
+
+/* Trạm mô phỏng (số liệu giả lập): ghim nét đứt, huy hiệu "MÔ PHỎNG" để không lẫn với trạm IoT thật. */
+.station-pin.simulated {
+  border-style: dashed;
+  border-color: #475569;
+  opacity: 0.85;
+}
+.legend-dot.simulated {
+  background: transparent;
+  border: 2px dashed #64748b;
+}
+.sim-tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  vertical-align: middle;
+  background: #e2e8f0;
+  color: #475569;
+  border: 1px dashed #94a3b8;
+}
+.sim-note {
+  color: #64748b;
+  font-style: italic;
+}
+body.admin-view.theme-dark .sim-tag {
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.5);
+}
+body.admin-view.theme-dark .station-pin.simulated { border-color: #cbd5e1; }
+body.admin-view.theme-dark .sim-note { color: #94a3b8; }
+
+/* Thẻ "Dữ liệu trạm thật" (giai đoạn 2) */
+.real-data-list { display: grid; gap: 12px; margin-bottom: 12px; }
+.real-data-row { background: #f4f9fe; border: 1px solid #dbe9f6; border-radius: 12px; padding: 12px 16px; }
+.real-data-row p { margin: 4px 0 0; font-size: 13px; color: #34506b; }
+.real-data-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.real-data-head strong { font-size: 15px; color: #0f2942; }
+.real-data-bar { height: 8px; border-radius: 999px; background: #dbe9f6; margin-top: 8px; overflow: hidden; }
+.real-data-bar span { display: block; height: 100%; background: #2f80c9; border-radius: inherit; }
+body.admin-view.theme-dark .real-data-row { background: #16263a; border-color: #2a3f58; }
+body.admin-view.theme-dark .real-data-row p { color: #b8c8da; }
+body.admin-view.theme-dark .real-data-head strong { color: #f3f7fd; }
+body.admin-view.theme-dark .real-data-bar { background: #2a3f58; }
+
+/* Giữ nguyên đơn vị µg/m³ khi tiêu đề bảng dùng text-transform: uppercase */
+.unit-preserve { text-transform: none; }
+
+/* Bảng thiết bị & người dùng gọn gàng ở độ rộng 1280px, không tràn khung và không vỡ dòng badge */
+body.admin-view .main-content,
+body.admin-view .page-content,
+body.admin-view .page-section,
+body.admin-view .panel { min-width: 0; max-width: 100%; }
+body.admin-view .panel .table-responsive {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+body.admin-view .device-table { width: 100%; }
+body.admin-view .device-table th {
+  padding: 11px 8px;
+  font-size: 9.5px;
+  white-space: nowrap;
+}
+body.admin-view .device-table td {
+  padding: 10px 8px;
+  font-size: 12px;
+}
+body.admin-view .device-table td.coordinate {
+  white-space: normal;
+  min-width: 130px;
+}
+body.admin-view .device-table .device-name {
+  padding: 0;
+  text-align: left;
+  font-size: 12.5px;
+}
+body.admin-view .device-table .badge-status { white-space: nowrap; font-size: 11px; padding: 3px 8px; }
+body.admin-view .device-table .virtual-tag { font-size: 8.5px; padding: 1px 5px; }
+body.admin-view .device-table .device-actions {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: 5px;
+  white-space: nowrap;
+}
+body.admin-view .device-table .device-actions .text-button {
+  padding: 4px 8px;
+  font-size: 11.5px;
+  min-height: 28px;
+}
+
+/* Thanh tóm tắt & khung mật khẩu tạm 1 lần ở mục Người dùng */
+.users-summary-bar {
+  margin: 0;
+  padding: 13px 16px 10px;
+  font-size: 13px;
+  color: #546e8a;
+  border-bottom: 1px solid #e6eff8;
+}
+body.admin-view.theme-dark .users-summary-bar {
+  color: #93a8c3;
+  border-bottom-color: #233352;
+}
+.temp-password-box {
+  margin-bottom: 14px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: #fffbeb;
+  border: 1px solid #f59e0b;
+  color: #0f2942;
+  display: grid;
+  gap: 8px;
+}
+.temp-password-box[hidden] { display: none !important; }
+.temp-password-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.temp-password-note { margin: 0; font-size: 12.5px; color: #5b4512; }
+.temp-password-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.temp-password-code {
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #e2c578;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #0f2942;
+  user-select: all;
+}
+body.admin-view.theme-dark .temp-password-box {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #f3f7fd;
+}
+body.admin-view.theme-dark .temp-password-note { color: #fde68a; }
+body.admin-view.theme-dark .temp-password-code {
+  background: #0e1627;
+  border-color: #33486e;
+  color: #fef08a;
+}

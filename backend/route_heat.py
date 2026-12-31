@@ -1,14 +1,19 @@
 """Heat evidence for individual timed road segments."""
 from bisect import bisect_left
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import math
 
 try:
+    from . import heat_levels
     from .ml.ml_service import calculate_heat_index
+    from .virtual_devices import is_virtual
 except ImportError:
+    import heat_levels
     from ml.ml_service import calculate_heat_index
+    from virtual_devices import is_virtual
 
 STATION_RADIUS_KM = 2
+VIETNAM_TZ = timezone(timedelta(hours=7))
 FRESH_SECONDS = 120
 MEASUREMENT_WINDOW_SECONDS = 15 * 60
 
@@ -85,12 +90,25 @@ def observed_heat(segment, geometry, candidates, forecast, distance):
         if proximity <= STATION_RADIUS_KM and all(distance(vertex, point) <= STATION_RADIUS_KM for vertex in points):
             matches.append((proximity, station, measurement_point))
     matches.sort(key=lambda entry: (entry[0], entry[1]["device_id"]))
+    # Trạm thật trước (số đo rồi dự báo LSTM), trạm mô phỏng chỉ khi không có trạm thật nào
+    # cho được số. Mọi số lấy từ trạm mô phỏng đều ghi nguồn "simulated".
+    real = [match for match in matches if not is_virtual(match[1]["device_id"])]
+    simulated = [match for match in matches if is_virtual(match[1]["device_id"])]
+    for group in (real, simulated):
+        found = _heat_from(group, points, arrival, forecast, distance, segment)
+        if found:
+            return found
+    return None
+
+
+def _heat_from(matches, points, arrival, forecast, distance, segment):
     for proximity, station, measurement_point in matches:
         reading = station["latest"]
         if (age_within(arrival, reading["created_at"], MEASUREMENT_WINDOW_SECONDS)
                 and all(distance(vertex, measurement_point) <= STATION_RADIUS_KM for vertex in points)):
             return {"heat_index": reading["heat_index"], "temperature": reading["temperature"],
-                    "humidity": reading["humidity"], "heat_source": "esp32",
+                    "humidity": reading["humidity"],
+                    "heat_source": "simulated" if is_virtual(station["device_id"]) else "esp32",
                     "station_id": station["device_id"], "station_name": station["name"],
                     "station_distance_km": round(distance(segment["point"], measurement_point), 2),
                     "measured_at": reading["created_at"]}
@@ -102,27 +120,44 @@ def observed_heat(segment, geometry, candidates, forecast, distance):
         index = interpolate_hour([timestamp(hour["time"]) for hour in hours],
                                  [hour["heat_index"] for hour in hours], arrival)
         if index is not None:
-            return {"heat_index": index, "heat_source": "lstm", "station_id": station["device_id"],
+            return {"heat_index": index,
+                    "heat_source": "simulated" if is_virtual(station["device_id"]) else "lstm",
+                    "station_id": station["device_id"],
                     "station_name": station["name"], "station_distance_km": round(proximity, 2)}
     return None
 
 
-def modeled_heat(hourly, times, arrival):
-    temperature = interpolate_hour(times, hourly.get("temperature_2m") or [], arrival)
-    humidity = interpolate_hour(times, hourly.get("relative_humidity_2m") or [], arrival)
-    if temperature is None or humidity is None or not -80 <= temperature <= 65 or not 0 <= humidity <= 100:
-        return None
-    return {"heat_index": calculate_heat_index(temperature, humidity), "temperature": temperature,
-            "humidity": humidity, "heat_source": "open_meteo"}
-
-
 def heat_risk(value):
+    """Màu đoạn đường: low < 32 ≤ moderate (Rất thận trọng) < 41 ≤ high (Nguy hiểm trở lên)."""
     if value is None:
         return "unknown"
-    return "high" if value >= 38 else "moderate" if value >= 32 else "low"
+    index = heat_levels.level_index(value)
+    return "high" if index >= 3 else "moderate" if index >= 2 else "low"
 
 
 def heat_exposure(value):
-    if value < 32:
+    """Mức phơi nhiễm 0..1 của một phút đi đường: 0 dưới 32 °C, tăng dần tới 1 ở 41 °C (Nguy hiểm)."""
+    start, danger = heat_levels.ALERT_LIST_MIN, heat_levels.THRESHOLDS[2]
+    if value < start:
         return 0
-    return min(1, .35 + .65 * (value - 32) / 6)
+    return min(1, .35 + .65 * (value - start) / (danger - start))
+
+
+def rain_notices(stations, geometry, now, distance):
+    """Trạm THẬT trong 2 km quanh tuyến, số đo còn mới, đang báo cảm biến mưa ướt.
+
+    Chỉ để thông báo (không xếp hạng tuyến); trạm mô phỏng không bao giờ được dùng.
+    """
+    notices = []
+    for station, point, _ in stations:
+        reading = station["latest"]
+        if is_virtual(station["device_id"]) or reading.get("rain_detected") is not True:
+            continue
+        if not any(distance(vertex, point) <= STATION_RADIUS_KM for vertex in geometry):
+            continue
+        measured = datetime.fromisoformat(reading["created_at"]).astimezone(VIETNAM_TZ)
+        name = station.get("name") or station["device_id"]
+        notices.append({"station_id": station["device_id"], "station_name": name,
+                        "measured_at": reading["created_at"],
+                        "text": f"{name} gần tuyến đang ghi nhận có mưa (đo lúc {measured:%H:%M})."})
+    return notices

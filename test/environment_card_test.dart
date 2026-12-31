@@ -15,38 +15,32 @@ import 'widget_test.dart' as fixtures;
 /// - chế độ tiếng Anh còn nhãn và lời khuyên tiếng Việt;
 /// - chuyển tab giữ vị trí cuộn của tab cũ.
 Map<String, Object?> environment() => {
-  'source': 'open-meteo',
+  'source': 'ESP32',
   'temperature': 32.6,
   'humidity': 50,
   'heat_index': 35.5,
-  // Mô hình đo 0,25 mm mưa, nhưng cảm biến mưa của trạm thấy khô.
-  'rain_mm': 0.25,
-  'rain_probability': 88,
   'is_raining': false,
-  'uv_index': 0.9,
-  'uv': {'level': 'low', 'label': 'UV Thấp'},
   'pm2_5': 15.2,
+  // Giả lập cảm biến bụi đã hiệu chuẩn; trường hợp chưa hiệu chuẩn ở test riêng.
+  'dust_calibrated': true,
   'air_quality': {'level': 'moderate', 'label': 'Bụi mịn trung bình'},
   'advisory': {
     'overall_level': 'caution',
     'is_raining': false,
     'recommendations': [
-      'UV Thấp (0.9): an toàn, chưa cần che chắn đặc biệt.',
       'Trời nóng bức (HI 35.5 °C): uống đủ nước, mặc đồ chống nắng khi đi xe máy.',
     ],
   },
-  'uv_source': 'esp32',
   'rain_source': 'esp32',
   'sensor': {
     'station_id': 'ESP32_13',
     'station_name': 'ESP32_13',
     'distance_km': 0.29,
     'rain_detected': false,
-    'uv_index': 0.9,
   },
 };
 
-ApiService environmentApi() => ApiService(
+ApiService environmentApi({Map<String, Object?>? env}) => ApiService(
   baseUrl: 'http://iot.test',
   client: MockClient((request) async {
     switch (request.url.path) {
@@ -61,7 +55,7 @@ ApiService environmentApi() => ApiService(
       case '/api/weather':
         return fixtures.respond(fixtures.mockWeather());
       case '/api/environment':
-        return fixtures.respond(environment());
+        return fixtures.respond(env ?? environment());
       case '/api/sensor/forecast':
         return fixtures.respond(
           fixtures.mockForecast(request.url.queryParameters['device_id']),
@@ -73,6 +67,12 @@ ApiService environmentApi() => ApiService(
 );
 
 /// Thanh cuộn chính của tab đang mở (không phải bản đồ hay hàng chip).
+/// Chữ [text] trong ô mưa của thẻ Môi trường (thẻ thời tiết cũng có ô mưa).
+Finder inRainTile(String text) => find.descendant(
+  of: find.byKey(const ValueKey('env-rain-tile')),
+  matching: find.text(text),
+);
+
 Finder tabScroll(int tab) => find
     .descendant(
       of: find.byKey(ValueKey('tab-$tab')),
@@ -81,9 +81,13 @@ Finder tabScroll(int tab) => find
     .first;
 
 void main() {
-  Future<void> openApp(WidgetTester tester, {bool english = false}) async {
+  Future<void> openApp(
+    WidgetTester tester, {
+    bool english = false,
+    Map<String, Object?>? env,
+  }) async {
     fixtures.phoneSize(tester, const Size(1100, 900));
-    final api = environmentApi();
+    final api = environmentApi(env: env);
     addTearDown(api.close);
     await tester.pumpWidget(
       MyApp(
@@ -105,12 +109,79 @@ void main() {
         200,
         scrollable: tabScroll(0),
       );
-      expect(find.text('Không mưa'), findsOneWidget);
+      expect(inRainTile('Không mưa'), findsOneWidget);
+      expect(inRainTile('Cảm biến mưa'), findsOneWidget);
       expect(find.text('Có mưa'), findsNothing);
       expect(find.textContaining('đo tại Trạm 13'), findsOneWidget);
       expect(find.textContaining('ESP32'), findsNothing);
+      // Cảm biến UV đã bỏ: thẻ Môi trường không còn ô hay chữ UV.
+      expect(find.textContaining('UV'), findsNothing);
+      expect(find.text('Bụi và mưa tại khu vực'), findsOneWidget);
     },
   );
+
+  testWidgets('no station rain reading: a dash, never "dry" or a chance', (
+    tester,
+  ) async {
+    final env = environment()
+      ..['rain_source'] = 'none'
+      ..['is_raining'] = null
+      ..remove('sensor');
+    await openApp(tester, env: env);
+    await tester.scrollUntilVisible(
+      find.text('MƯA TẠI TRẠM'),
+      200,
+      scrollable: tabScroll(0),
+    );
+    expect(inRainTile('Chưa có số đo'), findsOneWidget);
+    expect(inRainTile('—'), findsOneWidget);
+    expect(inRainTile('Không mưa'), findsNothing);
+    for (final wrong in ['Trời khô ráo', 'Xác suất']) {
+      expect(find.textContaining(wrong), findsNothing, reason: wrong);
+    }
+  });
+
+  testWidgets('rain from a simulated station is labelled simulated', (
+    tester,
+  ) async {
+    final env = environment()..['rain_source'] = 'simulated';
+    await openApp(tester, env: env);
+    await tester.scrollUntilVisible(
+      find.text('MƯA TẠI TRẠM'),
+      200,
+      scrollable: tabScroll(0),
+    );
+    expect(inRainTile('Trạm mô phỏng'), findsOneWidget);
+    expect(find.textContaining('trạm mô phỏng'), findsOneWidget);
+  });
+
+  testWidgets('uncalibrated dust is reference only, never an air rating', (
+    tester,
+  ) async {
+    // Máy chủ mặc định DUST_CALIBRATED=0: số bụi vẫn có nhưng không xếp loại.
+    final env = environment()
+      ..remove('dust_calibrated')
+      ..['pm2_5'] = 80.0
+      ..['air_quality'] = {
+        'level': 'uncalibrated',
+        'label': 'Bụi (ước tính) – chưa hiệu chuẩn',
+      };
+    await openApp(tester, env: env);
+    await tester.scrollUntilVisible(
+      find.text('BỤI (ƯỚC TÍNH) · CHƯA HIỆU CHUẨN'),
+      200,
+      scrollable: tabScroll(0),
+    );
+    expect(find.text('80.0 µg/m³'), findsOneWidget);
+    expect(find.text('Chỉ tham khảo'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('dust-uncalibrated-note')),
+      findsOneWidget,
+    );
+    for (final rating in ['BỤI MỊN PM2.5', 'Bụi mịn trung bình', 'Ô nhiễm']) {
+      expect(find.textContaining(rating), findsNothing, reason: rating);
+    }
+  });
 
   testWidgets('English mode has no Vietnamese labels or advice', (
     tester,
@@ -121,36 +192,28 @@ void main() {
       200,
       scrollable: tabScroll(0),
     );
-    for (final vi in [
-      'UV TẠI TRẠM',
-      'BỤI MỊN PM2.5',
-      'UV Thấp',
-      'Bụi mịn trung bình',
-    ]) {
+    for (final vi in ['BỤI MỊN PM2.5', 'Bụi mịn trung bình']) {
       expect(find.text(vi), findsNothing, reason: vi);
     }
     expect(find.textContaining('chống nắng'), findsNothing);
-    expect(find.text('STATION UV'), findsOneWidget);
-    expect(find.text('Low UV'), findsOneWidget);
+    expect(find.textContaining('UV'), findsNothing);
     expect(find.text('Moderate PM2.5'), findsOneWidget);
-    expect(find.textContaining('Hot weather (HI 35.5 °C)'), findsOneWidget);
-    expect(find.text('No rain'), findsOneWidget);
+    expect(find.textContaining('Extreme Caution (HI 35.5 °C)'), findsOneWidget);
+    expect(inRainTile('No rain'), findsOneWidget);
   });
 
   test('English advice follows the server levels', () {
     final advice = englishAdvice(
-      uvIndex: 9.2,
-      uvLevel: 'very_high',
       heatIndex: 39,
       pm25: 60,
       airLevel: 'unhealthy',
       raining: true,
     );
-    expect(advice, hasLength(4));
-    expect(advice[0], startsWith('Very high UV (9.2)'));
-    expect(advice[1], startsWith('Dangerous heat (HI 39.0 °C)'));
-    expect(advice[2], startsWith('Unhealthy PM2.5 (60.0 µg/m³)'));
-    expect(advice[3], startsWith('Rain'));
+    expect(advice, hasLength(3));
+    expect(advice[0], startsWith('Extreme Caution (HI 39.0 °C)'));
+    expect(advice[1], startsWith('Unhealthy PM2.5 (60.0 µg/m³)'));
+    expect(advice[2], startsWith('Rain'));
+    expect(advice.join(' '), isNot(contains('UV')));
   });
 
   testWidgets('switching tabs opens the new tab at its top', (tester) async {

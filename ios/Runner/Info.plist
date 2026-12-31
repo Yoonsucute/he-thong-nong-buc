@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>HeatWatch mở thư viện ảnh để bạn chọn ảnh đại diện.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>HeatWatch dùng máy ảnh để bạn chụp ảnh đại diện.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>HeatWatch dùng micro để nghe lệnh giọng nói.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/rain_route.dart';
 import '../models/sensor.dart';
+import '../services/api_service.dart' show ApiException;
 import '../services/user_location_service.dart';
 
 enum AppLanguage { vi, en }
@@ -134,13 +135,113 @@ class AppStrings {
       ? 'Kiểm tra máy chủ 15 phút/lần, báo khi trạm thật vượt ngưỡng nóng bức.'
       : 'Checks the server every 15 minutes and notifies when a real station is too hot.';
 
-  // Cảnh báo qua Telegram / Zalo
-  String get notifyAskTitle => isVi
-      ? 'Nhận cảnh báo qua Zalo hoặc Telegram?'
-      : 'Get alerts on Zalo or Telegram?';
+  // Cảnh báo qua Telegram
+  // Tài khoản (chỉ cần cho cảnh báo qua Telegram)
+  String get accountCardTitle => isVi ? 'Tài khoản' : 'Account';
+  String get accountSignedOutBody => isVi
+      ? 'Không cần tài khoản để xem thời tiết, bản đồ, tìm đường, dẫn đường hay dùng trợ lý. Chỉ nhận cảnh báo qua Telegram mới cần đăng nhập.'
+      : 'Weather, map, routes, navigation and the assistant work without an account. Only Telegram alerts need you to sign in.';
+  String accountSignedInAs(String phone) =>
+      isVi ? 'Đã đăng nhập · $phone' : 'Signed in · $phone';
+  String get accountLogin => isVi ? 'Đăng nhập' : 'Sign in';
+  String get accountRegister => isVi ? 'Đăng ký' : 'Register';
+  String get accountLogout => isVi ? 'Đăng xuất' : 'Sign out';
+  String get accountChangePassword => isVi ? 'Đổi mật khẩu' : 'Change password';
+  String get accountDelete => isVi ? 'Xóa tài khoản' : 'Delete account';
+  String get accountLoginTitle =>
+      isVi ? 'Đăng nhập HeatWatch' : 'Sign in to HeatWatch';
+  String get accountRegisterTitle =>
+      isVi ? 'Đăng ký tài khoản' : 'Create an account';
+  String get accountForgotTitle => isVi ? 'Quên mật khẩu' : 'Forgot password';
+  String get accountPhone => isVi ? 'Số điện thoại' : 'Phone number';
+  String get accountPhoneHint =>
+      isVi ? 'Ví dụ 0912 345 678' : 'e.g. 0912 345 678';
+  String get accountPassword => isVi ? 'Mật khẩu' : 'Password';
+  String get accountPasswordHint =>
+      isVi ? 'Ít nhất 8 ký tự' : 'At least 8 characters';
+  String get accountConfirm => isVi ? 'Nhập lại mật khẩu' : 'Repeat password';
+  String get accountCurrent => isVi ? 'Mật khẩu hiện tại' : 'Current password';
+  String get accountNew => isVi ? 'Mật khẩu mới' : 'New password';
+  String get accountNewConfirm =>
+      isVi ? 'Nhập lại mật khẩu mới' : 'Repeat new password';
+  String get accountCode => isVi ? 'Mã 6 số' : '6-digit code';
+  String get accountForgot => isVi ? 'Quên mật khẩu?' : 'Forgot password?';
+  String get accountSendCode => isVi ? 'Gửi mã' : 'Send code';
+  String get accountReset => isVi ? 'Đặt lại mật khẩu' : 'Reset password';
+  String get accountForgotHint => isVi
+      ? 'Nhập số điện thoại đã đăng ký. Nếu tài khoản đã kết nối Telegram, bot sẽ gửi mã 6 số (hết hạn sau 10 phút).'
+      : 'Enter your registered phone number. If the account is connected to Telegram, the bot sends a 6-digit code (valid for 10 minutes).';
+  String get accountHaveAccount =>
+      isVi ? 'Đã có tài khoản? Đăng nhập' : 'Have an account? Sign in';
+  String get accountNoAccount =>
+      isVi ? 'Chưa có tài khoản? Đăng ký' : 'No account yet? Register';
+  String get accountBackToLogin =>
+      isVi ? 'Quay lại đăng nhập' : 'Back to sign in';
+  String get accountMismatch => isVi
+      ? 'Hai lần nhập mật khẩu không khớp.'
+      : 'The two passwords do not match.';
+  String get accountTooShort => isVi
+      ? 'Mật khẩu phải có ít nhất 8 ký tự.'
+      : 'The password needs at least 8 characters.';
+  String get accountChangeRequired => isVi
+      ? 'Bạn đang dùng mật khẩu tạm do quản trị viên đặt. Hãy đặt mật khẩu mới để tiếp tục.'
+      : 'You signed in with a temporary password from the administrator. Set a new password to continue.';
+  String get accountNeedLogin => isVi
+      ? 'Đăng nhập hoặc đăng ký để kết nối Telegram.'
+      : 'Sign in or register to connect Telegram.';
+  String get accountDeleteBody => isVi
+      ? 'Xóa tài khoản sẽ xóa luôn kết nối Telegram của tài khoản này. Nhập mật khẩu để xác nhận.'
+      : 'Deleting the account also removes its Telegram connections. Enter your password to confirm.';
+  String get accountDeleted => isVi ? 'Đã xóa tài khoản.' : 'Account deleted.';
+  String get accountPasswordChanged =>
+      isVi ? 'Đã đổi mật khẩu.' : 'Password changed.';
+  String get accountSignedOut => isVi ? 'Đã đăng xuất.' : 'Signed out.';
+  String get accountCancel => isVi ? 'Hủy' : 'Cancel';
+  String get accountForgotSent => isVi
+      ? 'Nếu số này có tài khoản, mã đã được gửi qua Telegram đã liên kết. Chưa liên kết kênh nào thì liên hệ quản trị viên để đặt lại mật khẩu.'
+      : 'If this number has an account, a code was sent through its connected Telegram. With no channel connected, ask the administrator to reset the password.';
+  String get accountResetDone => isVi
+      ? 'Đã đặt lại mật khẩu. Hãy đăng nhập bằng mật khẩu mới.'
+      : 'Password reset. Sign in with the new password.';
+
+  /// Lỗi tài khoản để hiện cho người dùng. Máy chủ viết tiếng Việt; khi app
+  /// dùng tiếng Anh thì dịch theo mã lỗi.
+  String accountProblem(Object error) {
+    if (isVi || error is! ApiException) return '$error';
+    switch (error.code) {
+      case 'invalid_phone':
+        return 'That is not a valid Vietnamese phone number (e.g. 0912 345 678).';
+      case 'invalid_password':
+        return 'The password needs at least 8 characters, typed the same twice.';
+      case 'phone_taken':
+        return 'This number is already registered. Please sign in.';
+      case 'too_many_attempts':
+        return 'Too many failed sign-ins. Try again in 15 minutes.';
+      case 'wrong_credentials':
+        return 'Wrong phone number or password.';
+      case 'account_locked':
+        return 'This account is locked. Contact the administrator.';
+      case 'wrong_password':
+        return 'The password is not correct.';
+      case 'too_many_requests':
+        return 'Too many code requests. Try again in 15 minutes.';
+      case 'invalid_code':
+        return 'The code is wrong or expired. Ask for a new code.';
+      case 'login_required':
+        return 'Your session has ended. Please sign in again.';
+      case 'password_change_required':
+        return 'You are using a temporary password. Set a new password first.';
+    }
+    if (error.statusCode == 429) return 'Too many tries. Try again later.';
+    if (error.statusCode == null) return 'Cannot reach the server.';
+    return 'Something went wrong. Please try again.';
+  }
+
+  String get notifyAskTitle =>
+      isVi ? 'Nhận cảnh báo qua Telegram?' : 'Get alerts on Telegram?';
   String get notifyAskBody => isVi
-      ? 'Khi trạm đo thấy nóng bức nguy hiểm, UV rất cao hoặc bụi mịn cao, HeatWatch sẽ nhắn tin cho bạn qua ứng dụng bạn chọn, kể cả khi không mở app.'
-      : 'When a station detects dangerous heat, very high UV or high fine dust, HeatWatch messages you on the app you pick, even when HeatWatch is closed.';
+      ? 'Khi trạm đo thấy nóng bức nguy hiểm hoặc bụi mịn cao, HeatWatch sẽ nhắn tin cho bạn qua ứng dụng bạn chọn, kể cả khi không mở app.'
+      : 'When a station detects dangerous heat or high fine dust, HeatWatch messages you on the app you pick, even when HeatWatch is closed.';
   String get notifyLater => isVi ? 'Để sau' : 'Not now';
   String notifyVia(String name) => isVi ? 'Nhận qua $name' : 'Use $name';
   String notifyLinkTitle(String name) =>
@@ -176,7 +277,7 @@ class AppStrings {
       ? 'Không mở được $name trên máy này. Hãy tự mở $name và gửi mã cho bot.'
       : 'Could not open $name here. Open it yourself and send the code to the bot.';
   String get notifyCardTitle =>
-      isVi ? 'Cảnh báo qua Zalo / Telegram' : 'Alerts on Zalo / Telegram';
+      isVi ? 'Cảnh báo qua Telegram' : 'Alerts on Telegram';
   String get notifyNotOnServer =>
       isVi ? 'Máy chủ chưa cài bot' : 'Not set up on the server';
   String get notifyNotLinked => isVi ? 'Chưa kết nối' : 'Not connected';
@@ -191,8 +292,8 @@ class AppStrings {
   String get notifyTestSent =>
       isVi ? 'Đã gửi tin nhắn thử.' : 'Test message sent.';
   String get notifyNoChannels => isVi
-      ? 'Máy chủ chưa cài bot Telegram hay Zalo. Người quản trị cần thêm mã bot vào backend/.env.'
-      : 'The server has no Telegram or Zalo bot yet. The admin needs to add a bot token to backend/.env.';
+      ? 'Máy chủ chưa cài bot Telegram. Người quản trị cần thêm mã bot vào backend/.env.'
+      : 'The server has no Telegram bot yet. The admin needs to add a bot token to backend/.env.';
 
   // Dẫn đường chạy nền
   String navNotificationTitle(String destination) => isVi
@@ -214,6 +315,133 @@ class AppStrings {
   String get themeSystem => isVi ? 'Mặc định' : 'Default';
   String get themeLight => isVi ? 'Sáng' : 'Light';
   String get themeDark => isVi ? 'Tối' : 'Dark';
+
+  // Màn hình Đăng nhập / Đăng ký / Quên mật khẩu (auth_screens.dart).
+  String get authLoginTitle => isVi ? 'Đăng nhập' : 'Sign in';
+  String get authLoginSubtitle => isVi
+      ? 'Theo dõi nhiệt độ và nhận cảnh báo HeatWatch'
+      : 'Track temperature and get HeatWatch alerts';
+  String get authRegisterTitle => isVi ? 'Đăng ký tài khoản' : 'Create an account';
+  String get authRegisterSubtitle =>
+      isVi ? 'Tạo tài khoản HeatWatch mới' : 'Create a new HeatWatch account';
+  String get authEmailLabel => 'Email';
+  String get authEmailHint => isVi ? 'ten@gmail.com' : 'name@gmail.com';
+  String get authPasswordLabel => isVi ? 'Mật khẩu' : 'Password';
+  String get authPasswordMinLabel =>
+      isVi ? 'Mật khẩu (tối thiểu 8 ký tự)' : 'Password (at least 8 characters)';
+  String get authFullNameLabel => isVi ? 'Họ tên' : 'Full name';
+  String get authFullNameHint => isVi ? 'Nguyễn Văn A' : 'e.g. Nguyen Van A';
+  String get authConfirmLabel => isVi ? 'Nhập lại mật khẩu' : 'Repeat password';
+  String get authLoginButton => isVi ? 'Đăng nhập' : 'Sign in';
+  String get authRegisterButton => isVi ? 'Đăng ký' : 'Register';
+  String get authGoogleSignIn =>
+      isVi ? 'Đăng nhập bằng Google' : 'Sign in with Google';
+  String get authGoogleSignUp =>
+      isVi ? 'Đăng ký bằng Google' : 'Sign up with Google';
+  String get authNoAccount =>
+      isVi ? 'Chưa có tài khoản? ' : "Don't have an account? ";
+  String get authRegisterNow => isVi ? 'Đăng ký ngay' : 'Sign up now';
+  String get authHaveAccount =>
+      isVi ? 'Đã có tài khoản? ' : 'Already have an account? ';
+  String get authSignInLink => isVi ? 'Đăng nhập' : 'Sign in';
+  String get authForgotTitle => isVi ? 'Quên mật khẩu?' : 'Forgot password?';
+  String get authForgotBody => isVi
+      ? 'Nhập email đã đăng ký để nhận liên kết đặt lại mật khẩu.'
+      : 'Enter your registered email to get a password reset link.';
+  String get authSendLink => isVi ? 'Gửi liên kết' : 'Send link';
+  String get authTermsCheckbox => isVi
+      ? 'Tôi đồng ý với Điều khoản sử dụng và Chính sách bảo mật'
+      : 'I agree to the Terms of Use and Privacy Policy';
+  String get authGoogleTerms => isVi
+      ? 'Đăng ký bằng Google nghĩa là bạn đồng ý với Điều khoản sử dụng và Chính sách bảo mật.'
+      : 'Signing up with Google means you agree to the Terms of Use and Privacy Policy.';
+  String get authInvalidEmail =>
+      isVi ? 'Vui lòng nhập email hợp lệ.' : 'Please enter a valid email.';
+  String get authEmptyPassword =>
+      isVi ? 'Vui lòng nhập mật khẩu.' : 'Please enter your password.';
+  String get authEmptyName =>
+      isVi ? 'Vui lòng nhập họ và tên.' : 'Please enter your full name.';
+  String get authBadEmailExample => isVi
+      ? 'Email không hợp lệ (ví dụ: ten@gmail.com).'
+      : 'Invalid email (e.g. name@gmail.com).';
+  String get authPasswordTooShort => isVi
+      ? 'Mật khẩu tối thiểu 8 ký tự.'
+      : 'Password must be at least 8 characters.';
+  String get authPasswordMismatch =>
+      isVi ? 'Hai ô mật khẩu chưa khớp.' : 'The two passwords do not match.';
+  String get authNeedTerms => isVi
+      ? 'Vui lòng đồng ý với điều khoản sử dụng để tiếp tục.'
+      : 'Please accept the terms of use to continue.';
+  String get authRegisterSuccess => isVi
+      ? 'Đăng ký thành công! Vui lòng kiểm tra email xác minh và đăng nhập.'
+      : 'Registration successful! Please check your verification email and sign in.';
+  String get authGoogleNetwork => isVi
+      ? 'Không kết nối được Google. Hãy kiểm tra mạng rồi thử lại.'
+      : 'Could not connect to Google. Check your connection and try again.';
+  String get authGoogleRejected => isVi
+      ? 'Google chưa chấp nhận bản app này (mã 10). Hãy dùng email và mật khẩu.'
+      : 'Google has not approved this app build (error 10). Please use email and password.';
+  String get authGoogleFailed => isVi
+      ? 'Chưa đăng nhập được bằng Google. Hãy thử lại hoặc dùng email và mật khẩu.'
+      : 'Could not sign in with Google. Try again or use email and password.';
+
+  // Hộp thoại "Cần hỗ trợ" (settings_panel.dart). Giá trị loại vấn đề gửi lên
+  // máy chủ vẫn giữ tiếng Việt; chỉ dịch nhãn hiển thị.
+  String get supportTitle => isVi ? 'Cần hỗ trợ' : 'Get support';
+  String get supportCategoryLabel => isVi ? 'Loại vấn đề' : 'Issue type';
+  String supportCategoryLabelFor(String value) => switch (value) {
+    'Lỗi app' => isVi ? 'Lỗi app' : 'App error',
+    'Không nhận cảnh báo' => isVi ? 'Không nhận cảnh báo' : 'Not receiving alerts',
+    'Tài khoản' => isVi ? 'Tài khoản' : 'Account',
+    'Khác' => isVi ? 'Khác' : 'Other',
+    _ => value,
+  };
+  String get supportDescLabel => isVi ? 'Mô tả vấn đề' : 'Describe the issue';
+  String get supportDescHint => isVi
+      ? 'Nhập chi tiết vấn đề bạn đang gặp…'
+      : 'Describe the problem in detail…';
+  String get supportSend => isVi ? 'Gửi' : 'Send';
+  String get supportNeedDesc =>
+      isVi ? 'Vui lòng nhập mô tả.' : 'Please enter a description.';
+  String get supportSent => isVi
+      ? 'Đã gửi yêu cầu hỗ trợ. Quản trị viên sẽ sớm phản hồi!'
+      : 'Support request sent. The administrator will respond soon!';
+
+  // Hộp thoại cập nhật (update_dialog.dart).
+  String get updateDownloadFailed => isVi
+      ? 'Chưa tải được bản cập nhật. Kiểm tra mạng rồi bấm Thử lại.'
+      : 'Could not download the update. Check your connection and tap Retry.';
+  String get updateInstallerOpened => isVi
+      ? 'Đã mở trình cài đặt Android. Chọn "Cập nhật" để nâng cấp mà vẫn giữ nguyên dữ liệu.'
+      : 'Opened the Android installer. Tap "Update" to upgrade while keeping your data.';
+  String get updateAllowInstall => isVi
+      ? 'Hãy cho phép HeatWatch cài đặt ứng dụng, sau đó quay lại bấm "Cài đặt ngay".'
+      : 'Allow HeatWatch to install apps, then come back and tap "Install now".';
+  String get updateInstallFailed =>
+      isVi ? 'Cài đặt không thành công.' : 'Installation failed.';
+
+  // Liên kết Telegram (notify_consent.dart).
+  String get notifyResentCode => isVi
+      ? 'Đã gửi lại mã xác nhận mới về Telegram.'
+      : 'A new verification code was sent to Telegram.';
+  String get notifyNeed6Digits =>
+      isVi ? 'Vui lòng nhập đủ 6 chữ số.' : 'Please enter all 6 digits.';
+  String notifyLinkedShort(String who) => who.isEmpty
+      ? (isVi ? 'Liên kết thành công!' : 'Linked successfully!')
+      : (isVi ? 'Liên kết thành công với $who!' : 'Linked successfully with $who!');
+  String notifyLinkSteps(String bot) => isVi
+      ? 'Bấm "Mở Telegram" rồi nhấn Bắt đầu (Start) 1 lần trong bot $bot — app sẽ tự động liên kết.'
+      : 'Tap "Open Telegram", then tap Start once in the $bot bot — the app links automatically.';
+  String notifyResendIn(int seconds) =>
+      isVi ? 'Gửi lại mã (${seconds}s)' : 'Resend code (${seconds}s)';
+
+  // Xác minh email & tài khoản.
+  String get emailVerified => isVi ? 'Email đã xác minh.' : 'Email verified.';
+  String accountSignedInName(String name) =>
+      isVi ? 'Đã đăng nhập · $name' : 'Signed in · $name';
+  String get accountEmailVerified => isVi ? 'Đã xác minh' : 'Verified';
+  String get accountEmailUnverified =>
+      isVi ? 'Email chưa xác minh' : 'Email not verified';
 
   // Tab headings: 0=Thời tiết, 1=Bản đồ, 2=Cảnh báo, 3=Cài đặt
   String headingForTab(int tab) => switch (tab) {
@@ -268,7 +496,8 @@ class AppStrings {
 
   String activeCountText(int online) =>
       isVi ? '$online đang hoạt động' : '$online online';
-  String warningCountText(int hot) => isVi ? '$hot có cảnh báo' : '$hot alerts';
+  String warningCountText(int hot) =>
+      isVi ? '$hot có cảnh báo' : (hot == 1 ? '1 alert' : '$hot alerts');
   String get autoSyncNote =>
       isVi ? 'Tự động đồng bộ mỗi 15 giây' : 'Auto-syncs every 15 seconds';
 
@@ -298,14 +527,13 @@ class AppStrings {
       isVi ? 'Trợ lý AI HeatWatch' : 'HeatWatch AI assistant';
   String get assistantClose => isVi ? 'Tắt trợ lý' : 'Close the assistant';
   String get assistantAsk => isVi ? 'Hỏi HeatWatch' : 'Ask HeatWatch';
-  String get assistantWakeReply =>
-      isVi ? 'Mình đây! Bạn cần gì nào?' : 'I am here! What do you need?';
+  String get assistantWakeReply => isVi ? 'Xin chào bạn!' : 'Hello!';
   String get wakeWordTitle => isVi
-      ? 'Gọi trợ lý bằng câu "Xin chào HeatWatch"'
-      : 'Wake the assistant with "Hey HeatWatch"';
+      ? 'Gọi trợ lý bằng câu "Xin chào trợ lý"'
+      : 'Wake the assistant with "Xin chào trợ lý"';
   String get wakeWordSubtitle => isVi
-      ? 'Đang mở app thì nói "Xin chào HeatWatch" hoặc "hey HeatWatch" là trợ lý tự bật lên và nói chuyện, không cần bấm. Câu nói khác không làm trợ lý bật lên. Im lặng 12 giây thì trợ lý tự tắt. Chỉ nghe khi app đang mở trên màn hình.'
-      : 'While the app is open, say "Hey HeatWatch" and the assistant pops up and talks. Anything else is ignored. It turns off after 12 seconds of silence. Listens only while the app is on screen.';
+      ? 'Nói "Xin chào trợ lý" khi HeatWatch đang mở. Trên Android, app gửi giọng nói đến Gemini để nhận câu gọi. Trợ lý chào khi nghe đúng câu gọi và tự đóng sau khoảng 6 giây im lặng.'
+      : 'Say "Xin chào trợ lý" while HeatWatch is on screen. On Android, the app sends speech to Gemini to detect the phrase. The assistant greets you when it hears the phrase and closes after about 6 seconds of silence.';
   String get wakeBlocked => isVi
       ? 'Đang không nghe được câu gọi: máy chưa cho dùng micro hoặc không có bộ nhận giọng nói. Cho phép micro rồi bấm "Thử lại".'
       : 'Not listening for the call: microphone not allowed or no speech recogniser. Allow the microphone, then tap Retry.';
@@ -314,8 +542,8 @@ class AppStrings {
       : 'Speech service unreachable, retrying shortly.';
   String get wakeRetry => isVi ? 'Thử lại' : 'Retry';
   String get assistantRole => isVi
-      ? 'Tìm đường tránh mưa, dẫn đường, xem thời tiết'
-      : 'Rain-safe routes, navigation and weather';
+      ? 'Tìm đường tránh nóng, dẫn đường, xem thời tiết'
+      : 'Cooler routes, navigation and weather';
 
   /// Câu chào khi mở trợ lý, theo buổi trong ngày.
   String assistantGreeting(DateTime now) {
@@ -326,8 +554,8 @@ class AppStrings {
           : h < 18
           ? 'Good afternoon'
           : 'Good evening';
-      return '$part! I am the HeatWatch AI assistant. How can I help you? '
-          'You can talk to me or type.';
+      return '$part! I am the HeatWatch AI assistant. '
+          'What can I do for you today?';
     }
     final part = h >= 4 && h < 11
         ? 'Chào buổi sáng'
@@ -336,8 +564,8 @@ class AppStrings {
         : h >= 13 && h < 18
         ? 'Chào buổi chiều'
         : 'Chào buổi tối';
-    return '$part! Mình là trợ lý AI HeatWatch. Bạn cần mình giúp gì nào? '
-        'Bạn cứ nói hoặc gõ chữ nhé.';
+    return '$part! Mình là trợ lý AI HeatWatch. '
+        'Hôm nay bạn cần mình giúp gì nào?';
   }
 
   String assistantGreetingNav(String destination) => isVi
@@ -351,8 +579,11 @@ class AppStrings {
       : 'Speaking… tap the mic to interrupt';
   String get voiceListening => isVi ? 'Đang nghe…' : 'Listening…';
   String get voiceHint => isVi
-      ? 'Ví dụ: "Tìm đường tránh mưa đến chợ Bến Thành", "Thời tiết ở Đà Lạt", "Mở cảnh báo".'
-      : 'Try: "Find a rain-free route to Ben Thanh Market", "Weather in Da Lat", "Open alerts".';
+      ? 'Ví dụ: "Tìm đường tránh nóng đến chợ Bến Thành", "Thời tiết ở Đà Lạt", "Mở cảnh báo".'
+      : 'Try: "Find a cooler route to Ben Thanh Market", "Weather in Da Lat", "Open alerts".';
+  String get voiceTooLong => isVi
+      ? 'Câu nói quá dài (tối đa 300 ký tự).'
+      : 'Message is too long (max 300 characters).';
   String get voiceThinking => isVi ? 'Đang hiểu câu nói…' : 'Understanding…';
   String get voiceTypeHint => isVi ? 'Hoặc gõ lệnh…' : 'Or type a command…';
   String get voiceSend => isVi ? 'Gửi' : 'Send';
@@ -362,6 +593,10 @@ class AppStrings {
   String get voiceUnavailable => isVi
       ? 'Thiết bị hoặc trình duyệt này chưa nhận được giọng nói (cần quyền micro; trên máy tính dùng Chrome hoặc Edge). Cho phép micro rồi bấm mic thử lại, hoặc gõ lệnh.'
       : 'Speech recognition is unavailable here (needs microphone access; use Chrome or Edge on desktop). Allow the microphone and tap the mic again, or type a command.';
+  String get voiceServerUnavailable => isVi
+      ? 'Gemini chưa nhận được giọng nói. Kiểm tra mạng và quyền micro rồi thử lại.'
+      : 'Speech transcription is unavailable. Check your connection and microphone permission, then try again.';
+
   String get voiceMicBlocked => isVi
       ? 'Micro đang bị chặn. Cho phép app hoặc trang web dùng micro rồi bấm mic lại, hoặc gõ lệnh.'
       : 'The microphone is blocked. Allow microphone access and tap the mic again, or type a command.';
@@ -419,20 +654,23 @@ class AppStrings {
         : '${navDistance(meters)} · $minutes min left';
   }
 
-  String navRainAhead(double percent) => isVi
-      ? 'Mưa phía trước ${percent.round()}%'
-      : 'Rain ahead ${percent.round()}%';
+  /// Trạm đo thật gần tuyến đang ghi nhận mưa (không phải dự báo).
+  String get navRainNoticeShort =>
+      isVi ? 'Trạm gần tuyến báo mưa' : 'Station near route reports rain';
+
+  /// Câu báo mưa của trạm thật gần tuyến (máy chủ viết tiếng Việt).
+  String _rainNotesText(RainRoute route) {
+    if (route.rainNotes.isEmpty) return '';
+    return isVi
+        ? ' ${route.rainNotes.join(' ')}'
+        : ' A real station near the route is reporting rain.';
+  }
 
   /// Tóm tắt tuyến vừa tìm và hỏi có bắt đầu dẫn đường không.
   String navAskStart(RainRoute route) {
     final km = route.distanceKm.toStringAsFixed(1);
     final minutes = (route.durationSeconds / 60).round().clamp(1, 100000);
-    final rain = route.peakRain;
-    final rainText = rain == null
-        ? ''
-        : isVi
-        ? ' Khả năng mưa cao nhất ${rain.round()}%.'
-        : ' Highest chance of rain ${rain.round()}%.';
+    final rainText = _rainNotesText(route);
     return isVi
         ? 'Tìm được tuyến ${km.replaceAll('.', ',')} km, khoảng $minutes phút.$rainText Bạn muốn bắt đầu dẫn đường không?'
         : 'Found a $km km route, about $minutes minutes.$rainText Start navigation?';
@@ -445,12 +683,7 @@ class AppStrings {
     final at =
         '${departure.hour.toString().padLeft(2, '0')}:'
         '${departure.minute.toString().padLeft(2, '0')}';
-    final rain = route.peakRain;
-    final rainText = rain == null
-        ? ''
-        : isVi
-        ? ' Lúc đó khả năng mưa cao nhất ${rain.round()}%.'
-        : ' Highest chance of rain then ${rain.round()}%.';
+    final rainText = _rainNotesText(route);
     return isVi
         ? 'Tìm được tuyến khởi hành lúc $at: ${km.replaceAll('.', ',')} km, khoảng $minutes phút.$rainText Đến giờ bạn nói "bắt đầu dẫn đường" nhé.'
         : 'Found a route leaving at $at: $km km, about $minutes minutes.$rainText Say "start navigation" when it is time.';
@@ -467,20 +700,39 @@ class AppStrings {
   String get locatingStatus => isVi
       ? 'Đang kiểm tra quyền và lấy vị trí…'
       : 'Checking permission and fetching location…';
-  String get allStationsTooltip => 'Tất cả điểm đo';
+  String get allStationsTooltip => isVi ? 'Tất cả điểm đo' : 'All stations';
   String get zoomInTooltip => isVi ? 'Phóng to' : 'Zoom in';
   String get zoomOutTooltip => isVi ? 'Thu nhỏ' : 'Zoom out';
   String get openLocationSettings =>
       isVi ? 'Mở cài đặt quyền vị trí' : 'Open location settings';
   String get yourLocation => isVi ? 'Vị trí của bạn' : 'Your location';
-  String get mapAttribution =>
-      'Ảnh: Esri, Maxar, Earthstar Geographics, GIS User Community';
+  String get mapAttribution => isVi
+      ? 'Ảnh: Esri, Maxar, Earthstar Geographics, GIS User Community'
+      : 'Imagery: Esri, Maxar, Earthstar Geographics, GIS User Community';
   String stationsAwaitingGps(int count) => isVi
       ? '$count điểm đo đang định vị, chưa có tọa độ hợp lệ.'
       : '$count stations locating, awaiting valid coordinates.';
   String get mapLegendSummary => isVi
-      ? 'Ghim màu: đang kết nối  ·  Ghim xám: vị trí gần nhất'
-      : 'Colored pin: connected  ·  Gray pin: last known';
+      ? 'Ghim màu: đang kết nối  ·  Ghim xám: vị trí gần nhất  ·  Ghim rỗng, nhãn "Mô phỏng": trạm mô phỏng (số liệu giả lập)'
+      : 'Colored pin: connected  ·  Gray pin: last known  ·  Hollow pin labelled "Simulated": simulated station (synthetic data)';
+
+  // Trạm mô phỏng (trạm ảo): số liệu giả lập, luôn ghi rõ để không nhầm với cảm biến thật.
+  String get simulatedBadge => isVi ? 'MÔ PHỎNG' : 'SIMULATED';
+  String get simulatedStationNote => isVi
+      ? 'Trạm mô phỏng · số liệu giả lập, không phải cảm biến thật'
+      : 'Simulated station · synthetic data, not a real sensor';
+  String get simulatedForecastNote => isVi
+      ? 'Dự báo LSTM trên chuỗi số liệu của trạm mô phỏng (giả lập), không phải cảm biến thật.'
+      : 'LSTM forecast from a simulated station\'s synthetic data, not a real sensor.';
+
+  // Cảm biến bụi GP2Y1010 chưa hiệu chuẩn với máy đo chuẩn.
+  String get dustUncalibratedTitle =>
+      isVi ? 'BỤI (ƯỚC TÍNH) · CHƯA HIỆU CHUẨN' : 'DUST (EST.) · UNCALIBRATED';
+  String get dustUncalibratedShort =>
+      isVi ? 'Bụi (ước tính) · chưa hiệu chuẩn' : 'Dust (est.) · uncalibrated';
+  String get dustUncalibratedNote => isVi
+      ? 'Cảm biến bụi chưa hiệu chuẩn: chỉ để tham khảo kỹ thuật, không dùng đánh giá chất lượng không khí.'
+      : 'Dust sensor not calibrated: technical reference only, not an air-quality assessment.';
   String get devicesOnMapTitle =>
       isVi ? 'Thiết bị trên bản đồ' : 'Stations on Map';
   String get devicesOnMapSubtitle => isVi
@@ -532,11 +784,14 @@ class AppStrings {
       : 'Showing the most recent saved reading.';
   String get viewDetails => isVi ? 'Xem chi tiết' : 'View Details';
 
+  /// Nhãn mức theo thang NOAA / National Weather Service.
   String warningLabel(int level) => isVi
       ? warningText(level)
       : switch (level) {
-          2 => 'Extreme Danger',
-          1 => 'Heat Advisory',
+          4 => 'Extreme Danger',
+          3 => 'Danger',
+          2 => 'Extreme Caution',
+          1 => 'Caution',
           0 => 'Safe',
           _ => 'No data',
         };
@@ -553,6 +808,7 @@ class AppStrings {
 
   String stationLocationDescription(Station station) {
     if (isVi) return station.locationDescription;
+    if (station.isVirtual && station.hasLocation) return 'Simulated location';
     if (!station.hasLocation) {
       return station.gpsValid == false ? 'No GPS fix yet' : 'Locating';
     }
@@ -583,6 +839,10 @@ class AppStrings {
   String locationOutcomeMessage(LocationOutcome outcome) {
     if (isVi) return outcome.message;
     return switch (outcome.status) {
+      'success' when !outcome.position!.precise =>
+        'Only approximate location is allowed, which can be off by kilometres. Open settings, turn on precise location, then tap Locate me.',
+      'success' when outcome.position!.accuracy > 100 =>
+        'Weak GPS: location may be off by ~${outcome.position!.accuracy.round()} m. Move to an open area and tap Locate me.',
       'success' =>
         'Your location · Accuracy ~${outcome.position!.accuracy.round()} m',
       'permission_denied' =>
@@ -607,23 +867,39 @@ class AppStrings {
   // Alerts tab
   String get alertLogTitle => isVi ? 'Nhật ký cảnh báo' : 'Alert Log';
   String get alertLogSubtitle => isVi
-      ? 'Tối đa 100 lần đo mới nhất vượt ngưỡng cấu hình'
-      : 'Up to 100 latest readings above thresholds';
+      ? 'Các đợt nóng gần nhất của trạm thật (không gồm trạm mô phỏng)'
+      : 'Latest heat episodes of real stations (simulated ones excluded)';
+  String alertEpisodeSpan(String start, String end, int count) => isVi
+      ? '$start – $end · $count bản tin · chỉ số cao nhất'
+      : '$start – $end · $count readings · peak index';
   String get alertLoadErrorTitle =>
       isVi ? 'Không tải được cảnh báo' : 'Failed to Load Alerts';
   String get noAlertsTitle =>
       isVi ? 'Chưa ghi nhận cảnh báo' : 'No Alerts Recorded';
-  String get noAlertsMessage => isVi
-      ? 'Các lần đo có chỉ số nóng bức từ 32 °C sẽ xuất hiện tại đây.'
-      : 'Readings with Heat Index ≥ 32 °C will appear here.';
+  String get noAlertsMessage {
+    final from = kHeatLevelThresholds[kAlertLevel - 1].round();
+    return isVi
+        ? 'Các lần đo của trạm thật có chỉ số nóng bức từ $from °C (Rất thận trọng) sẽ xuất hiện tại đây.'
+        : 'Real-station readings with Heat Index ≥ $from °C (Extreme Caution) will appear here.';
+  }
+
   String get cachedAlertsNotice => isVi
       ? 'Đang hiển thị cảnh báo từ lần đồng bộ trước.'
       : 'Showing alerts from the previous sync.';
-  String get thresholdScaleSafe => isVi ? '< 32°C An toàn' : '< 32°C Safe';
-  String get thresholdScaleCaution =>
-      isVi ? '32–38°C Cảnh báo' : '32–38°C Advisory';
-  String get thresholdScaleDanger =>
-      isVi ? '≥ 38°C Nguy hiểm' : '≥ 38°C Danger';
+
+  /// "32–41°C Rất thận trọng"; ngưỡng lấy từ kHeatLevelThresholds (NOAA).
+  String thresholdScaleItem(int level) {
+    const t = kHeatLevelThresholds;
+    final label = warningLabel(level);
+    if (level <= 0) return '< ${t.first.round()}°C $label';
+    if (level >= t.length) return '≥ ${t.last.round()}°C $label';
+    return '${t[level - 1].round()}–${t[level].round()}°C $label';
+  }
+
+  String get thresholdScaleSafe => thresholdScaleItem(0);
+  String get thresholdScaleSource => isVi
+      ? 'Thang NOAA / National Weather Service'
+      : 'NOAA / National Weather Service scale';
 
   // Station detail screen
   String get refreshStationTooltip =>
@@ -660,6 +936,18 @@ class AppStrings {
   String get forecastEmptyMessage => isVi
       ? 'Máy chủ chưa trả về kết quả dự báo.'
       : 'Server has not returned forecast values yet.';
+  String forecastErrorText(String? code, String fallback) {
+    if (isVi) return fallback;
+    return switch (code) {
+      'insufficient_data' =>
+        'At least 12 consecutive hourly readings are required to forecast the next 5 hours.',
+      'stale_data' =>
+        'Latest reading is older than 2 hours; waiting for fresh station data before forecasting.',
+      'model_unavailable' => 'Forecast model is temporarily unavailable.',
+      _ => fallback,
+    };
+  }
+
   String forecastGeneratedAt(DateTime? dt) =>
       isVi ? 'Tạo lúc ${displayTime(dt)}' : 'Generated ${displayTime(dt)}';
   String get forecastExperimentalFallback => isVi
@@ -680,9 +968,17 @@ class AppStrings {
   String get historyEmptyMessage => isVi
       ? 'Chọn khoảng thời gian khác hoặc chờ thiết bị gửi dữ liệu.'
       : 'Try another timeframe or wait for the device to send data.';
-  String get thresholdFootnote => isVi
-      ? 'Ngưỡng cảnh báo theo cấu hình đồ án: từ 32 °C cảnh báo nóng; từ 38 °C cực kỳ nguy hiểm.'
-      : 'Thresholds: ≥ 32 °C Heat Advisory; ≥ 38 °C Extreme Danger.';
+
+  /// Chú thích thang mức nóng bức, sinh từ [kHeatLevelThresholds] (NOAA).
+  String get thresholdFootnote {
+    final items = [
+      for (var i = 0; i < kHeatLevelThresholds.length; i++)
+        '${isVi ? 'từ' : '≥'} ${kHeatLevelThresholds[i].round()} °C '
+            '${warningLabel(i + 1)}',
+    ].join('; ');
+    return '$thresholdScaleSource: $items.';
+  }
+
   String get tableTime => isVi ? 'Thời gian' : 'Time';
   String get tableTemp => isVi ? 'Nhiệt độ' : 'Temp';
   String get tableHumidity => isVi ? 'Độ ẩm' : 'Humidity';
@@ -695,11 +991,11 @@ class AppStrings {
   String get statsMax => isVi ? 'Cao nhất' : 'Max';
 
   // Weather tab
-  String get weatherHeader => weatherHeaderFrom('Open-Meteo');
+  String get weatherHeader =>
+      isVi ? 'Thời tiết hiện tại theo khu vực' : 'Current local weather';
 
-  /// [source]: nguồn máy chủ dùng ("MET Norway" khi Open-Meteo không phản hồi).
-  String weatherHeaderFrom(String source) =>
-      isVi ? 'Thời tiết hiện tại từ $source' : 'Current Weather from $source';
+  /// [source]: nguồn máy chủ dùng (ẩn tên nhà cung cấp ngoài trên giao diện).
+  String weatherHeaderFrom(String source) => weatherHeader;
   String get referenceStation =>
       isVi ? 'Điểm đo tham chiếu' : 'Reference Station';
   String get weatherLocationFailed => isVi
@@ -721,12 +1017,35 @@ class AppStrings {
 
   /// Trạm mất kết nối hoặc lâu không gửi: số đo hiện ra là số cũ, không phải hiện tại.
   String get staleReadingLabel => isVi ? 'Số đo cũ' : 'Old reading';
-  String staleReadingAt(String stationName, String when) => isVi
-      ? 'Trạm $stationName mất kết nối · số đo lúc $when'
-      : 'Station $stationName offline · measured $when';
-  String get rainChance => isVi ? 'Khả năng mưa' : 'Rain chance';
-  String rainChanceUntil(String time) =>
-      isVi ? 'Khả năng mưa đến $time' : 'Rain chance until $time';
+  String staleReadingAt(String stationName, String when) {
+    final trimmed = stationName.trim();
+    if (isVi) {
+      final hasPrefix = RegExp(
+        r'^trạm\b',
+        caseSensitive: false,
+      ).hasMatch(trimmed);
+      final label = trimmed.isEmpty
+          ? 'Trạm đo'
+          : (hasPrefix ? trimmed : 'Trạm $trimmed');
+      return '$label mất kết nối · số đo lúc $when';
+    }
+    final hasPrefix = RegExp(
+      r'^station\b',
+      caseSensitive: false,
+    ).hasMatch(trimmed);
+    final label = trimmed.isEmpty
+        ? 'Station'
+        : (hasPrefix ? trimmed : 'Station $trimmed');
+    return '$label offline · measured $when';
+  }
+
+  // Cảm biến mưa của trạm chỉ báo có/không mưa (HeatWatch không dự báo mưa).
+  String get stationRainLabel => isVi ? 'Mưa tại trạm' : 'Station rain';
+  String stationRainValue(bool? raining) => switch (raining) {
+    true => isVi ? 'Có mưa' : 'Raining',
+    false => isVi ? 'Không mưa' : 'No rain',
+    null => '—',
+  };
   String weatherUpdatedAt(String time) => isVi
       ? 'Cập nhật $time · Giờ tại vị trí xem'
       : 'Updated $time · Local time';
@@ -743,10 +1062,9 @@ class AppStrings {
       ? 'Chưa có điểm đo để xem dự báo.'
       : 'Select a station to view forecast.';
 
-  // Rain & heat route planner
-  String get routePlannerTitle => isVi
-      ? 'Tìm đường tránh nóng bức và hạn chế mưa'
-      : 'Cool & Low-Rain Route Finder';
+  // Tìm đường tránh nóng (xếp hạng chỉ theo chỉ số nóng bức)
+  String get routePlannerTitle =>
+      isVi ? 'Tìm đường tránh nóng' : 'Cooler Route Finder';
   String get routePlannerSubtitle => isVi
       ? 'Điểm đi thủ công hoặc vị trí của tôi'
       : 'Manual origin or my current location';
@@ -778,8 +1096,8 @@ class AppStrings {
   String get selectDepartureFirst =>
       isVi ? 'Chọn ngày giờ khởi hành trước.' : 'Please select departure time.';
   String get searchingRoutesMsg => isVi
-      ? 'Đang tìm tuyến và đánh giá nóng bức, mưa…'
-      : 'Finding routes and evaluating heat & rain…';
+      ? 'Đang tìm tuyến và đánh giá nóng bức…'
+      : 'Finding routes and evaluating heat…';
   String get singleRouteOnly => isVi
       ? 'Chỉ tìm được một tuyến phù hợp.'
       : 'Only one suitable route was found.';
@@ -789,10 +1107,22 @@ class AppStrings {
       isVi ? 'Tuyến phù hợp nhất' : 'Best Recommended';
   String get routeShortest => isVi ? 'Tuyến ngắn nhất' : 'Shortest Route';
   String get routeLowestRisk =>
-      isVi ? 'Tuyến ít nguy cơ nóng bức và mưa' : 'Lowest Heat & Rain Risk';
+      isVi ? 'Tuyến ít nóng bức nhất' : 'Lowest Heat Exposure';
   String get routeUnavailable => isVi
-      ? 'Chưa đủ dữ liệu nóng bức và mưa để xếp hạng'
-      : 'Insufficient heat and rain data to rank';
+      ? 'Chưa đủ dữ liệu nóng bức để xếp hạng'
+      : 'Insufficient heat data to rank';
+
+  /// Vì sao tuyến chưa được xếp hạng: chỉ [percent]% thời gian đi có số đo
+  /// hoặc dự báo của trạm trong 2 km.
+  String routeUnrankedReason(double? percent) {
+    final share = (percent ?? 0).round();
+    return isVi
+        ? 'Chỉ $share% thời gian đi có số đo hoặc dự báo của trạm trong bán kính 2 km; phần còn lại nằm ngoài phạm vi trạm nên chưa xếp hạng được.'
+        : 'Only $share% of the trip has station readings or forecasts within 2 km; the rest is outside station range, so routes are not ranked.';
+  }
+
+  String get rainNoticeTitle =>
+      isVi ? 'Trạm đo gần tuyến báo mưa' : 'Station near route reports rain';
   String get sameAsRecommended =>
       isVi ? 'Trùng với tuyến phù hợp nhất' : 'Same as recommended route';
   String get viewOnMap => isVi ? 'Xem trên bản đồ' : 'Show on map';
@@ -804,18 +1134,18 @@ class AppStrings {
       ? 'Nguồn dữ liệu từng đoạn của tuyến đang chọn'
       : 'Segment Data Sources for Selected Route';
   String get routeLegendColorNote => isVi
-      ? 'Màu đoạn đường: xanh nguy cơ thấp, cam cảnh báo, đỏ nguy cơ cao, xám thiếu dữ liệu. Màu lấy mức cao hơn giữa nóng bức và mưa.'
-      : 'Segment colors: green low risk, amber caution, red high risk, gray missing data. Color reflects the higher risk of heat or rain.';
+      ? 'Màu đoạn đường theo chỉ số nóng bức (thang NOAA): xanh dưới 32 °C, cam 32–41 °C (rất thận trọng), đỏ từ 41 °C (nguy hiểm), xám thiếu dữ liệu.'
+      : 'Segment colors by heat index (NOAA scale): green below 32 °C, amber 32–41 °C (extreme caution), red from 41 °C (danger), gray missing data.';
   String get routeLegendSourceNote => isVi
-      ? 'Nguồn chỉ số nóng bức: nét liền trạm đo, nét chấm LSTM thử nghiệm, nét đứt Open-Meteo. Tuyến đường từ Valhalla/OpenStreetMap; mưa từ Open-Meteo.'
-      : 'Heat sources: solid station, dotted experimental LSTM, dashed Open-Meteo. Routing by Valhalla/OSM; rain by Open-Meteo.';
+      ? 'Nguồn chỉ số nóng bức: nét liền trạm đo thật (SHT31), nét chấm dự báo LSTM hoặc trạm mô phỏng. Tuyến đường từ Valhalla/OpenStreetMap.'
+      : 'Heat sources: solid real station (SHT31), dotted LSTM forecast or simulated station. Routing by Valhalla/OSM.';
 
   String routeRiskLabel(RouteRisk risk) => isVi
       ? risk.label
       : switch (risk) {
           RouteRisk.low => 'Low',
-          RouteRisk.moderate => 'Caution',
-          RouteRisk.high => 'High',
+          RouteRisk.moderate => 'Extreme caution',
+          RouteRisk.high => 'Danger',
           RouteRisk.unknown => 'Insufficient data',
         };
 
@@ -824,7 +1154,7 @@ class AppStrings {
       : switch (source) {
           RouteHeatSource.esp32 => 'Station (SHT31)',
           RouteHeatSource.lstm => 'LSTM Forecast',
-          RouteHeatSource.openMeteo => 'Open-Meteo Estimate',
+          RouteHeatSource.simulated => 'Simulated station',
           RouteHeatSource.unknown => 'No source',
         };
 }
@@ -832,7 +1162,19 @@ class AppStrings {
 /// Câu báo lỗi (thường từ máy chủ, viết tiếng Việt) khi người dùng nói tiếng
 /// Anh: đổi sang tiếng Anh để trợ lý trả lời đúng tiếng người dùng.
 String problemInEnglish(String text) {
+  final clean = text.trim();
+  final noStationNear = RegExp(
+    r'^Chưa có trạm đo gần (.+?)\.?$',
+    caseSensitive: false,
+  ).firstMatch(clean);
+  if (noStationNear != null) {
+    final where = noStationNear.group(1)!.trim();
+    final target = where.toLowerCase() == 'chỗ bạn' ? 'you' : where;
+    return 'There is no measuring station near $target yet.';
+  }
   const known = {
+    'Chưa có trạm đo đang hoạt động':
+        'There is no active measuring station within 3 km of this location.',
     'Hai điểm cần cách nhau':
         'The two places must be between 50 m and 500 km apart in a straight line.',
     'Không tìm thấy địa chỉ':
@@ -860,8 +1202,11 @@ String problemInEnglish(String text) {
         'I could not get your location. Please allow location access.',
     'Không tải được thời tiết':
         'I could not load the weather. Please try again.',
+    'Câu nói quá dài': 'Message is too long (max 300 characters).',
+    'Bạn hỏi nhanh quá':
+        'You are asking too fast. Please wait a moment and try again.',
+    'Chưa nghe thấy câu nói': 'I did not hear anything. Please try again.',
   };
-  final clean = text.trim();
   for (final entry in known.entries) {
     if (clean.contains(entry.key)) return entry.value;
   }

@@ -29,9 +29,10 @@ class _StationDetailScreenState extends State<StationDetailScreen>
   late Station _station;
   List<Reading> _history = [];
   Forecast? _forecast;
-  String? _historyError, _forecastError, _currentError;
+  String? _historyError, _forecastError, _forecastErrorCode, _currentError;
   bool _loading = true, _busy = false, _active = true;
   int _hours = 24, _revision = 0;
+  int _selectedForecastIndex = 0;
 
   @override
   void initState() {
@@ -99,8 +100,12 @@ class _StationDetailScreenState extends State<StationDetailScreen>
       if (results[2] is Forecast) {
         _forecast = results[2] as Forecast;
         _forecastError = null;
+        _forecastErrorCode = null;
       } else {
         _forecastError = '${results[2]}';
+        _forecastErrorCode = results[2] is ApiException
+            ? (results[2] as ApiException).code
+            : null;
         _forecast = null;
       }
       _loading = false;
@@ -178,6 +183,8 @@ class _StationDetailScreenState extends State<StationDetailScreen>
                                       ),
                                     ),
                                   ),
+                                  if (_station.isVirtual)
+                                    SimulatedBadge(fontSize: 12),
                                   if (_station.code != _station.name)
                                     Container(
                                       padding: const EdgeInsets.symmetric(
@@ -247,7 +254,10 @@ class _StationDetailScreenState extends State<StationDetailScreen>
                               else if (_forecastError != null)
                                 MessageCard(
                                   title: s.forecastUnavailableTitle,
-                                  message: _forecastError!,
+                                  message: s.forecastErrorText(
+                                    _forecastErrorCode,
+                                    _forecastError!,
+                                  ),
                                   onRetry: _load,
                                 )
                               else if (_forecast == null ||
@@ -434,6 +444,20 @@ class _StationDetailScreenState extends State<StationDetailScreen>
     final forecast = _forecast!;
     final peakVal = forecast.values.reduce(math.max);
     final peakIndex = forecast.values.indexOf(peakVal);
+    final selectedIdx = _selectedForecastIndex.clamp(
+      0,
+      forecast.values.length - 1,
+    );
+    final selectedVal = forecast.values[selectedIdx];
+    final selectedDt = selectedIdx < forecast.times.length
+        ? forecast.times[selectedIdx]
+        : null;
+    final selectedLvl = warningLevel(selectedVal);
+    final selectedColor = adaptiveLevelColor(context, selectedLvl);
+    final now = DateTime.now();
+
+    String levelLabel(int lvl) => s.warningLabel(lvl < 0 ? 0 : lvl);
+
     return Container(
       decoration: elevatedCardDecoration(hw),
       padding: const EdgeInsets.all(18),
@@ -460,80 +484,191 @@ class _StationDetailScreenState extends State<StationDetailScreen>
                     final level = warningLevel(value);
                     final color = adaptiveLevelColor(context, level);
                     final isPeak = i == peakIndex;
-                    return Container(
-                      width: 84,
-                      margin: EdgeInsets.only(
+                    final isSelected = i == selectedIdx;
+                    final dt = i < forecast.times.length
+                        ? forecast.times[i]
+                        : null;
+                    final timeText = dt != null
+                        ? displayTime(dt, date: false)
+                        : '+${i + 1}h';
+                    final crossesMidnight =
+                        dt != null &&
+                        (dt.year != now.year ||
+                            dt.month != now.month ||
+                            dt.day != now.day);
+                    final dateShort = dt != null
+                        ? '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}'
+                        : '';
+                    return Padding(
+                      padding: EdgeInsets.only(
                         right: i == forecast.values.length - 1 ? 0 : 8,
                       ),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 11,
-                      ),
-                      decoration: BoxDecoration(
-                        color: isPeak
-                            ? color.withValues(alpha: 0.14)
-                            : hw.subtleSurface,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: isPeak ? color : color.withValues(alpha: 0.3),
-                          width: isPeak ? 1.6 : 1,
-                        ),
-                      ),
-                      child: Column(
-                        children: [
-                          Text(
-                            s.isVi ? '+${i + 1} giờ' : '+${i + 1}h',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: isPeak
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                              color: isPeak ? color : hw.muted,
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          key: ValueKey('station-forecast-hour-${i + 1}'),
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: () =>
+                              setState(() => _selectedForecastIndex = i),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 160),
+                            width: 90,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 11,
                             ),
-                          ),
-                          const SizedBox(height: 5),
-                          Text(
-                            measurement(value),
-                            style: TextStyle(
-                              color: color,
-                              fontWeight: FontWeight.w800,
-                              fontSize: 14,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? hw.blue.withValues(alpha: 0.16)
+                                  : isPeak
+                                  ? color.withValues(alpha: 0.14)
+                                  : hw.subtleSurface,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: isSelected
+                                    ? hw.blue
+                                    : isPeak
+                                    ? color
+                                    : color.withValues(alpha: 0.3),
+                                width: isSelected ? 2 : (isPeak ? 1.6 : 1),
+                              ),
+                            ),
+                            child: Column(
+                              children: [
+                                Text(
+                                  timeText,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: isSelected || isPeak
+                                        ? FontWeight.w700
+                                        : FontWeight.w600,
+                                    color: isSelected
+                                        ? hw.blue
+                                        : isPeak
+                                        ? color
+                                        : hw.muted,
+                                  ),
+                                ),
+                                const SizedBox(height: 5),
+                                Text(
+                                  measurement(value),
+                                  style: TextStyle(
+                                    color: color,
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 14,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  crossesMidnight
+                                      ? '+${i + 1}h · $dateShort'
+                                      : '+${i + 1}h',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: isSelected ? hw.blue : hw.muted,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: color.withValues(alpha: 0.16),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    isPeak
+                                        ? (s.isVi ? 'Đỉnh điểm' : 'Peak')
+                                        : levelLabel(level),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.w700,
+                                      color: color,
+                                    ),
+                                  ),
+                                ),
                               ],
                             ),
                           ),
-                          const SizedBox(height: 5),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: color.withValues(alpha: 0.16),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              isPeak
-                                  ? (s.isVi ? 'Đỉnh điểm' : 'Peak')
-                                  : (level == 2
-                                        ? (s.isVi ? 'Nguy hiểm' : 'Danger')
-                                        : level == 1
-                                        ? (s.isVi ? 'Cảnh báo' : 'Caution')
-                                        : (s.isVi ? 'An toàn' : 'Safe')),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 9,
-                                fontWeight: FontWeight.w700,
-                                color: color,
-                              ),
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     );
                   }(),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            key: const ValueKey('station-forecast-detail'),
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: hw.subtleSurface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: hw.cardBorder),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        selectedDt != null
+                            ? (s.isVi
+                                  ? 'Mốc +${selectedIdx + 1}h · ${displayTime(selectedDt, date: true)}'
+                                  : 'Slot +${selectedIdx + 1}h · ${displayTime(selectedDt, date: true)}')
+                            : (s.isVi
+                                  ? 'Mốc +${selectedIdx + 1} giờ'
+                                  : 'Slot +${selectedIdx + 1}h'),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: hw.muted,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        s.isVi
+                            ? 'Chỉ số nóng bức (LSTM): ${measurement(selectedVal)}'
+                            : 'Heat Index (LSTM): ${measurement(selectedVal)}',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: selectedColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: selectedColor.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    levelLabel(selectedLvl),
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: selectedColor,
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -542,6 +677,11 @@ class _StationDetailScreenState extends State<StationDetailScreen>
             s.forecastGeneratedAt(forecast.generatedAt),
             style: TextStyle(fontSize: 11, color: hw.muted),
           ),
+          if (forecast.simulated || _station.isVirtual)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: SimulatedNote(text: s.simulatedForecastNote),
+            ),
           if (forecast.modelStatus == 'experimental' ||
               forecast.modelNote.isNotEmpty)
             Padding(
@@ -680,26 +820,11 @@ class _StationDetailScreenState extends State<StationDetailScreen>
     );
   }
 
-  /// UV, mưa, bụi đo trực tiếp tại trạm (cảm biến GUVA-S12SD, LM393, Sharp).
+  /// Mưa, bụi đo trực tiếp tại trạm (cảm biến LM393, Sharp).
   Widget _sensorRow(HeatWatchColors hw, AppStrings s, Reading reading) {
-    final uv = reading.uvIndex;
-    final uvColor = uv == null
-        ? hw.muted
-        : uv >= 8
-        ? hw.danger
-        : uv >= 6
-        ? hw.caution
-        : hw.safe;
     final rain = reading.rainDetected;
     return Row(
       children: [
-        _statPill(
-          hw,
-          s.isVi ? 'UV tại trạm' : 'Station UV',
-          uv == null ? '—' : uv.toStringAsFixed(1),
-          uvColor,
-        ),
-        const SizedBox(width: 8),
         _statPill(
           hw,
           s.isVi ? 'Mưa tại trạm' : 'Station rain',
@@ -713,11 +838,13 @@ class _StationDetailScreenState extends State<StationDetailScreen>
         const SizedBox(width: 8),
         _statPill(
           hw,
-          s.isVi ? 'Bụi (ước tính)' : 'Dust (est.)',
+          reading.dustCalibrated
+              ? (s.isVi ? 'Bụi (ước tính)' : 'Dust (est.)')
+              : s.dustUncalibratedShort,
           reading.dust == null
               ? '—'
               : '${reading.dust!.toStringAsFixed(0)} µg/m³',
-          hw.ink,
+          reading.dustCalibrated ? hw.ink : hw.muted,
         ),
       ],
     );

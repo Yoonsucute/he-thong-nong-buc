@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import 'cloud_audio.dart';
+import 'live_mic_stub.dart' if (dart.library.io) 'live_mic_native.dart';
+import 'mic_recorder.dart';
 
 /// Micro và loa của trợ lý: nhận dạng giọng nói tiếng Việt và đọc câu trả lời.
 abstract class VoiceIO {
@@ -19,12 +23,14 @@ abstract class VoiceIO {
 }
 
 class DeviceVoiceIO implements VoiceIO {
-  DeviceVoiceIO._() : _speech = SpeechToText();
+  DeviceVoiceIO._() : _speech = SpeechToText(), _useNativeGemini = true;
   static final instance = DeviceVoiceIO._();
 
   /// Dùng trong test: bộ nhận dạng riêng, không phải bản dùng chung.
   @visibleForTesting
-  DeviceVoiceIO.forTest(SpeechToText speech) : _speech = speech;
+  DeviceVoiceIO.forTest(SpeechToText speech)
+    : _speech = speech,
+      _useNativeGemini = false;
 
   /// Chờ người dùng bắt đầu nói tối đa chừng này. Trước đây 3 giây im lặng
   /// tính từ lúc bật micro: nghe trợ lý chào xong, người dùng mở miệng sau
@@ -37,6 +43,7 @@ class DeviceVoiceIO implements VoiceIO {
   final SpeechToText _speech;
   bool _heardWords = false;
   FlutterTts? _tts;
+  int _speakingGeneration = 0;
   bool? _ready;
   String _lastWords = '';
   bool _finished = false;
@@ -47,15 +54,87 @@ class DeviceVoiceIO implements VoiceIO {
   /// mới.
   int _session = 0;
   bool _live = false;
+  bool _minListenElapsed = false;
+  Timer? _minListenTimer;
+  bool _preferServerStt = false;
+
+  final bool _useNativeGemini;
+
+  bool get usesGeminiConversation =>
+      _useNativeGemini &&
+      !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.android;
+
+  bool _allowServerFallback = true;
+  bool _usingServerStt = false;
+  static const serverSttUnavailable = 'server_stt_unavailable';
+  String Function()? cloudSttUrl;
   void Function(String words, bool done)? _onWords;
   void Function(String error)? _onError;
 
   // Web Speech API dùng mã BCP 47 (vi-VN); Android/iOS dùng vi_VN.
   static String get _locale => kIsWeb ? 'vi-VN' : 'vi_VN';
 
-  void _finish() {
-    if (_finished || !_live) return;
+  bool get _canUseServerStt =>
+      !kIsWeb &&
+      directMicSupported &&
+      _allowServerFallback &&
+      cloudSttUrl != null;
+
+  void _triggerServerStt(
+    int session, {
+    bool live = false,
+    bool Function(String)? wakePhraseMatches,
+  }) {
+    final url = cloudSttUrl?.call();
+    if (session != _session) return;
+    if (url == null) {
+      _onError?.call(serverSttUnavailable);
+      return;
+    }
+    _usingServerStt = true;
+    _preferServerStt = true;
+    _finished = false;
+    void onPartial(String text) {
+      if (session == _session && !_finished) _onWords?.call(text, false);
+    }
+
+    final recognition = live
+        ? streamAndTranscribe(
+            sttUrl: url,
+            onPartial: onPartial,
+            wakePhraseMatches: wakePhraseMatches,
+          )
+        : recordAndTranscribe(sttUrl: url, onProgress: onPartial);
+    unawaited(
+      recognition.then((text) {
+        if (session != _session || _finished) return;
+        _finished = true;
+        if (text == null) {
+          _onError?.call(
+            wakePhraseMatches != null && wakeMicDenied
+                ? 'permission_denied'
+                : serverSttUnavailable,
+          );
+        } else {
+          _onWords?.call(text, true);
+        }
+      }),
+    );
+  }
+
+  void _finish({bool force = false}) {
+    if (_finished || (!force && !_live)) return;
     _finished = true;
+    _minListenTimer?.cancel();
+    if (_lastWords.trim().isEmpty && !_minListenElapsed) {
+      if (_canUseServerStt) {
+        _triggerServerStt(_session);
+        return;
+      }
+      _onError?.call('speech_unavailable');
+      return;
+    }
     _onWords?.call(_lastWords, true);
   }
 
@@ -63,19 +142,46 @@ class DeviceVoiceIO implements VoiceIO {
   Future<bool> listen({
     required void Function(String words, bool done) onWords,
     required void Function(String error) onError,
+    bool allowServerFallback = true,
+    bool Function(String)? wakePhraseMatches,
   }) async {
     final session = ++_session;
     _live = false;
+    _allowServerFallback = allowServerFallback;
+    final useGemini = usesGeminiConversation;
+    _usingServerStt = useGemini;
     // Lượt trước còn nghe (ví dụ đang nghe câu gọi): hủy, không lấy kết quả.
+    await Future.wait([cancelDirectMic(), cancelLiveMic()]);
     if (_speech.isListening) {
       _finished = true;
       await _speech.cancel();
     }
+    if (session != _session) return true;
     _onWords = onWords;
     _onError = onError;
     _lastWords = '';
     _finished = false;
     _heardWords = false;
+    // Trên Android, máy chủ dùng Gemini Live cho cả lượt hỏi và câu gọi.
+    if (useGemini) {
+      if (session == _session) {
+        _triggerServerStt(
+          session,
+          live: true,
+          wakePhraseMatches: wakePhraseMatches,
+        );
+      }
+      return true;
+    }
+    if (_preferServerStt && _canUseServerStt) {
+      _triggerServerStt(session);
+      return true;
+    }
+    _minListenElapsed = false;
+    _minListenTimer?.cancel();
+    _minListenTimer = Timer(const Duration(milliseconds: 500), () {
+      if (session == _session) _minListenElapsed = true;
+    });
     try {
       // Lần trước hỏng (micro bị chặn, chưa cấp quyền) thì thử lại: người
       // dùng có thể vừa cho phép micro.
@@ -86,10 +192,18 @@ class DeviceVoiceIO implements VoiceIO {
             if (error.errorMsg.contains('no_match') ||
                 error.errorMsg.contains('speech_timeout') ||
                 error.errorMsg.contains('no-speech')) {
-              _finish();
+              _finish(force: true);
             } else {
-              if (_finished || !_live) return;
+              // Lỗi của chính bộ nhận giọng nói (không có quyền micro, dịch
+              // vụ không chạy...): lần sau dùng nhận dạng trên máy chủ.
+              _preferServerStt = true;
+              if (_finished) return;
               _finished = true;
+              _minListenTimer?.cancel();
+              if (_canUseServerStt) {
+                _triggerServerStt(_session);
+                return;
+              }
               _onError?.call(error.errorMsg);
             }
           },
@@ -98,7 +212,18 @@ class DeviceVoiceIO implements VoiceIO {
               _live = true;
             } else if (status == SpeechToText.doneStatus ||
                 status == SpeechToText.notListeningStatus) {
-              _finish();
+              if (_live) {
+                _finish();
+              } else if (!_finished) {
+                _preferServerStt = true;
+                _finished = true;
+                _minListenTimer?.cancel();
+                if (_canUseServerStt) {
+                  _triggerServerStt(_session);
+                  return;
+                }
+                _onError?.call('speech_unavailable');
+              }
             }
           },
         );
@@ -106,7 +231,14 @@ class DeviceVoiceIO implements VoiceIO {
     } catch (_) {
       _ready = false;
     }
-    if (_ready != true) return false;
+    if (_ready != true) {
+      _preferServerStt = true;
+      if (_canUseServerStt) {
+        _triggerServerStt(session);
+        return true;
+      }
+      return false;
+    }
     // Trình duyệt (Web Speech) báo "đã đang nghe" nếu lượt trước chưa tắt
     // hẳn: hủy, chờ một chút rồi thử lại, không để lỗi lọt ra ngoài.
     for (var attempt = 0; ; attempt++) {
@@ -160,13 +292,45 @@ class DeviceVoiceIO implements VoiceIO {
 
   @override
   Future<void> stopListening() async {
+    if (_usingServerStt) {
+      _session++;
+      _usingServerStt = false;
+    }
+    _minListenTimer?.cancel();
+    await Future.wait([cancelDirectMic(), cancelLiveMic()]);
     if (_speech.isListening) await _speech.stop();
   }
+
+  void finishConversationSpeech() => finishLiveMic();
 
   @override
   Future<void> speak(String text) async {
     if (text.trim().isEmpty) return;
     try {
+      // Tránh nhận phần âm thanh còn dội lại qua loa ngay sau khi phát.
+      await _playSpeech(text, ++_speakingGeneration);
+    } finally {
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+      }
+    }
+  }
+
+  Future<void> _playSpeech(String text, int generation) async {
+    try {
+      // Đọc bằng giọng đúng tiếng của câu trả lời: người dùng nói tiếng Việt
+      // thì trợ lý đáp và đọc tiếng Việt, nói tiếng Anh thì đọc tiếng Anh.
+      final language = looksEnglish(text) ? 'en' : 'vi';
+      await stopAudio();
+      if (_tts != null) {
+        try {
+          await _tts!.stop();
+        } catch (_) {}
+      }
+      if (generation != _speakingGeneration) return;
+      // Trên trình duyệt: ưu tiên giọng máy chủ (/api/tts hỗ trợ cả vi và en)
+      // để tự nhiên và tránh lỗi SpeechSynthesisErrorEvent của Web Speech API.
+      if (kIsWeb && _cloud && await _speakFromServer(text, language)) return;
       final fresh = _tts == null;
       final tts = _tts ??= FlutterTts();
       if (fresh && !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
@@ -181,27 +345,32 @@ class DeviceVoiceIO implements VoiceIO {
           IosTextToSpeechAudioMode.voicePrompt,
         );
       }
-      // Đọc bằng giọng đúng tiếng của câu trả lời: người dùng nói tiếng Việt
-      // thì trợ lý đáp và đọc tiếng Việt, nói tiếng Anh thì đọc tiếng Anh.
-      final language = looksEnglish(text) ? 'en' : 'vi';
       // Chờ đọc xong mới trả về: trợ lý hỏi lại rồi mới bật micro, để micro
       // không nghe lẫn giọng của chính app.
       await tts.awaitSpeakCompletion(true);
       await tts.stop();
-      stopAudio();
+      if (generation != _speakingGeneration) return;
       if (!await _useVoiceFor(tts, language, femaleOnly: _cloud)) {
-        // Trình duyệt không có giọng nữ tiếng này (Chrome trên Windows chỉ có
-        // David, Zira tiếng Anh): đọc bằng giọng HoaiMy tạo ở máy chủ.
+        if (generation != _speakingGeneration) return;
+        // Trình duyệt không có giọng nữ tiếng này: đọc bằng giọng tạo ở máy chủ.
         if (await _speakFromServer(text, language)) return;
+        if (generation != _speakingGeneration) return;
         // Máy chủ không đọc được: dùng giọng bất kỳ của tiếng đó nếu có.
         if (!await _useVoiceFor(tts, language, femaleOnly: false)) return;
       }
       await tts.setSpeechRate(kIsWeb ? speechRateWeb : speechRateDevice);
       await tts.setPitch(pitch);
+      if (generation != _speakingGeneration) return;
       // Máy không có giọng đọc có thể không bao giờ báo xong: đặt giới hạn.
       await tts
           .speak(text)
-          .timeout(Duration(seconds: 4 + text.length ~/ 8), onTimeout: () => 0);
+          .timeout(
+            Duration(seconds: 4 + text.length ~/ 8),
+            onTimeout: () async {
+              if (generation == _speakingGeneration) await tts.stop();
+              return 0;
+            },
+          );
     } catch (_) {
       // Không có giọng đọc tiếng Việt: chỉ hiện chữ.
     }
@@ -283,7 +452,8 @@ class DeviceVoiceIO implements VoiceIO {
 
   @override
   Future<void> stopSpeaking() async {
-    stopAudio();
+    _speakingGeneration++;
+    await stopAudio();
     try {
       await _tts?.stop();
     } catch (_) {}

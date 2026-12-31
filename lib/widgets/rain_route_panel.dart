@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -267,6 +269,35 @@ class RainRoutePanelState extends State<RainRoutePanel> {
     );
   }
 
+  /// Chọn điểm đến từ thanh tìm kiếm địa điểm trên bản đồ và tìm tuyến ngay.
+  Future<RainPlan?> planToPlace({
+    required String label,
+    required LatLng point,
+  }) async {
+    final s = AppStrings.of(context);
+    if (!_expansion.isExpanded) _expansion.expand();
+    setState(() {
+      _invalidate();
+      _scheduled = false;
+      _departure = null;
+      _end.text = label;
+      _endPoint = point;
+    });
+    if (!(_startPoint != null && _start.text == 'Vị trí của tôi')) {
+      final position = await widget.onUseLocation();
+      if (!mounted) return null;
+      if (position != null) {
+        setState(() {
+          _originOverridden = false;
+          _setLocationOrigin(position);
+        });
+      }
+    }
+    await _find(s, autoPick: true);
+    if (!mounted) return null;
+    return _plan;
+  }
+
   /// Trợ lý giọng nói: điền điểm đi, điểm đến rồi tìm đường ngay.
   /// [origin] rỗng nghĩa là xuất phát từ vị trí hiện tại của người dùng.
   /// Trả về câu báo lỗi để đọc cho người dùng, hoặc null khi đã có tuyến.
@@ -322,11 +353,10 @@ class RainRoutePanelState extends State<RainRoutePanel> {
   Future<void> _pickTime() async {
     final s = AppStrings.of(context);
     final now = DateTime.now();
-    final time = await showTimePicker(
+    final time = await showDialog<TimeOfDay>(
       context: context,
-      helpText: s.departureWithin5h,
-      initialTime: TimeOfDay.fromDateTime(
-        _departure ?? now.add(const Duration(minutes: 30)),
+      builder: (_) => _ForecastTimePickerDialog(
+        initial: TimeOfDay.fromDateTime(_departure ?? now),
       ),
     );
     if (time == null || !mounted) return;
@@ -612,7 +642,7 @@ class RainRoutePanelState extends State<RainRoutePanel> {
                   child: FilledButton.icon(
                     key: const ValueKey('start-navigation'),
                     onPressed: () => widget.onStartNavigation!(selectedRoute!),
-                    icon: const Icon(Icons.navigation_rounded),
+                    icon: const Icon(Icons.two_wheeler_rounded),
                     label: Text(s.navStart),
                   ),
                 ),
@@ -702,208 +732,235 @@ class RainRoutePanelState extends State<RainRoutePanel> {
         ),
         borderRadius: BorderRadius.circular(16),
       ),
-      child: Container(
-        decoration: BoxDecoration(
-          border: Border(left: BorderSide(color: color, width: 4)),
-        ),
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: color.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        label,
-                        style: TextStyle(
-                          color: color,
-                          fontWeight: FontWeight.w800,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                if (route != null) ...[
-                  const SizedBox(width: 8),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(
-                        _duration(route.durationSeconds, s),
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: color,
-                        ),
-                      ),
-                      Text(
-                        '${route.distanceKm.toStringAsFixed(1)} km',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: hw.muted,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-            if (route == null) ...[
-              const SizedBox(height: 8),
-              Text(
-                s.routeUnavailable,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: hw.muted,
-                ),
-              ),
-            ] else ...[
-              const SizedBox(height: 10),
+      child: InkWell(
+        onTap: route == null
+            ? null
+            : () {
+                setState(() => _selectedRouteId = route.id);
+                widget.onRouteSelected?.call(route);
+              },
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border(left: BorderSide(color: color, width: 4)),
+          ),
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
-                    child: Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: hw.cardSurface,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: hw.cardBorder),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            s.isVi ? 'MỨC CHỊU NHIỆT' : 'HEAT EXPOSURE',
-                            style: TextStyle(
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w700,
-                              color: hw.muted,
-                            ),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: color.withValues(alpha: 0.15),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          label,
+                          style: TextStyle(
+                            color: color,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 11,
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            s.isVi
-                                ? 'Nóng bức ${s.routeRiskLabel(route.heatRisk)} · Đỉnh ${measurement(route.peakHeat)}'
-                                : 'Heat ${s.routeRiskLabel(route.heatRisk)} · Peak ${measurement(route.peakHeat)}',
-                            style: TextStyle(
-                              color: routeRiskColor(route.heatRisk),
-                              fontWeight: FontWeight.w700,
-                              fontSize: 11.5,
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: hw.cardSurface,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: hw.cardBorder),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            s.isVi ? 'KHẢ NĂNG MƯA' : 'RAIN RISK',
-                            style: TextStyle(
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w700,
-                              color: hw.muted,
-                            ),
+                  if (route != null) ...[
+                    const SizedBox(width: 8),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          _duration(route.durationSeconds, s),
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: color,
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            s.isVi
-                                ? 'Xác suất mưa cao nhất ${_percentage(route.peakRain)} · Open-Meteo'
-                                : 'Peak rain ${_percentage(route.peakRain)} · Open-Meteo',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: hw.ink,
-                            ),
+                        ),
+                        Text(
+                          '${route.distanceKm.toStringAsFixed(1)} km',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: hw.muted,
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                  ),
+                  ],
                 ],
               ),
-              const SizedBox(height: 10),
-              _coverageBar(route, hw),
-              const SizedBox(height: 6),
-              Text(
-                s.isVi
-                    ? 'Theo thời gian tuyến: trạm đo ${_percentage(route.heatSources[RouteHeatSource.esp32], digits: 1)} · '
-                          'LSTM ${_percentage(route.heatSources[RouteHeatSource.lstm], digits: 1)} · '
-                          'Open-Meteo ${_percentage(route.heatSources[RouteHeatSource.openMeteo], digits: 1)}'
-                    : 'Route share: station ${_percentage(route.heatSources[RouteHeatSource.esp32], digits: 1)} · '
-                          'LSTM ${_percentage(route.heatSources[RouteHeatSource.lstm], digits: 1)} · '
-                          'Open-Meteo ${_percentage(route.heatSources[RouteHeatSource.openMeteo], digits: 1)}',
-                style: TextStyle(fontSize: 11, color: hw.muted),
-              ),
-              if (!route.heatComplete || !route.weatherComplete)
-                Padding(
-                  padding: const EdgeInsets.only(top: 3),
-                  child: Text(
-                    s.isVi
-                        ? 'Bao phủ: nóng bức ${_percentage(route.heatCoverage, digits: 1)} · mưa ${_percentage(route.rainCoverage, digits: 1)}'
-                        : 'Coverage: heat ${_percentage(route.heatCoverage, digits: 1)} · rain ${_percentage(route.rainCoverage, digits: 1)}',
-                    style: TextStyle(fontSize: 11, color: hw.muted),
+              if (route == null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  s.routeUnavailable,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: hw.muted,
                   ),
                 ),
-              if (_plan!.reasons[role] case final reason?)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    reason,
-                    style: TextStyle(fontSize: 12, color: hw.ink),
+                // Nói rõ vì sao chưa xếp hạng và bao nhiêu phần tuyến có dữ liệu.
+                const SizedBox(height: 4),
+                Text(
+                  s.routeUnrankedReason(
+                    _plan!.routes
+                        .map((r) => r.heatCoverage ?? 0)
+                        .reduce(math.min),
                   ),
+                  key: const ValueKey('route-unranked-reason'),
+                  style: TextStyle(fontSize: 12, color: hw.muted),
                 ),
-              if (role != 'recommended' && route.id == _plan!.recommendedId)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    s.sameAsRecommended,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: hw.blue,
+              ] else ...[
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: hw.cardSurface,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: hw.cardBorder),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              s.isVi ? 'MỨC CHỊU NHIỆT' : 'HEAT EXPOSURE',
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w700,
+                                color: hw.muted,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              s.isVi
+                                  ? 'Nóng bức ${s.routeRiskLabel(route.heatRisk)} · Đỉnh ${measurement(route.peakHeat)}'
+                                  : 'Heat ${s.routeRiskLabel(route.heatRisk)} · Peak ${measurement(route.peakHeat)}',
+                              style: TextStyle(
+                                color: routeRiskColor(route.heatRisk),
+                                fontWeight: FontWeight.w700,
+                                fontSize: 11.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: hw.cardSurface,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: hw.cardBorder),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // Cảm biến mưa của trạm THẬT gần tuyến: chỉ thông
+                            // báo, không dự báo, không dùng để xếp hạng.
+                            Text(
+                              s.isVi
+                                  ? 'MƯA TẠI TRẠM GẦN TUYẾN'
+                                  : 'RAIN AT NEARBY STATIONS',
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w700,
+                                color: hw.muted,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              route.rainNotes.isNotEmpty
+                                  ? (s.isVi
+                                        ? route.rainNotes.join(' ')
+                                        : s.rainNoticeTitle)
+                                  : (s.isVi
+                                        ? 'Chưa có trạm thật gần tuyến báo mưa'
+                                        : 'No real station near the route reports rain'),
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: route.rainNotes.isNotEmpty
+                                    ? hw.blue
+                                    : hw.ink,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                _coverageBar(route, hw),
+                const SizedBox(height: 6),
+                Text(
+                  s.isVi
+                      ? 'Theo thời gian tuyến: trạm thật ${_percentage(route.heatSources[RouteHeatSource.esp32], digits: 1)} · '
+                            'LSTM ${_percentage(route.heatSources[RouteHeatSource.lstm], digits: 1)}'
+                            '${(route.heatSources[RouteHeatSource.simulated] ?? 0) > 0 ? ' · trạm mô phỏng ${_percentage(route.heatSources[RouteHeatSource.simulated], digits: 1)}' : ''}'
+                      : 'Route share: real station ${_percentage(route.heatSources[RouteHeatSource.esp32], digits: 1)} · '
+                            'LSTM ${_percentage(route.heatSources[RouteHeatSource.lstm], digits: 1)}'
+                            '${(route.heatSources[RouteHeatSource.simulated] ?? 0) > 0 ? ' · simulated ${_percentage(route.heatSources[RouteHeatSource.simulated], digits: 1)}' : ''}',
+                  style: TextStyle(fontSize: 11, color: hw.muted),
+                ),
+                if (!route.heatComplete)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Text(
+                      s.routeUnrankedReason(route.heatCoverage),
+                      style: TextStyle(fontSize: 11, color: hw.muted),
                     ),
                   ),
+                if (_plan!.reasons[role] case final reason?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      reason,
+                      style: TextStyle(fontSize: 12, color: hw.ink),
+                    ),
+                  ),
+                if (role != 'recommended' && route.id == _plan!.recommendedId)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      s.sameAsRecommended,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: hw.blue,
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 6),
+                TextButton.icon(
+                  onPressed: () {
+                    setState(() => _selectedRouteId = route.id);
+                    widget.onRouteSelected?.call(route);
+                  },
+                  icon: Icon(
+                    isSelected ? Icons.check_circle : Icons.map_outlined,
+                    size: 18,
+                  ),
+                  label: Text(isSelected ? s.viewingOnMap : s.viewOnMap),
                 ),
-              const SizedBox(height: 6),
-              TextButton.icon(
-                onPressed: () {
-                  setState(() => _selectedRouteId = route.id);
-                  widget.onRouteSelected?.call(route);
-                },
-                icon: Icon(
-                  isSelected ? Icons.check_circle : Icons.map_outlined,
-                  size: 18,
-                ),
-                label: Text(isSelected ? s.viewingOnMap : s.viewOnMap),
-              ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -918,11 +975,7 @@ class RainRoutePanelState extends State<RainRoutePanel> {
       0.0,
       100.0,
     );
-    final om = (route.heatSources[RouteHeatSource.openMeteo] ?? 0).clamp(
-      0.0,
-      100.0,
-    );
-    final total = esp + lstm + om;
+    final total = esp + lstm;
     if (total <= 0) return const SizedBox.shrink();
     return ClipRRect(
       borderRadius: BorderRadius.circular(999),
@@ -940,11 +993,6 @@ class RainRoutePanelState extends State<RainRoutePanel> {
                 flex: (lstm * 10).round().clamp(1, 1000),
                 child: Container(color: const Color(0xFF6366F1)),
               ),
-            if (om > 0)
-              Expanded(
-                flex: (om * 10).round().clamp(1, 1000),
-                child: Container(color: const Color(0xFF38BDF8)),
-              ),
           ],
         ),
       ),
@@ -952,7 +1000,7 @@ class RainRoutePanelState extends State<RainRoutePanel> {
   }
 
   String _duration(double seconds, AppStrings s) {
-    final minutes = (seconds / 60).ceil();
+    final minutes = (seconds / 60).round().clamp(1, 100000);
     if (s.isVi) {
       return minutes < 60
           ? '$minutes phút'
@@ -1028,7 +1076,6 @@ class RainRoutePanelState extends State<RainRoutePanel> {
           subtitle: Text(
             [
               '${s.isVi ? 'Nóng bức' : 'Heat'} ${measurement(segment.heatIndex)} · ${s.routeHeatSourceLabel(segment.source)}',
-              '${s.isVi ? 'Mưa' : 'Rain'} ${_percentage(segment.probability)} · Open-Meteo',
               if (segment.stationName != null)
                 '${segment.stationName} · ${s.isVi ? 'Cách điểm đánh giá' : 'Distance'} ${measurement(segment.stationDistanceKm, 'km')}',
               if (segment.measuredAt != null)
@@ -1064,4 +1111,406 @@ String departureLimitLabel(DateTime now) {
   final limit = now.add(maxDepartureAhead);
   return '${limit.hour.toString().padLeft(2, '0')}:'
       '${limit.minute.toString().padLeft(2, '0')}';
+}
+
+/// Đồng hồ chọn giờ khởi hành theo thời gian thực: chỉ các giờ/phút nằm trong
+/// cửa sổ dự báo 5 giờ tới mới sáng lên và bấm được; ngoài 5 giờ sẽ tối/mờ.
+class _ForecastTimePickerDialog extends StatefulWidget {
+  const _ForecastTimePickerDialog({required this.initial});
+
+  final TimeOfDay initial;
+
+  @override
+  State<_ForecastTimePickerDialog> createState() =>
+      _ForecastTimePickerDialogState();
+}
+
+class _ForecastTimePickerDialogState extends State<_ForecastTimePickerDialog> {
+  late DateTime _now = DateTime.now();
+  late Timer _ticker;
+  late int _hour24 = widget.initial.hour;
+  late int _minute = widget.initial.minute;
+  bool _pickingMinute = false;
+  bool _userTouched = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _clampToWindow();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() {
+        _now = DateTime.now();
+        if (!_userTouched) {
+          _hour24 = _now.hour;
+          _minute = _now.minute;
+        } else {
+          _clampToWindow();
+        }
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _ticker.cancel();
+    super.dispose();
+  }
+
+  bool get _isPm => _hour24 >= 12;
+
+  void _clampToWindow() {
+    final picked = departureFromClock(
+      TimeOfDay(hour: _hour24, minute: _minute),
+      _now,
+    );
+    if (picked == null) {
+      _hour24 = _now.hour;
+      _minute = _now.minute;
+    }
+  }
+
+  /// Giờ (0..23) có ít nhất một phút nằm trong [now, now + 5h] không.
+  bool _hourHasForecast(int hour24) {
+    final end = _now.add(maxDepartureAhead);
+    for (var m = 0; m < 60; m += 5) {
+      final t = departureFromClock(TimeOfDay(hour: hour24, minute: m), _now);
+      if (t != null && !t.isAfter(end)) return true;
+    }
+    return false;
+  }
+
+  /// Phút (0..55) của [_hour24] có nằm trong [now, now + 5h] không.
+  bool _minuteHasForecast(int minute) =>
+      departureFromClock(TimeOfDay(hour: _hour24, minute: minute), _now) !=
+      null;
+
+  int _to24Hour(int hour12, bool pm) {
+    final h = hour12 % 12;
+    return pm ? h + 12 : h;
+  }
+
+  /// Tìm giờ 24h (SA hoặc CH) tương ứng với số [hour12] trên mặt đồng hồ nằm
+  /// trong cửa sổ dự báo 5 giờ tới, hoặc null nếu ngoài 5 giờ.
+  int? _matchingHour24(int hour12) {
+    final am = _to24Hour(hour12, false);
+    if (_hourHasForecast(am)) return am;
+    final pm = _to24Hour(hour12, true);
+    if (_hourHasForecast(pm)) return pm;
+    return null;
+  }
+
+  void _selectHour12(int hour12) {
+    final candidate = _matchingHour24(hour12);
+    if (candidate == null) return;
+    setState(() {
+      _userTouched = true;
+      _hour24 = candidate;
+      if (!_minuteHasForecast(_minute)) {
+        for (var m = 0; m < 60; m += 5) {
+          if (_minuteHasForecast(m)) {
+            _minute = m;
+            break;
+          }
+        }
+      }
+      _pickingMinute = true;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hw = HeatWatchColors.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final limit = _now.add(maxDepartureAhead);
+    final nowLabel =
+        '${_now.hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')}';
+    final limitLabel =
+        '${limit.hour.toString().padLeft(2, '0')}:${limit.minute.toString().padLeft(2, '0')}';
+
+    final displayHour12 = _hour24 % 12 == 0 ? 12 : _hour24 % 12;
+    final selectedDialValue = _pickingMinute ? _minute : displayHour12;
+    final selectedAngle = _pickingMinute
+        ? (_minute / 60.0) * 2 * math.pi - math.pi / 2
+        : ((displayHour12 % 12) / 12.0) * 2 * math.pi - math.pi / 2;
+
+    final dialBg = isDark ? const Color(0xFF2B2E35) : const Color(0xFFE9EEF5);
+    final enabledText = isDark ? Colors.white : const Color(0xFF111827);
+    final disabledText = isDark ? Colors.white24 : Colors.black26;
+
+    return AlertDialog(
+      titlePadding: const EdgeInsets.fromLTRB(20, 18, 20, 6),
+      contentPadding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Chọn giờ khởi hành (5 giờ tới)',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Hiện tại $nowLabel · Có dự báo: $nowLabel – $limitLabel',
+            style: TextStyle(fontSize: 12.5, color: hw.turquoise),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 280,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                _TimeBox(
+                  value: displayHour12.toString().padLeft(2, '0'),
+                  active: !_pickingMinute,
+                  accent: hw.blue,
+                  onTap: () => setState(() => _pickingMinute = false),
+                ),
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 6),
+                  child: Text(
+                    ':',
+                    style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                _TimeBox(
+                  value: _minute.toString().padLeft(2, '0'),
+                  active: _pickingMinute,
+                  accent: hw.blue,
+                  onTap: () => setState(() => _pickingMinute = true),
+                ),
+                const SizedBox(width: 10),
+                Column(
+                  children: [
+                    _PeriodChip(
+                      label: 'SA',
+                      selected: !_isPm,
+                      enabled: !_isPm,
+                      accent: hw.blue,
+                    ),
+                    const SizedBox(height: 4),
+                    _PeriodChip(
+                      label: 'CH',
+                      selected: _isPm,
+                      enabled: _isPm,
+                      accent: hw.blue,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            SizedBox(
+              width: 244,
+              height: 244,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Container(
+                    width: 244,
+                    height: 244,
+                    decoration: BoxDecoration(
+                      color: dialBg,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  CustomPaint(
+                    size: const Size(244, 244),
+                    painter: _DialHandPainter(
+                      angle: selectedAngle,
+                      color: hw.blue,
+                    ),
+                  ),
+                  for (var i = 0; i < 12; i++)
+                    Builder(
+                      builder: (context) {
+                        final number = _pickingMinute
+                            ? i * 5
+                            : (i == 0 ? 12 : i);
+                        final angle = (i / 12.0) * 2 * math.pi - math.pi / 2;
+                        const radius = 92.0;
+                        final dx = math.cos(angle) * radius;
+                        final dy = math.sin(angle) * radius;
+                        final enabled = _pickingMinute
+                            ? _minuteHasForecast(number)
+                            : _matchingHour24(number) != null;
+                        final isSelected = number == selectedDialValue;
+                        return Transform.translate(
+                          offset: Offset(dx, dy),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(20),
+                            onTap: enabled
+                                ? () {
+                                    if (_pickingMinute) {
+                                      setState(() {
+                                        _userTouched = true;
+                                        _minute = number;
+                                      });
+                                    } else {
+                                      _selectHour12(number);
+                                    }
+                                  }
+                                : null,
+                            child: Container(
+                              width: 38,
+                              height: 38,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: isSelected
+                                    ? hw.blue
+                                    : Colors.transparent,
+                                shape: BoxShape.circle,
+                              ),
+                              child: Text(
+                                _pickingMinute
+                                    ? number.toString().padLeft(2, '0')
+                                    : '$number',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: enabled
+                                      ? FontWeight.w700
+                                      : FontWeight.w400,
+                                  color: isSelected
+                                      ? Colors.white
+                                      : (enabled ? enabledText : disabledText),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Giờ sáng là giờ có dự báo; giờ mờ là ngoài 5 giờ tới.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 11.5, color: hw.muted),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Hủy'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(
+            context,
+          ).pop(TimeOfDay(hour: _hour24, minute: _minute)),
+          child: const Text('Chọn'),
+        ),
+      ],
+    );
+  }
+}
+
+class _TimeBox extends StatelessWidget {
+  const _TimeBox({
+    required this.value,
+    required this.active,
+    required this.accent,
+    required this.onTap,
+  });
+
+  final String value;
+  final bool active;
+  final Color accent;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: active ? accent.withValues(alpha: 0.2) : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: active ? accent : Colors.white24),
+        ),
+        child: Text(
+          value,
+          style: TextStyle(
+            fontSize: 28,
+            fontWeight: FontWeight.w700,
+            color: active ? accent : null,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PeriodChip extends StatelessWidget {
+  const _PeriodChip({
+    required this.label,
+    required this.selected,
+    required this.enabled,
+    required this.accent,
+  });
+
+  final String label;
+  final bool selected;
+  final bool enabled;
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: selected ? accent : Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: selected
+              ? accent
+              : (enabled ? Colors.white24 : Colors.white10),
+        ),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+          color: selected
+              ? Colors.white
+              : (enabled ? Colors.white70 : Colors.white24),
+        ),
+      ),
+    );
+  }
+}
+
+class _DialHandPainter extends CustomPainter {
+  _DialHandPainter({required this.angle, required this.color});
+
+  final double angle;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final target = Offset(
+      center.dx + math.cos(angle) * 92,
+      center.dy + math.sin(angle) * 92,
+    );
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 2.5
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(center, target, paint);
+    canvas.drawCircle(center, 4, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(covariant _DialHandPainter oldDelegate) =>
+      oldDelegate.angle != angle || oldDelegate.color != color;
 }

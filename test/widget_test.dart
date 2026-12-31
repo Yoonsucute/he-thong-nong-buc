@@ -45,27 +45,19 @@ http.Response respond(Object body, [int status = 200]) => http.Response(
 );
 
 Map<String, Object?> mockWeather() => {
-  'source': 'Open-Meteo',
+  // Đúng dạng /api/weather hiện tại: số đo của trạm, không có dự báo mưa.
+  'source': 'ESP32',
+  'simulated': false,
+  'station_id': 'ESP32_01',
   'current': {
     'time': '2026-11-21T14:30+07:00',
     'temperature': 29,
     'humidity': 71,
-    'rain_probability': 42,
-    'rain_until': '2026-11-21T15:00+07:00',
+    'rain_detected': false,
     'icon': 'partly-cloudy',
     'description': 'Mây rải rác',
   },
-  'hourly': [
-    for (var i = 0; i < 12; i++)
-      {
-        'time': DateTime(2026, 11, 21, 15 + i).toIso8601String(),
-        'temperature': 28.5 - i * .3,
-        'humidity': 75 + i,
-        'rain_probability': 42 + i,
-        'icon': i < 4 ? 'rain' : 'cloudy',
-        'description': i < 4 ? 'Mưa rào' : 'Nhiều mây',
-      },
-  ],
+  'hourly': <Object?>[],
 };
 
 Map<String, Object?> mockForecast(String? deviceId) => {
@@ -82,6 +74,7 @@ Map<String, Object?> mockForecast(String? deviceId) => {
 ApiService fixtureApi({
   List<Map<String, Object?>>? devices,
   List<Uri>? requests,
+  List<Map<String, Object?>>? alerts,
 }) => ApiService(
   baseUrl: 'http://iot.test',
   client: MockClient((request) async {
@@ -90,7 +83,7 @@ ApiService fixtureApi({
       case '/api/devices':
         return respond(devices ?? [station('ESP32_01', 'Trạm Bình Dương')]);
       case '/api/alerts':
-        return respond([]);
+        return respond(alerts ?? []);
       case '/api/weather':
         return respond(mockWeather());
       case '/api/sensor/history':

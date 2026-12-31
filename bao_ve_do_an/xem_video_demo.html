@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HeatWatch · Xem Video Demo Báo Cáo</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0b1120;
+      color: #f8fafc;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      gap: 14px;
+    }
+    .header {
+      width: 100%;
+      max-width: 1280px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .title {
+      font-size: 20px;
+      font-weight: 700;
+      color: #38bdf8;
+    }
+    .meta {
+      font-size: 13px;
+      color: #94a3b8;
+    }
+    .player-wrap {
+      width: 100%;
+      max-width: 1280px;
+      background: #020617;
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+    }
+    video {
+      width: 100%;
+      display: block;
+      max-height: 80vh;
+      background: #000;
+    }
+    .hint {
+      font-size: 13px;
+      color: #94a3b8;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <div class="title">HeatWatch · Video Demo Báo Cáo Bảo Vệ Đồ Án</div>
+      <div class="meta">1080p Full HD · 1:50 · Đủ Web + Trang quản trị /admin + App Flutter · Giọng đọc tiếng Việt (HoaiMy) + Phụ đề</div>
+    </div>
+  </div>
+  <div class="player-wrap">
+    <video id="demo-video" controls autoplay playsinline preload="auto">
+      <source src="/HeatWatch_Demo_Bao_Ve.mp4?v=full10" type="video/mp4" />
+      Trình duyệt không hỗ trợ phát video MP4.
+    </video>
+  </div>
+  <div class="hint">Mẹo: Nếu trình duyệt tự tắt tiếng khi tự động phát, bấm vào biểu tượng loa trên thanh điều khiển để bật âm thanh.</div>
+</body>
+</html>

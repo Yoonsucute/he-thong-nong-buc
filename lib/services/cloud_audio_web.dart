@@ -38,7 +38,7 @@ Future<bool> playAudioUrl(String url, {required Duration timeout}) async {
 }
 
 /// Ngừng đọc ngay (người dùng bấm mic, gõ chữ hoặc tắt trợ lý).
-void stopAudio() {
+Future<void> stopAudio() async {
   _audio?.pause();
   _audio = null;
   // Bị ngắt lời vẫn coi như đã đọc xong: không đọc lại bằng giọng khác.

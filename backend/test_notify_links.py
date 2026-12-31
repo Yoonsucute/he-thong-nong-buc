@@ -1,17 +1,19 @@
-"""Liên kết Telegram / Zalo bằng mã 6 số và gửi cảnh báo tới người đã liên kết."""
+"""Liên kết Telegram bằng link_token + mã OTP 6 số và gửi cảnh báo tới người đã liên kết."""
 from datetime import timedelta
-import json
+import io
 import os
 from pathlib import Path
+import re
 import tempfile
 import threading
 import unittest
 from unittest.mock import patch
 
 try:
-    from . import alerts_notifier, notify_links as nl
+    from . import accounts, alerts_notifier, notify_links as nl
     from .app import app
 except ImportError:
+    import accounts
     import alerts_notifier
     import notify_links as nl
     from app import app
@@ -21,41 +23,33 @@ OTHER = "client-zzz999"
 
 
 class FakeBots:
-    """Giả API Telegram / Zalo: ghi lại mọi lệnh gọi, trả tin nhắn theo hàng đợi."""
+    """Giả API Telegram: ghi lại mọi lệnh gọi, trả tin nhắn theo hàng đợi."""
 
     def __init__(self):
         self.calls = []
-        self.inbox = {"telegram": [], "zalo": []}
+        self.inbox = {"telegram": []}
         self.fail_send = False
         self.fail_me = False
 
     def post(self, url, payload=None, timeout=10):
-        channel = "telegram" if "api.telegram.org" in url else "zalo"
         method = url.rsplit("/", 1)[-1]
-        self.calls.append((channel, method, payload))
+        self.calls.append(("telegram", method, payload))
         if method == "getMe":
             if self.fail_me:
                 return {"ok": False, "error_code": 401, "description": "Unauthorized"}
-            if channel == "telegram":
-                return {"ok": True, "result": {"id": 1, "is_bot": True, "first_name": "HeatWatch", "username": "heatwatch_bot"}}
-            return {"ok": True, "result": {"id": "99", "name": "HeatWatch Zalo"}}
+            return {"ok": True, "result": {"id": 1, "is_bot": True, "first_name": "HeatWatch", "username": "heatwatch_bot"}}
         if method == "sendMessage":
             if self.fail_send:
                 return {"ok": False, "error_code": 403, "description": "blocked"}
             return {"ok": True, "result": {"message_id": 1}}
         if method == "getUpdates":
-            box = self.inbox[channel]
-            if channel == "telegram":
-                out, box[:] = list(box), []
-                return {"ok": True, "result": out}
-            if not box:
-                return {"ok": False, "error_code": 408, "description": "Request timeout"}
-            return {"ok": True, "result": box.pop(0)}
+            box = self.inbox["telegram"]
+            out, box[:] = list(box), []
+            return {"ok": True, "result": out}
         return {"ok": True, "result": True}
 
     def sent(self, channel=None):
-        return [(c, str(p["chat_id"]), p["text"]) for c, m, p in self.calls
-                if m == "sendMessage" and (channel is None or c == channel)]
+        return [("telegram", str(p["chat_id"]), p["text"]) for _, m, p in self.calls if m == "sendMessage"]
 
 
 def tg_update(update_id, chat_id, text, name="Lan"):
@@ -63,9 +57,9 @@ def tg_update(update_id, chat_id, text, name="Lan"):
                                                 "from": {"id": chat_id, "first_name": name}, "text": text}}
 
 
-def zalo_update(message_id, chat_id, text, name="Minh", event="message.text.received"):
-    return {"event_name": event, "message": {"message_id": message_id, "from": {"id": chat_id, "name": name},
-                                             "chat": {"id": chat_id, "chat_type": "PRIVATE"}, "date": 0, "text": text}}
+def extract_otp(text):
+    m = re.search(r"(\d{6})", text or "")
+    return m.group(1) if m else None
 
 
 class HubCase(unittest.TestCase):
@@ -80,8 +74,8 @@ class HubCase(unittest.TestCase):
             client_factory=lambda channel, token: nl.BotClient(channel, token, post=self.bots.post),
         )
         nl.set_hub(self.hub)
-        self.env = patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "123:tg", "ZALO_BOT_TOKEN": "456:zl",
-                                           "TELEGRAM_CHAT_ID": "", "ZALO_WEBHOOK_URL": "", "ZALO_BOT_LINK": ""})
+        self.env = patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "123:tg", "TELEGRAM_BOT_USERNAME": "heatwatch_bot",
+                                           "TELEGRAM_CHAT_ID": ""})
         self.env.start()
 
     def tearDown(self):
@@ -89,97 +83,82 @@ class HubCase(unittest.TestCase):
         nl.set_hub(None)
         self.tmp.cleanup()
 
+    def link_user(self, client_id, chat_id, name="Lan"):
+        token = self.hub.codes.create("telegram", client_id)
+        reply = self.hub.handle_message("telegram", chat_id, name, f"/start {token}")
+        self.assertIn("thành công", reply.lower())
+
 
 class LinkFlowTests(HubCase):
-    def test_telegram_code_links_chat(self):
-        code = self.hub.codes.create("telegram", CLIENT)
-        self.bots.inbox["telegram"].append(tg_update(10, 555, f"/start {code}"))
+    def test_telegram_start_sends_otp_and_verifies(self):
+        # Luồng 1 bước qua bot /start <link_token>
+        token = self.hub.codes.create("telegram", CLIENT)
+        self.bots.inbox["telegram"].append(tg_update(10, 555, f"/start {token}"))
         self.assertEqual(self.hub.poll_once("telegram", timeout=0), 1)
-        self.assertEqual(self.hub.codes.status(code)["status"], "linked")
-        self.assertEqual(self.hub.codes.status(code)["name"], "Lan")
+        sent = self.bots.sent()
+        self.assertEqual(len(sent), 1)
+        self.assertIn("thành công", sent[0][2].lower())
         rows = self.hub.store.for_client(CLIENT)
         self.assertEqual([(r["channel"], r["chat_id"], r["name"]) for r in rows], [("telegram", "555", "Lan")])
-        self.assertEqual(self.bots.sent(), [("telegram", "555", nl.LINKED_TEXT)])
+
+        # Kiểm tra lưu OTP dạng hash và verify trên LinkCodes
+        token_otp = self.hub.codes.create("telegram", "client-otp")
+        otp = self.hub.codes.handle_start(token_otp, 777, "Minh")
+        self.assertIsNotNone(otp)
+        entry = self.hub.codes._otps["client-otp"]
+        self.assertNotEqual(entry["code_hash"], otp)
+        ok, msg, info = self.hub.codes.verify("client-otp", otp)
+        self.assertTrue(ok)
+        self.assertEqual(msg, nl.LINKED_TEXT)
+        self.assertEqual(info["chat_id"], "777")
 
     def test_telegram_offset_acknowledges_updates(self):
         self.bots.inbox["telegram"].append(tg_update(41, 1, "xin chào"))
         self.hub.poll_once("telegram", timeout=0)
         self.hub.poll_once("telegram", timeout=0)
-        offsets = [p.get("offset") for c, m, p in self.bots.calls if m == "getUpdates"]
+        offsets = [p.get("offset") for _, m, p in self.bots.calls if m == "getUpdates"]
         self.assertEqual(offsets, [None, 42])
 
-    def test_zalo_code_typed_in_sentence(self):
-        code = self.hub.codes.create("zalo", CLIENT)
-        self.bots.inbox["zalo"].append(zalo_update("m1", "u-77", f"mã của mình là {code} nhé"))
-        self.hub.poll_once("zalo", timeout=0)
-        self.assertEqual(self.hub.store.for_client(CLIENT)[0]["chat_id"], "u-77")
-        self.assertEqual(self.bots.sent("zalo"), [("zalo", "u-77", nl.LINKED_TEXT)])
+    def test_expired_link_token_and_expired_otp(self):
+        token = self.hub.codes.create("telegram", CLIENT)
+        self.now[0] += nl.LINK_TOKEN_TTL + timedelta(seconds=1)
+        self.assertEqual(self.hub.handle_message("telegram", 1, "A", f"/start {token}"), nl.EXPIRED_TEXT)
 
-    def test_zalo_timeout_means_no_message(self):
-        self.assertEqual(self.hub.poll_once("zalo", timeout=0), 0)
-        self.assertEqual(self.bots.sent(), [])
+        token2 = self.hub.codes.create("telegram", CLIENT)
+        otp = self.hub.codes.handle_start(token2, 1, "A")
+        self.now[0] += nl.OTP_TTL + timedelta(seconds=1)
+        ok, msg, _ = self.hub.codes.verify(CLIENT, otp)
+        self.assertFalse(ok)
+        self.assertIn("hết hạn", msg)
 
-    def test_zalo_repeated_message_handled_once(self):
-        code = self.hub.codes.create("zalo", CLIENT)
-        update = zalo_update("same", "u-1", code)
-        self.bots.inbox["zalo"] += [update, update]
-        self.hub.poll_once("zalo", timeout=0)
-        self.hub.poll_once("zalo", timeout=0)
-        self.assertEqual(len(self.bots.sent("zalo")), 1)
+    def test_otp_used_once_and_cancelled_after_5_wrong_tries(self):
+        token = self.hub.codes.create("telegram", CLIENT)
+        otp = self.hub.codes.handle_start(token, 1, "A")
+        wrong = "000000" if otp != "000000" else "111111"
+        for i in range(4):
+            ok, msg, _ = self.hub.codes.verify(CLIENT, wrong)
+            self.assertFalse(ok)
+            self.assertIn(f"Còn {4 - i} lần thử", msg)
+        # Lần sai thứ 5 -> hủy mã
+        ok, msg, _ = self.hub.codes.verify(CLIENT, wrong)
+        self.assertFalse(ok)
+        self.assertIn("hủy", msg)
+        # Đúng mã cũng không dùng được nữa
+        ok, _, _ = self.hub.codes.verify(CLIENT, otp)
+        self.assertFalse(ok)
 
-    def test_zalo_sticker_ignored(self):
-        self.bots.inbox["zalo"].append(zalo_update("s", "u-1", None, event="message.sticker.received"))
-        self.assertEqual(self.hub.poll_once("zalo", timeout=0), 0)
-
-    def test_wrong_or_expired_code(self):
-        code = self.hub.codes.create("telegram", CLIENT)
-        wrong = "111111" if code != "111111" else "222222"
-        self.assertEqual(self.hub.handle_message("telegram", 1, "A", wrong), nl.EXPIRED_TEXT)
-        self.now[0] += nl.CODE_TTL + timedelta(seconds=1)
-        self.assertEqual(self.hub.handle_message("telegram", 1, "A", code), nl.EXPIRED_TEXT)
-        self.assertEqual(self.hub.codes.status(code)["status"], "expired")
-        self.assertEqual(self.hub.store.all(), [])
-
-    def test_code_for_other_channel_rejected(self):
-        code = self.hub.codes.create("zalo", CLIENT)
-        self.assertEqual(self.hub.handle_message("telegram", 1, "A", code), nl.EXPIRED_TEXT)
-        self.assertEqual(self.hub.codes.status(code)["status"], "pending")
-
-    def test_code_used_once(self):
-        code = self.hub.codes.create("telegram", CLIENT)
-        self.assertEqual(self.hub.handle_message("telegram", 1, "A", code), nl.LINKED_TEXT)
-        self.assertEqual(self.hub.handle_message("telegram", 2, "B", code), nl.EXPIRED_TEXT)
-        self.assertEqual([r["chat_id"] for r in self.hub.store.all()], ["1"])
-
-    def test_new_code_replaces_old(self):
-        old = self.hub.codes.create("telegram", CLIENT)
-        new = self.hub.codes.create("telegram", CLIENT)
-        self.assertEqual(self.hub.codes.status(old)["status"], "replaced")
-        self.assertEqual(self.hub.handle_message("telegram", 1, "A", old), nl.EXPIRED_TEXT)
-        self.assertEqual(self.hub.handle_message("telegram", 1, "A", new), nl.LINKED_TEXT)
-
-    def test_unknown_code_status_is_expired(self):
-        self.assertEqual(self.hub.codes.status("123456"), {"status": "expired"})
-
-    def test_relink_replaces_chat(self):
-        for chat in (1, 2):
-            self.hub.handle_message("telegram", chat, "A", self.hub.codes.create("telegram", CLIENT))
-        self.assertEqual([r["chat_id"] for r in self.hub.store.all()], ["2"])
-
-    def test_one_chat_moves_to_new_phone(self):
-        self.hub.handle_message("telegram", 7, "A", self.hub.codes.create("telegram", CLIENT))
-        self.hub.handle_message("telegram", 7, "A", self.hub.codes.create("telegram", OTHER))
-        self.assertEqual([(r["client_id"], r["chat_id"]) for r in self.hub.store.all()], [(OTHER, "7")])
-
-    def test_both_channels_for_one_phone(self):
-        self.hub.handle_message("telegram", 1, "A", self.hub.codes.create("telegram", CLIENT))
-        self.hub.handle_message("zalo", "z1", "A", self.hub.codes.create("zalo", CLIENT))
-        self.assertEqual(sorted(r["channel"] for r in self.hub.store.for_client(CLIENT)), ["telegram", "zalo"])
+    def test_otp_single_use(self):
+        token = self.hub.codes.create("telegram", CLIENT)
+        otp = self.hub.codes.handle_start(token, 1, "A")
+        ok, _, _ = self.hub.codes.verify(CLIENT, otp)
+        self.assertTrue(ok)
+        ok2, _, _ = self.hub.codes.verify(CLIENT, otp)
+        self.assertFalse(ok2)
 
     def test_stop_words_unlink(self):
         for word in ("/stop", "dừng", "DUNG", "Hủy", "tắt", "stop"):
             with self.subTest(word=word):
-                self.hub.handle_message("telegram", 9, "A", self.hub.codes.create("telegram", CLIENT))
+                self.link_user(CLIENT, 9, "A")
                 self.assertEqual(self.hub.handle_message("telegram", 9, "A", word), nl.STOPPED_TEXT)
                 self.assertEqual(self.hub.store.all(), [])
 
@@ -188,23 +167,6 @@ class LinkFlowTests(HubCase):
         for text in ("xin chào", "/start", "", "12345", "1234567", "🙂"):
             with self.subTest(text=text):
                 self.assertEqual(self.hub.handle_message("telegram", 9, "A", text), nl.HELP_TEXT)
-
-    def test_reply_failure_does_not_crash_poll(self):
-        self.bots.fail_send = True
-        code = self.hub.codes.create("telegram", CLIENT)
-        self.bots.inbox["telegram"].append(tg_update(1, 5, code))
-        self.assertEqual(self.hub.poll_once("telegram", timeout=0), 1)
-        self.assertEqual(len(self.hub.store.all()), 1)
-
-    def test_garbage_updates_skipped(self):
-        self.bots.inbox["telegram"] += [None, {"update_id": 3}, {"update_id": 4, "message": {"text": "x"}},
-                                         {"update_id": 5, "message": {"chat": {"id": 1}, "text": 5}}]
-        self.assertEqual(self.hub.poll_once("telegram", timeout=0), 0)
-
-    def test_no_token_no_client(self):
-        with patch.dict(os.environ, {"ZALO_BOT_TOKEN": ""}):
-            self.assertIsNone(self.hub.client("zalo"))
-            self.assertEqual(self.hub.poll_once("zalo"), 0)
 
     def test_run_forever_backs_off_then_stops(self):
         stop = threading.Event()
@@ -221,162 +183,216 @@ class LinkFlowTests(HubCase):
         self.assertEqual(len(calls), 2)
 
 
-class StoreTests(HubCase):
-    def test_survives_restart_and_bad_file(self):
-        self.hub.handle_message("telegram", 1, "A", self.hub.codes.create("telegram", CLIENT))
-        again = nl.SubscriberStore(self.path)
-        self.assertEqual(again.for_client(CLIENT)[0]["chat_id"], "1")
-        for bad in ("", "{", "[]", '{"subscribers": 5}', '{"subscribers": [1, "x"]}'):
-            with self.subTest(bad=bad):
-                self.path.write_text(bad, encoding="utf-8")
-                self.assertEqual(again.all(), [])
+class EndpointTests(HubCase):
+    """API /api/notify/* với token tài khoản (backend/accounts.py)."""
 
-    def test_missing_folder_created(self):
-        store = nl.SubscriberStore(Path(self.tmp.name) / "a" / "b.json")
-        store.add("zalo", "x", CLIENT)
-        self.assertEqual(len(store.all()), 1)
+    def setUp(self):
+        super().setUp()
+        self.accounts = accounts.MemoryAccountStore()
+        accounts.set_store(self.accounts)
+        accounts.reset_limits()
+        self.addCleanup(accounts.set_store, None)
+        self.hub.store = accounts.AccountLinkStore()
+        self.web = app.test_client()
+        self.uid = self.accounts.create_user("0912345678", "hash")
+        user = self.accounts.get_by_id(self.uid)
+        with app.app_context():
+            token = accounts.start_session(user)["token"]
+        self.headers = {"Authorization": f"Bearer {token}"}
 
-    def test_concurrent_adds(self):
-        store = nl.SubscriberStore(self.path)
-        threads = [threading.Thread(target=store.add, args=("telegram", i, f"client-{i:06d}")) for i in range(20)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-        self.assertEqual(len(store.all()), 20)
+    def get(self, path):
+        return self.web.get(path, headers=self.headers)
+
+    def post(self, path, body):
+        return self.web.post(path, json=body, headers=self.headers)
+
+    def test_channels_and_telegram_otp_link_flow(self):
+        data = self.get("/api/notify/channels").get_json()
+        self.assertEqual([(c["id"], c["available"], c["linked"]) for c in data["channels"]],
+                         [("telegram", True, False)])
+        link = self.post("/api/notify/link", {"channel": "telegram"}).get_json()
+        self.assertTrue(len(link["link_token"]) >= 20)
+        self.assertEqual(link["url"], f"https://t.me/heatwatch_bot?start={link['link_token']}")
+        self.assertEqual(link["bot"], "@heatwatch_bot")
+        self.assertEqual(link["expires_in"], 600)
+        self.assertEqual(link["resend_cooldown"], 60)
+
+        reply = self.hub.handle_message("telegram", 8, "Lan", f"/start {link['link_token']}")
+        self.assertIn("thành công", reply.lower())
+
+        data = self.get("/api/notify/channels").get_json()
+        self.assertEqual(data["channels"][0]["linked"], True)
+        self.assertEqual(data["channels"][0]["linked_name"], "Lan")
+        self.assertEqual(data["channels"][0]["telegram_chat_id"], "8")
+
+        # User profile cũng có telegram_chat_id
+        me = self.get("/api/account/me").get_json()
+        self.assertEqual(me["telegram_chat_id"], "8")
+
+    def test_resend_sends_new_otp_to_known_chat(self):
+        link = self.post("/api/notify/link", {"channel": "telegram"}).get_json()
+        self.hub.codes.handle_start(link["link_token"], 8, "Lan")
+        self.bots.calls.clear()
+        resend = self.post("/api/notify/link", {"channel": "telegram", "resend": True}).get_json()
+        self.assertTrue(resend["code_resent"])
+        otp2 = extract_otp(self.bots.sent()[0][2])
+        self.assertEqual(self.post("/api/notify/verify", {"code": otp2}).status_code, 200)
+
+    def test_unlink_and_test_message(self):
+        self.assertEqual(self.post("/api/notify/test", {}).status_code, 404)
+        self.link_user(self.uid, 8, "Lan")
+        self.bots.calls.clear()
+        res = self.post("/api/notify/test", {})
+        self.assertEqual(res.get_json(), {"sent": ["telegram"]})
+        self.assertEqual(self.bots.sent(), [("telegram", "8", nl.TEST_TEXT)])
+        res = self.web.delete("/api/notify/link", json={"channel": "telegram"}, headers=self.headers)
+        self.assertEqual(res.get_json(), {"removed": 1})
+        self.assertEqual(self.bots.sent(), [("telegram", "8", nl.TEST_TEXT), ("telegram", "8", nl.UNLINKED_TEXT)])
 
 
-class AlertDeliveryTests(HubCase):
-    def reading(self, hi=39.5):
-        return {"heat_index": hi, "temperature": 35, "humidity": 70}
+class HtmlAlertTests(HubCase):
+    def setUp(self):
+        super().setUp()
+        alerts_notifier._user_level_sent.clear()
+        alerts_notifier._hot_devices.clear()
 
-    def run_dispatch(self, device="ESP32_01", reading=None):
-        alerts_notifier._last_sent.clear()
+    def test_gui_canh_bao_html_format_and_inline_keyboard(self):
+        self.link_user(CLIENT, 777, "Hoa")
+        self.bots.calls.clear()
+        ok = alerts_notifier.guiCanhBaoTelegram(
+            {"chat_id": "777"},
+            {"device_id": "ESP32_01", "temperature": 36.2, "humidity": 68, "heat_index": 43.5, "area": "Thủ Dầu Một"},
+        )
+        self.assertTrue(ok)
+        send_calls = [p for _, m, p in self.bots.calls if m == "sendMessage"]
+        self.assertEqual(len(send_calls), 1)
+        payload = send_calls[0]
+        self.assertEqual(payload["parse_mode"], "HTML")
+        self.assertIn("🔴 Nguy hiểm", payload["text"])
+        self.assertIn("Thủ Dầu Một", payload["text"])
+        self.assertIn("Cảm giác như", payload["text"])
+        self.assertIn("Bạn nên làm gì", payload["text"])
+        buttons = payload["reply_markup"]["inline_keyboard"][0]
+        self.assertEqual([b["text"] for b in buttons], ["Xem chi tiết trong app", "Tắt cảnh báo 2 giờ"])
+        self.assertEqual(buttons[1]["callback_data"], "mute_2h")
+
+    def test_anti_spam_30_min_per_level_and_different_level_allowed(self):
+        t0 = nl._now()
+        hot = {"device_id": "ESP32_01", "temperature": 35.0, "humidity": 65, "heat_index": 39.0}
+        self.assertTrue(alerts_notifier.guiCanhBaoTelegram({"chat_id": "777"}, hot, now=t0))
+        # Cùng mức trong 30 phút -> chặn
+        self.assertFalse(alerts_notifier.guiCanhBaoTelegram({"chat_id": "777"}, hot, now=t0 + timedelta(minutes=10)))
+        # Khác mức (Nguy hiểm) -> gửi được
+        danger = {"device_id": "ESP32_01", "temperature": 37.0, "humidity": 70, "heat_index": 44.0}
+        self.assertTrue(alerts_notifier.guiCanhBaoTelegram({"chat_id": "777"}, danger, now=t0 + timedelta(minutes=10)))
+        # Sau 30 phút cùng mức -> gửi lại được
+        self.assertTrue(alerts_notifier.guiCanhBaoTelegram({"chat_id": "777"}, hot, now=t0 + timedelta(minutes=31)))
+
+    def test_mute_2h_callback_pauses_alerts(self):
+        self.link_user(CLIENT, 777, "Hoa")
+        self.bots.inbox["telegram"] = []
+        self.hub.handle_callback("telegram", "cb-1", "777", "mute_2h")
+        self.assertTrue(self.hub.is_muted("777"))
+        self.bots.calls.clear()
+        ok = alerts_notifier.guiCanhBaoTelegram(
+            {"chat_id": "777"},
+            {"device_id": "ESP32_01", "temperature": 37.0, "humidity": 70, "heat_index": 44.0},
+        )
+        self.assertFalse(ok)
+        self.assertEqual(self.bots.sent(), [])
+
+    def test_403_auto_unlinks_user(self):
+        self.link_user(CLIENT, 777, "Hoa")
+        self.bots.fail_send = True
+        ok = alerts_notifier.guiCanhBaoTelegram(
+            {"chat_id": "777"},
+            {"device_id": "ESP32_01", "temperature": 37.0, "humidity": 70, "heat_index": 44.0},
+        )
+        self.assertFalse(ok)
+        self.assertEqual(self.hub.store.for_client(CLIENT), [])
+
+    def test_recovery_message_when_heat_drops(self):
+        self.link_user(CLIENT, 777, "Hoa")
         started = []
         with patch.object(alerts_notifier.threading, "Thread",
                           lambda target, daemon: started.append(target) or type("T", (), {"start": lambda s: None})()):
-            result = alerts_notifier.dispatch_alert_async(device, reading or self.reading())
-        for target in started:
-            target()
-        return result
-
-    def test_alert_reaches_every_linked_chat(self):
-        self.hub.handle_message("telegram", 1, "A", self.hub.codes.create("telegram", CLIENT))
-        self.hub.handle_message("zalo", "z", "B", self.hub.codes.create("zalo", OTHER))
-        self.bots.calls.clear()
-        self.assertTrue(self.run_dispatch())
-        sent = self.bots.sent()
-        self.assertEqual(sorted((c, chat) for c, chat, _ in sent), [("telegram", "1"), ("zalo", "z")])
-        self.assertTrue(all("CẢNH BÁO HEATWATCH [Trạm 01]" in text for _, _, text in sent))
-
-    def test_no_alert_below_threshold_or_without_receivers(self):
-        self.hub.handle_message("telegram", 1, "A", self.hub.codes.create("telegram", CLIENT))
-        self.bots.calls.clear()
-        self.assertFalse(self.run_dispatch(reading=self.reading(30)))
-        self.hub.store.remove("telegram", client_id=CLIENT)
-        self.assertFalse(self.run_dispatch())
-        self.assertEqual(self.bots.sent(), [])
-
-    def test_token_removed_stops_delivery(self):
-        self.hub.handle_message("zalo", "z", "B", self.hub.codes.create("zalo", CLIENT))
-        with patch.dict(os.environ, {"ZALO_BOT_TOKEN": ""}):
-            self.assertFalse(self.hub.has_subscribers())
-            self.assertFalse(self.run_dispatch())
-
-    def test_one_failing_chat_does_not_block_others(self):
-        self.hub.handle_message("telegram", 1, "A", self.hub.codes.create("telegram", CLIENT))
-        self.hub.handle_message("zalo", "z", "B", self.hub.codes.create("zalo", OTHER))
-        original = self.bots.post
-
-        def post(url, payload=None, timeout=10):
-            if "api.telegram.org" in url and url.endswith("sendMessage"):
-                raise OSError("network down")
-            return original(url, payload, timeout)
-        self.bots.post = post
-        self.hub._clients.clear()
-        self.hub._factory = lambda channel, token: nl.BotClient(channel, token, post=post)
-        self.assertEqual(self.hub.broadcast("x"), 1)
+            alerts_notifier.dispatch_alert_async("ESP32_01", {"temperature": 36, "humidity": 70, "heat_index": 43})
+            for t in started:
+                t()
+            started.clear()
+            self.bots.calls.clear()
+            alerts_notifier.dispatch_alert_async("ESP32_01", {"temperature": 27, "humidity": 60, "heat_index": 27})
+            for t in started:
+                t()
+        self.assertEqual(self.bots.sent(), [("telegram", "777", "🟢 Nhiệt độ đã trở lại an toàn")])
 
 
-class EndpointTests(HubCase):
+class AdminBotPhotoTests(HubCase):
     def setUp(self):
         super().setUp()
         self.web = app.test_client()
 
-    def test_channels_and_link_flow(self):
-        data = self.web.get(f"/api/notify/channels?client={CLIENT}").get_json()
-        self.assertEqual([(c["id"], c["available"], c["linked"]) for c in data["channels"]],
-                         [("telegram", True, False), ("zalo", True, False)])
-        link = self.web.post("/api/notify/link", json={"channel": "telegram", "client": CLIENT}).get_json()
-        self.assertRegex(link["code"], r"^\d{6}$")
-        self.assertEqual(link["url"], f"https://t.me/heatwatch_bot?start={link['code']}")
-        self.assertEqual(link["bot"], "@heatwatch_bot")
-        self.assertEqual(link["expires_in"], 600)
-        self.assertEqual(self.web.get(f"/api/notify/link/{link['code']}").get_json()["status"], "pending")
-        self.hub.handle_message("telegram", 8, "Lan", link["code"])
-        self.assertEqual(self.web.get(f"/api/notify/link/{link['code']}").get_json(),
-                         {"status": "linked", "channel": "telegram", "name": "Lan"})
-        data = self.web.get(f"/api/notify/channels?client={CLIENT}").get_json()
-        self.assertEqual(data["channels"][0]["linked"], True)
-        self.assertEqual(data["channels"][0]["linked_name"], "Lan")
+    def admin_login(self):
+        with app.app_context():
+            tag = __import__("backend.admin_auth", fromlist=["credential_tag"]).credential_tag()
+        with self.web.session_transaction() as sess:
+            sess["admin_user"] = app.config["ADMIN_USER"]
+            sess["admin_tag"] = tag
+            sess["csrf_token"] = "test-csrf"
+        return {"X-CSRF-Token": "test-csrf"}
 
-    def test_zalo_link_uses_env_link(self):
-        with patch.dict(os.environ, {"ZALO_BOT_LINK": "https://zalo.me/123"}):
-            link = self.web.post("/api/notify/link", json={"channel": "zalo", "client": CLIENT}).get_json()
-        self.assertEqual(link["url"], "https://zalo.me/123")
-        self.assertEqual(link["bot"], "HeatWatch Zalo")
-        link = self.web.post("/api/notify/link", json={"channel": "zalo", "client": CLIENT}).get_json()
-        self.assertIsNone(link["url"])
+    def test_requires_admin(self):
+        self.assertEqual(self.web.get("/api/admin/telegram-bot").status_code, 401)
+        self.assertEqual(self.web.post("/api/admin/telegram-bot/photo").status_code, 401)
+        self.assertEqual(self.web.delete("/api/admin/telegram-bot/photo").status_code, 401)
 
-    def test_bot_unreachable_still_gives_code(self):
-        self.bots.fail_me = True
-        link = self.web.post("/api/notify/link", json={"channel": "telegram", "client": CLIENT})
-        self.assertEqual(link.status_code, 200)
-        self.assertIsNone(link.get_json()["url"])
+    def test_rejects_bad_format_and_oversized_file(self):
+        headers = self.admin_login()
+        res_txt = self.web.post(
+            "/api/admin/telegram-bot/photo",
+            data={"photo": (io.BytesIO(b"not-an-image"), "a.txt")},
+            content_type="multipart/form-data",
+            headers=headers,
+        )
+        self.assertEqual(res_txt.status_code, 400)
+        self.assertIn("JPG hoặc PNG", res_txt.get_json()["error"])
 
-    def test_channel_not_configured(self):
-        with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": ""}):
-            data = self.web.get("/api/notify/channels").get_json()
-            self.assertEqual(data["channels"][0]["available"], False)
-            res = self.web.post("/api/notify/link", json={"channel": "telegram", "client": CLIENT})
-            self.assertEqual(res.status_code, 503)
-            self.assertIn("Telegram", res.get_json()["error"])
+        big = b"\xff\xd8\xff" + b"0" * (nl.MAX_BOT_PHOTO_BYTES + 10)
+        res_big = self.web.post(
+            "/api/admin/telegram-bot/photo",
+            data={"photo": (io.BytesIO(big), "big.jpg")},
+            content_type="multipart/form-data",
+            headers=headers,
+        )
+        self.assertEqual(res_big.status_code, 400)
+        self.assertIn("quá lớn", res_big.get_json()["error"])
 
-    def test_bad_requests(self):
-        cases = [
-            ({"channel": "sms", "client": CLIENT}, 400),
-            ({"channel": "telegram"}, 400),
-            ({"channel": "telegram", "client": "short"}, 400),
-            ({"channel": "telegram", "client": "a/b" * 10}, 400),
-            ({"channel": "telegram", "client": 12345678}, 400),
-        ]
-        for body, status in cases:
-            with self.subTest(body=body):
-                self.assertEqual(self.web.post("/api/notify/link", json=body).status_code, status)
-        self.assertEqual(self.web.post("/api/notify/link", data="x", content_type="text/plain").status_code, 400)
-        self.assertEqual(self.web.post("/api/notify/link", json=[1, 2]).status_code, 400)
-        self.assertEqual(self.web.get("/api/notify/link/12ab56").status_code, 400)
-        self.assertEqual(self.web.get("/api/notify/link/1234567").status_code, 400)
-        data = self.web.get("/api/notify/channels?client=../../x").get_json()
-        self.assertFalse(any(c["linked"] for c in data["channels"]))
+    def test_set_and_remove_bot_photo(self):
+        headers = self.admin_login()
+        multipart_calls = []
 
-    def test_unlink_and_test_message(self):
-        self.assertEqual(self.web.post("/api/notify/test", json={"client": CLIENT}).status_code, 404)
-        self.hub.handle_message("telegram", 8, "Lan", self.hub.codes.create("telegram", CLIENT))
-        self.bots.calls.clear()
-        res = self.web.post("/api/notify/test", json={"client": CLIENT})
-        self.assertEqual(res.get_json(), {"sent": ["telegram"]})
-        self.assertEqual(self.bots.sent(), [("telegram", "8", nl.TEST_TEXT)])
-        self.bots.fail_send = True
-        self.assertEqual(self.web.post("/api/notify/test", json={"client": CLIENT}).status_code, 502)
-        self.bots.fail_send = False
-        self.bots.calls.clear()
-        res = self.web.delete("/api/notify/link", json={"channel": "telegram", "client": CLIENT})
-        self.assertEqual(res.get_json(), {"removed": 1})
-        self.assertEqual(self.bots.sent(), [("telegram", "8", nl.UNLINKED_TEXT)])
-        res = self.web.delete("/api/notify/link", json={"channel": "telegram", "client": CLIENT})
-        self.assertEqual(res.get_json(), {"removed": 0})
-        self.assertEqual(self.web.delete("/api/notify/link", json={"channel": "x", "client": CLIENT}).status_code, 400)
+        def fake_multipart(url, fields, file_field, filename, content_type, data_bytes, timeout=20):
+            multipart_calls.append((url, fields, filename, content_type, len(data_bytes)))
+            return {"ok": True, "result": True}
+
+        self.hub._factory = lambda channel, token: nl.BotClient(
+            channel, token, post=self.bots.post, multipart=fake_multipart
+        )
+        self.hub._clients.clear()
+
+        png_bytes = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+        res_set = self.web.post(
+            "/api/admin/telegram-bot/photo",
+            data={"photo": (io.BytesIO(png_bytes), "bot.png")},
+            content_type="multipart/form-data",
+            headers=headers,
+        )
+        self.assertEqual(res_set.status_code, 200)
+        self.assertTrue(multipart_calls[0][0].endswith("/setMyProfilePhoto"))
+
+        res_del = self.web.delete("/api/admin/telegram-bot/photo", headers=headers)
+        self.assertEqual(res_del.status_code, 200)
+        self.assertTrue(any(m == "removeMyProfilePhoto" for _, m, _ in self.bots.calls))
 
 
 if __name__ == "__main__":

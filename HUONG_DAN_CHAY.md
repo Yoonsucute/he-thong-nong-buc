@@ -40,10 +40,10 @@ Xem thêm [hướng dẫn quản trị](QUAN_TRI.md).
 
 Khi mới có 1 ESP32 thật, có thể bật thêm 8 trạm ảo `ESP32_11` … `ESP32_18`. Các trạm này:
 - rải lộn xộn quanh trạm thật, cách khoảng 450 m tới 1,2 km (vẫn trong bán kính 2 km mà chỉ đường dùng), và tự đi theo khi trạm thật đổi chỗ;
-- khi trạm thật đang bật (có số đo trong 2 phút), nhiệt độ và độ ẩm bám theo trạm thật, mỗi trạm lệch nhẹ (±0,6 °C, ±2,5 %). Khi trạm thật tắt thì lấy Open-Meteo tại vị trí từng trạm (gọi lại sau mỗi 10 phút);
-- UV và mưa lấy của trạm thật nếu cảm biến đó hoạt động, không thì lấy Open-Meteo;
-- gửi bản tin giống firmware, đủ trạng thái phần cứng (SHT31, OLED, SIM 4G, GPS, UV, mưa, bụi);
-- hiện trên app và web như trạm thật, kể cả cảnh báo trực tiếp;
+- khi trạm thật đang bật (có số đo trong 2 phút), nhiệt độ và độ ẩm bám theo trạm thật, mỗi trạm lệch nhẹ (±0,6 °C, ±2,5 %). **Khi trạm thật tắt thì các trạm mô phỏng dừng gửi** (không lấy Open-Meteo, không dùng số mặc định), bật lại trạm thật thì chạy tiếp;
+- mưa lấy của trạm thật;
+- gửi bản tin giống firmware, đủ trạng thái phần cứng (SHT31, OLED, SIM 4G, GPS, mưa, bụi);
+- luôn hiện là "Trạm mô phỏng 11…18" (ghim rỗng, vùng nhạt), không vào danh sách cảnh báo, chuông hay cảnh báo trực tiếp; thời tiết chỉ lấy trạm mô phỏng khi không có trạm thật trong 3 km và ghi rõ "theo trạm mô phỏng";
 - không gửi Telegram/Zalo, và không được dùng khi huấn luyện lại LSTM.
 
 **Cách 1 – chạy cùng Flask (mặc định trên máy này):** đặt `VIRTUAL_DEVICES=1` trong `backend/.env` rồi khởi động lại Flask. Đặt `0` để tắt. Các tùy chọn khác:
@@ -67,7 +67,7 @@ Thêm `--around ESP32_01`, `--radius 2000` hoặc `--center 10.97,106.68` nếu 
 
 Chỉ một nơi được gửi trạm ảo tại một thời điểm (khóa MySQL `GET_LOCK`). Nếu Flask đang chạy với `VIRTUAL_DEVICES=1` mà mở thêm `tool/virtual_devices.py`, tool sẽ báo "đang gửi ở nơi khác" và chờ; khi Flask tắt, tool tự gửi tiếp. Số đo không bị ghi trùng.
 
-Kết quả kiểm thử nghiệm thu: [KIEM_THU_THIET_BI_AO.md](KIEM_THU_THIET_BI_AO.md).
+Kết quả kiểm thử nghiệm thu: [docs_archive/KIEM_THU_THIET_BI_AO.md](docs_archive/KIEM_THU_THIET_BI_AO.md).
 
 ### Mở app Flutter trên Chrome (bản chạy nhanh)
 
@@ -86,7 +86,7 @@ Bấm nút **mic** ở góc dưới bên phải rồi nói, app tự làm luôn.
 
 | Câu nói | App làm gì |
 | --- | --- |
-| "Tìm đường tránh mưa đến chợ Bến Thành" | Mở Bản đồ, lấy vị trí của bạn làm điểm đi, điền điểm đến, tìm đường |
+| "Tìm đường tránh nóng đến chợ Bến Thành" | Mở Bản đồ, lấy vị trí của bạn làm điểm đi, điền điểm đến, tìm đường |
 | "Chỉ đường từ chợ Thủ Dầu Một đến chợ Bến Thành" | Như trên, với điểm đi bạn nói |
 | "Thời tiết ở Đà Lạt", "Hôm nay có nóng không" | Mở tab Thời tiết ở nơi đó, hoặc ở chỗ bạn |
 | "Mở bản đồ", "Có cảnh báo gì không", "Mở cài đặt", "Tôi đang ở đâu" | Mở tab tương ứng hoặc định vị bạn |
@@ -114,7 +114,8 @@ Sau khi tìm đường, trợ lý hỏi "Bạn muốn bắt đầu dẫn đườ
 - Nói xong thì ngừng khoảng 3 giây, hoặc bấm nút dừng. App đọc câu trả lời bằng giọng tiếng Việt.
 - Trên máy tính, dùng Chrome hoặc Edge và cho phép trang dùng micro. Trình duyệt không nhận được giọng nói thì gõ lệnh vào ô bên dưới nút mic.
 - Địa điểm được tìm bằng OpenStreetMap. Tên nó không biết (ví dụ "Đại học Thủ Dầu Một") sẽ báo không tìm thấy; nói tên phổ biến hơn hoặc thêm tỉnh/thành.
-- **Hiểu câu nói tự do bằng AI (tùy chọn):** đặt `ANTHROPIC_API_KEY` trong `backend/.env` (lấy khóa ở console.anthropic.com), hoặc chạy `ant auth login` rồi đặt `ASSISTANT_AI=1`. Sau đó khởi động lại Flask. Khi đó trợ lý dùng Claude để hiểu câu nói thoải mái hơn và trả lời câu hỏi về số đo. Không có khóa, máy chủ dùng bộ hiểu lệnh tiếng Việt có sẵn cho các câu như bảng trên. Muốn nhanh và rẻ hơn thì đặt `ASSISTANT_MODEL=claude-haiku-5-5`.
+- **Hiểu câu nói tự do bằng Gemini (miễn phí, khuyên dùng):** vào https://aistudio.google.com, đăng nhập Google, bấm **Get API key** → **Create API key**. Mở `backend/.env`, điền `GEMINI_API_KEY=<khóa vừa tạo>` (không dán khóa vào chat hay gửi cho ai), lưu, khởi động lại Flask. Kiểm tra: mở `http://127.0.0.1:5000/api/assistant/status`, thấy `"provider": "gemini"` là được. Đo độ chính xác: `python tool/eval_assistant.py` (thêm `--model gemini-3.8-flash` để so). Hạn mức gói miễn phí xem trong AI Studio (mục Usage / Rate limit); hết hạn mức thì trợ lý tự dùng bộ luật.
+- **Hoặc dùng Claude (trả phí):** đặt `ANTHROPIC_API_KEY` trong `backend/.env` (lấy khóa ở console.anthropic.com), hoặc chạy `ant auth login` rồi đặt `ASSISTANT_AI=1`. Sau đó khởi động lại Flask. Khi đó trợ lý dùng Claude để hiểu câu nói thoải mái hơn và trả lời câu hỏi về số đo. Không có khóa, máy chủ dùng bộ hiểu lệnh tiếng Việt có sẵn cho các câu như bảng trên. Muốn nhanh và rẻ hơn thì đặt `ASSISTANT_MODEL=claude-haiku-5-5`.
 
 ### Nhận cảnh báo qua Zalo / Telegram
 
@@ -124,14 +125,23 @@ Sau khi tìm đường, trợ lý hỏi "Bạn muốn bắt đầu dẫn đườ
 2. Zalo: vào https://bot.zaloplatforms.com, tạo Zalo Bot, lấy mã bot. Lấy thêm đường dẫn mở chat với bot nếu có.
 3. Điền vào `backend/.env`: `TELEGRAM_BOT_TOKEN=...`, `ZALO_BOT_TOKEN=...`, `ZALO_BOT_LINK=...` (có kênh nào điền kênh đó), rồi khởi động lại Flask. Log sẽ có dòng "Đã bật bot Telegram nhận mã liên kết".
 
-**Người dùng:**
+**Người dùng** (chỉ việc nhận tin Zalo/Telegram cần tài khoản; thời tiết, bản đồ, tìm đường, dẫn đường, trợ lý, tab Cảnh báo và thông báo nền dùng không cần đăng nhập):
 
-1. Mở app. Sau hộp xin quyền vị trí, app hỏi "Nhận cảnh báo qua Zalo hoặc Telegram?". Chọn **Nhận qua Telegram**, **Nhận qua Zalo** hoặc **Để sau**.
-2. App hiện mã 6 số. Telegram: bấm **Mở Telegram** rồi bấm **Bắt đầu** (Start), mã tự gửi. Zalo: mở chat với bot rồi gửi mã (bấm **Chép mã** để dán).
-3. App báo "Đã kết nối". Từ đó, khi trạm thật thấy nóng bức ≥ 38 °C, UV ≥ 8 hoặc bụi mịn ≥ 55,5 µg/m³, bot nhắn tin cho bạn (tối đa 1 tin mỗi 30 phút mỗi trạm).
-4. Đổi ý: tab **Cài đặt** → thẻ **Cảnh báo qua Zalo / Telegram** có nút **Kết nối**, **Tắt** và **Gửi tin thử**. Cũng có thể nhắn "dừng" cho bot.
+1. **Đăng ký:** tab **Cài đặt** → thẻ **Tài khoản** → **Đăng ký**. Nhập số điện thoại (0912 345 678, +84 912 345 678 hay 84912345678 đều được; máy chủ chuẩn hóa về 0912345678), mật khẩu ít nhất 8 ký tự và nhập lại. Mỗi số chỉ đăng ký một lần. Không cần email, họ tên hay tuổi.
+2. **Kết nối:** mở app lần đầu, sau hộp xin quyền vị trí app hỏi "Nhận cảnh báo qua Zalo hoặc Telegram?". Chọn **Nhận qua Telegram** / **Nhận qua Zalo** (chưa đăng nhập thì app mở màn đăng nhập/đăng ký trước, xong tự quay lại bước kết nối) hoặc **Để sau**. Cũng làm được ở tab **Cài đặt** → thẻ **Cảnh báo qua Zalo / Telegram** → **Kết nối**.
+3. App hiện mã 6 số (hạn 10 phút). Telegram: bấm **Mở Telegram** rồi **Bắt đầu** (Start), mã tự gửi. Zalo: mở chat với bot rồi gửi mã (bấm **Chép mã** để dán).
+4. App báo "Đã kết nối". Một tài khoản kết nối được cả Telegram và Zalo; kết nối gắn với tài khoản, đăng nhập máy khác vẫn thấy. Khi trạm thật thấy chỉ số nóng bức ≥ 41 °C (mức "Nguy hiểm" theo thang NOAA; đổi bằng `ALERT_HEAT_INDEX` trong `backend/.env`, ví dụ `ALERT_HEAT_INDEX=32` khi demo rồi khởi động lại Flask), bot nhắn cho mọi tài khoản đã kết nối, kèm tên trạm, khu vực và giờ đo (tối đa 1 tin mỗi 30 phút mỗi trạm). Bụi chưa hiệu chuẩn nên chưa gửi cảnh báo bụi.
+5. Thẻ **Cảnh báo qua Zalo / Telegram** có **Tắt** và **Gửi tin thử**; cũng có thể nhắn "dừng" cho bot. Thẻ **Tài khoản** có **Đổi mật khẩu**, **Đăng xuất**, **Xóa tài khoản** (xóa luôn các kết nối Telegram/Zalo của tài khoản). Đổi mật khẩu hoặc xóa tài khoản làm mọi phiên đăng nhập cũ hết hiệu lực; phiên đăng nhập hết hạn sau 30 ngày.
 
-Mã có hạn 10 phút. Máy chủ chưa có mã bot thì app không hỏi, và thẻ trong Cài đặt ghi "Máy chủ chưa cài bot".
+**Quên mật khẩu:**
+
+- Màn đăng nhập → **Quên mật khẩu?** → nhập số điện thoại → **Gửi mã**. Nếu tài khoản đã kết nối Telegram/Zalo, bot gửi mã 6 số (hạn 10 phút, sai 5 lần thì mã bị hủy; tối đa 3 lần xin mã mỗi 15 phút). Nhập mã và mật khẩu mới hai lần. App luôn báo cùng một câu dù số đó có tài khoản hay không.
+- Tài khoản chưa kết nối kênh nào: liên hệ quản trị viên. Quản trị viên vào `/admin` → **Người dùng** → **Đặt lại mật khẩu**; hộp thông báo hiện mật khẩu tạm **một lần** để đọc cho người dùng. Lần đăng nhập đầu bằng mật khẩu tạm, app bắt đặt mật khẩu mới rồi mới dùng tiếp.
+- Trang **Người dùng** chỉ hiện số đã che (039\*\*\*\*111), bấm **Xem số** mới hiện đủ; có **Khóa** / **Mở khóa** tài khoản (khóa thì đăng xuất mọi máy).
+
+Đăng nhập sai 10 lần (theo số điện thoại hoặc theo địa chỉ IP) thì bị chặn 15 phút. Máy chủ chưa có mã bot thì app không hỏi, và thẻ trong Cài đặt ghi "Máy chủ chưa cài bot".
+
+**Kết nối cũ (trước khi có tài khoản):** kết nối gắn theo máy trong `backend/instance/notify_subscribers.json` không còn dùng (lúc chuyển có 2 kết nối: 1 Telegram, 1 Zalo, cùng một máy). Người dùng cần đăng nhập rồi kết nối lại. Tệp cũ vẫn giữ, không bị xóa.
 
 ## 3. Cài app Android và kết nối
 

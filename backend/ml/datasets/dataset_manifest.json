@@ -1,0 +1,129 @@
+{
+  "generated_at": "2026-12-10T21:20:59+07:00",
+  "era5_land_phu_hoa": {
+    "fetched_at": "2026-12-10T21:20:33+07:00",
+    "dataset_file": "phu_hoa_era5_land_2022_2026.csv",
+    "source_name": "Open-Meteo Historical Weather API (ECMWF ERA5-Land Reanalysis)",
+    "source_classification": "reanalysis_gridded (KHÔNG phải quan trắc trực tiếp tại trạm)",
+    "spatial_resolution": "~0.1 deg (~9-11 km)",
+    "requested_coordinate": {
+      "latitude": 10.9756,
+      "longitude": 106.6817,
+      "location": "Phú Hòa, Thủ Dầu Một, Bình Dương"
+    },
+    "grid_coordinate": {
+      "latitude": 11.0,
+      "longitude": 106.70001,
+      "elevation_m": 30.0
+    },
+    "sampling_frequency": "1 hour (Asia/Ho_Chi_Minh, UTC+7)",
+    "requested_range": "2022-01-01 .. 2026-12-10",
+    "actual_start": "2022-01-01T00:00",
+    "actual_end": "2026-12-05T06:00",
+    "raw_rows_returned": 43320,
+    "trailing_unavailable_hours_trimmed": 137,
+    "retained_rows": 43183,
+    "valid_heat_index_rows": 43183,
+    "duplicate_timestamps": 0,
+    "missing_temperature": 0,
+    "missing_humidity": 0,
+    "missing_heat_index": 0,
+    "out_of_range_temperature": 0,
+    "out_of_range_humidity": 0,
+    "non_1h_timestamp_steps": 0,
+    "internal_gaps": [],
+    "contiguous_17h_windows_no_interp": 43167,
+    "stats": {
+      "temperature_min": 16.8,
+      "temperature_max": 37.2,
+      "temperature_mean": 27.12,
+      "humidity_min": 27.0,
+      "humidity_max": 100.0,
+      "humidity_mean": 79.49,
+      "heat_index_min": 16.5,
+      "heat_index_max": 43.3,
+      "heat_index_mean": 29.57
+    },
+    "yearly_fetch": [
+      {
+        "range": "2022-01-01..2022-12-31",
+        "rows_returned": 8760,
+        "valid_temp_hum": 8760,
+        "grid_lat": 11.0,
+        "grid_lon": 106.70001,
+        "elevation_m": 30.0
+      },
+      {
+        "range": "2023-01-01..2023-12-31",
+        "rows_returned": 8760,
+        "valid_temp_hum": 8760,
+        "grid_lat": 11.0,
+        "grid_lon": 106.70001,
+        "elevation_m": 30.0
+      },
+      {
+        "range": "2024-01-01..2024-12-31",
+        "rows_returned": 8784,
+        "valid_temp_hum": 8784,
+        "grid_lat": 11.0,
+        "grid_lon": 106.70001,
+        "elevation_m": 30.0
+      },
+      {
+        "range": "2025-01-01..2025-12-31",
+        "rows_returned": 8760,
+        "valid_temp_hum": 8760,
+        "grid_lat": 11.0,
+        "grid_lon": 106.70001,
+        "elevation_m": 30.0
+      },
+      {
+        "range": "2026-01-01..2026-12-10",
+        "rows_returned": 8256,
+        "valid_temp_hum": 8119,
+        "grid_lat": 11.0,
+        "grid_lon": 106.70001,
+        "elevation_m": 30.0
+      }
+    ]
+  },
+  "noaa_vvts_independent": {
+    "fetched_at": "2026-12-10T21:20:44+07:00",
+    "isd": {
+      "dataset_file": "noaa_isd_vvts_2022_2025.csv",
+      "station": "Tan Son Nhat International Airport (WMO 48900 / ICAO VVTS, ~21 km from Phu Hoa)",
+      "source_classification": "direct_station_observation (quan trắc trực tiếp tại trạm khí tượng chính thức)",
+      "raw_observations": 62424,
+      "valid_hourly_rows": 31389,
+      "actual_start": "2022-01-01T07:00",
+      "actual_end": "2025-08-25T04:00"
+    },
+    "metar_recent": {
+      "dataset_file": "noaa_metar_vvts_recent.csv",
+      "rows": 400,
+      "actual_start": "2026-12-02T13:30",
+      "actual_end": "2026-12-10T21:00"
+    }
+  },
+  "esp32_01_real": {
+    "dataset_file": "esp32_01_real_snapshot.csv",
+    "source_classification": "esp32_real_sensor (cảm biến SHT31 thực tế tại ESP32_01)",
+    "raw_rows": 5962,
+    "distinct_hours": 41,
+    "max_contiguous_hours": 6,
+    "actual_start": "2026-10-29 14:51:08",
+    "actual_end": "2026-12-09 16:18:45"
+  },
+  "cross_check_era5_vs_noaa_vvts": {
+    "overlapping_hours": 31389,
+    "overlap_start": "2022-01-01T07:00",
+    "overlap_end": "2025-08-25T04:00",
+    "temperature_mae_c": 1.699,
+    "temperature_bias_c": -1.493,
+    "humidity_mae_pct": 6.327,
+    "humidity_bias_pct": 2.146,
+    "heat_index_mae_c": 3.363,
+    "heat_index_bias_c": -3.114,
+    "heat_index_corr": 0.8542
+  }
+}

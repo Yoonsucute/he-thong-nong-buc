@@ -8,10 +8,10 @@ from unittest import mock
 
 try:
     from backend import voice_assistant as va
-    from backend.assistant_examples import EXAMPLE_TIME, EXAMPLES
+    from backend.assistant_examples import EXAMPLE_TIME, EXAMPLES, GROUPS
 except ImportError:  # chạy trong thư mục backend
     import voice_assistant as va
-    from assistant_examples import EXAMPLE_TIME, EXAMPLES
+    from assistant_examples import EXAMPLE_TIME, EXAMPLES, GROUPS
 
 NOW = datetime(*EXAMPLE_TIME, tzinfo=va.VIETNAM_TZ)
 EMPTY = {"origin": "", "destination": "", "place": "", "tab": "none", "awaiting": "", "depart_minutes": 0}
@@ -39,13 +39,24 @@ class AssistantExampleTests(unittest.TestCase):
         self.assertFalse(failures, "\n" + "\n".join(failures))
 
     def test_every_group_of_the_business_rules_has_examples(self):
-        groups = {name for name, *_ in EXAMPLES}
-        self.assertLessEqual({"Tìm đường", "Hỏi lại", "Thời tiết", "Điều khiển app", "Dẫn đường", "Từ chối"}, groups)
+        groups = [name for name, *_ in EXAMPLES]
+        self.assertEqual(set(groups), set(GROUPS))  # đủ 17 nhóm, không có nhóm lạ
+        for group in GROUPS:  # mỗi nhóm có nhiều cách nói
+            self.assertGreaterEqual(groups.count(group), 2, group)
         actions = {want["action"] for *_, want in EXAMPLES}
         self.assertEqual(actions, set(va.ACTIONS))
         asked = {want.get("awaiting") for *_, want in EXAMPLES} - {None}
-        self.assertLessEqual({"destination", "departure", "intent", "confirm_route", "confirm_weather", "plan_time"},
-                             asked)
+        self.assertLessEqual({"destination", "departure", "intent", "confirm_route", "confirm_weather", "plan_time",
+                              "confirm_origin", "origin"}, asked)
+
+    def test_examples_are_not_near_duplicates(self):
+        # Không thêm câu chỉ khác vài chữ: mỗi cặp (câu nói, ngữ cảnh) xuất hiện một lần.
+        seen = set()
+        for _name, text, context, _want in EXAMPLES:
+            key = (va._plain(text), json.dumps(context, sort_keys=True, ensure_ascii=False))
+            if key in seen:
+                self.fail(f"câu mẫu trùng: {text!r}")
+            seen.add(key)
 
     def test_examples_are_in_the_claude_prompt(self):
         for _name, text, _context, want in EXAMPLES:
@@ -70,6 +81,22 @@ class AssistantExampleTests(unittest.TestCase):
         system = calls[0].kwargs["system"]
         self.assertEqual(system[0]["text"], va.SYSTEM_PROMPT)
         self.assertEqual(system[0]["cache_control"], {"type": "ephemeral"})
+
+
+# Bộ test không bao giờ gọi mô hình thật, kể cả khi backend/.env đã có GEMINI_API_KEY.
+_no_real_ai = None
+
+
+def setUpModule():
+    global _no_real_ai
+    import os as _os
+    from unittest.mock import patch as _patch
+    _no_real_ai = _patch.dict(_os.environ, {"GEMINI_API_KEY": ""})
+    _no_real_ai.start()
+
+
+def tearDownModule():
+    _no_real_ai.stop()
 
 
 if __name__ == "__main__":

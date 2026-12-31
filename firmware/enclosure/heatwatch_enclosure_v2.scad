@@ -6,11 +6,11 @@
      - SHT31: khoang cách nhiệt 34x30mm, 5 khe gió vát 45°, 4 lỗ đáy thoát nước, gờ chắn nước
      - Khung giữ Breadboard mini (88x56mm) + Khay dán ăng-ten FPC 4G (42x12mm)
      - 4 ốc nắp M3 vát chìm (countersink) + VIEW_MODE + SECTION_VIEW
-   Bổ sung thêm 4 cảm biến mới:
+   Bổ sung thêm 3 cảm biến mới:
      1. Cảm biến bụi Sharp GP2Y1010AU0F (hông phải + khay 2 ốc M3 + khe giắc 6 chân + lỗ thoát nước)
      2. Tấm cảm biến mưa 54x40mm (bệ nghiêng 15° trên mặt ngoài nắp trái + lỗ Ø8mm xỏ đầu DuPont)
      3. Ăng-ten gốm GPS ATGM336H 25x25mm (ngàm mặt trong nắp phải, tách xa lá đồng & FPC 4G)
-     4. Cảm biến UV GUVA-S12SD 27x11mm (cửa sổ Ø7mm + gờ chống tràn + 2 chốt ốc M2 trước-phải nắp)
+   (Cảm biến UV GUVA-S12SD đã hỏng và bị bỏ 09/12/2026: nắp không còn cửa sổ, khung giữ UV.)
    ==================================================================== */
 
 // --- 1. CHỌN CHẾ ĐỘ XEM & CẮT BỔ ĐÔI ---
@@ -87,8 +87,6 @@ dc_pos_x         = -76.0; // Góc sau-trái hoàn toàn trống (ngoài vùng 2 
 usb_w            = 14.0;  // Rộng 14mm x cao 9mm cho mọi đầu cáp USB Type-C cắm dễ
 usb_h            = 9.0;
 
-// --- 12. CẢM BIẾN UV GUVA-S12SD (27x11mm) TRÊN NẮP ---
-uv_hole_y        = 6.5;
 
 
 // ====================================================================
@@ -308,7 +306,7 @@ module base_enclosure() {
 }
 
 // ====================================================================
-// NẮP HỘP: Ăng-ten FPC 4G + Bệ cảm biến mưa 15° + Ngàm GPS + Cửa sổ UV
+// NẮP HỘP: Ăng-ten FPC 4G + Bệ cảm biến mưa 15° + Ngàm GPS
 // ====================================================================
 module top_lid() {
     hx = box_length / 2;
@@ -374,26 +372,6 @@ module top_lid() {
                     cube([8.0, gps_w + 2.0, gps_h + 1.0], center = true);
             }
 
-            // Cảm biến UV GUVA-S12SD (27x11mm) ở góc trước-phải nắp
-            // 1) Gờ tròn chống tràn nước trên mặt ngoài nắp
-            translate([40.0, -28.0, lid_thick])
-                cylinder(h = 2.0, d = 11.0);
-            // 2) Khung giữ bo GUVA-S12SD (28x12mm) mặt trong nắp + 2 chốt vít M2
-            difference() {
-                translate([35.0, -28.0, -3.5])
-                    cube([32.0, 16.0, 7.0], center = true);
-                translate([35.0, -28.0, -4.0])
-                    cube([28.0, 12.0, 8.0], center = true);
-                translate([19.0, -28.0, -4.0])
-                    cube([6.0, 12.0, 9.0], center = true);
-            }
-            for (sy = [-1, 1]) {
-                translate([46.0, -28.0 + sy*(uv_hole_y/2), -4.5])
-                difference() {
-                    cylinder(h = 4.5, d = 3.8);
-                    translate([0, 0, -0.2]) cylinder(h = 4.9, d = 1.8);
-                }
-            }
         }
 
         // Lỗ vít M3 vát chìm ở 4 góc nắp (giống hệt bản gốc)
@@ -416,10 +394,6 @@ module top_lid() {
         // Lỗ Ø8mm luồn nguyên 2 đầu dây DuPont cảm biến mưa (bắn keo nến bít kín từ mặt trong)
         translate([rx, ry + rd/2 - 5.0, -1.0])
             cylinder(h = lid_thick + rise + 10.0, d = 8.0);
-
-        // Cửa sổ Ø7mm nhận tia UV xuyên nắp cho GUVA-S12SD
-        translate([40.0, -28.0, -1.0])
-            cylinder(h = lid_thick + 4.0, d = 7.0);
     }
 }
 

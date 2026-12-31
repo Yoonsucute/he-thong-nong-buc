@@ -66,23 +66,6 @@ class RainRoutesTests(TestCase):
                  "distance_km": 500, "duration_seconds": 50000}
         self.assertLessEqual(len(rr.samples_for_route(route, self.departure)), 24)
 
-    def test_weather_uses_interval_ending_after_passage_and_utc(self):
-        start = self.departure.replace(minute=0).timestamp()
-        hourly = {"time": [start, start + 3600, start + 7200], "precipitation_probability": [0, 90, 10], "precipitation": [0, 3, 0]}
-        # 10:30 Vietnam = 03:30 UTC: the 03:00-04:00 rain interval ends at 04:00.
-        weather = rr.weather_at(hourly, "2026-11-16T10:30:00+07:00")
-        self.assertEqual(weather["probability_percent"], 90)
-        self.assertEqual(weather["risk"], "high")
-        self.assertEqual(weather["forecast_hour"], "2026-11-16T04:00:00+00:00")
-        self.assertIsNone(rr.weather_at(hourly, "2026-11-16T07:30:00+00:00"))
-
-    def test_missing_invalid_and_out_of_order_weather_remains_unknown(self):
-        now = self.departure.timestamp()
-        for hourly in ({}, {"time": [now], "precipitation_probability": [None], "precipitation": [0]},
-                       {"time": [now], "precipitation_probability": [10], "precipitation": [None]},
-                       {"time": ["bad"]}, {"time": None}, {"time": [now, now - 3600]}):
-            self.assertIsNone(rr.weather_at(hourly, self.departure.isoformat()))
-
     def fake_services(self, incomplete=False):
         trips = iter([self.short, self.dry, self.short])
         def response(url, *, params=None, payload=None, provider, ttl=300):
@@ -98,14 +81,28 @@ class RainRoutesTests(TestCase):
                                 "relative_humidity_2m": [55] * 4}} for lat in latitudes]
         return response
 
-    def test_rain_recommendation_can_differ_from_shortest_and_deduplicates(self):
-        with api.app.app_context(), patch.object(rr, "http_json", side_effect=self.fake_services()) as upstream:
+    def test_heat_recommendation_can_differ_from_shortest_and_deduplicates(self):
+        # Tuyến ngắn đi qua vùng nóng (41°C), tuyến tránh đi vòng qua vùng mát (28°C) đều có trạm ESP32 phủ kín
+        cool_trip = trip([[10, 106], [10.002, 106.03], [10.004, 106]], 7, (420, 420))
+        hot = self.station("HOT", 10.002, heat=41, seconds_old=0)
+        cool_stations = []
+        for lon in (106.01, 106.02, 106.03):
+            st = self.station(f"C_{lon}", 10.002, heat=28, seconds_old=0)
+            st["longitude"] = lon
+            st["latest"]["longitude"] = lon
+            cool_stations.append(st)
+        trips = iter([self.short, cool_trip, self.short])
+        def service(url, *, params=None, payload=None, provider, ttl=300):
+            return {"trip": next(trips)}
+        with api.app.app_context(), \
+                patch.dict(api.app.extensions, route_heat=(lambda: [hot, *cool_stations], lambda s: [])), \
+                patch.object(rr, "utc_now", return_value=self.departure), \
+                patch.object(rr, "http_json", side_effect=service) as upstream:
             result = rr.find_routes([10, 106], [10.004, 106], "motorcycle", self.departure)
         self.assertEqual(len(result["routes"]), 2)
         self.assertEqual(result["shortest_route_id"], "route-1")
         self.assertEqual(result["recommended_route_id"], "route-2")
         self.assertEqual(result["lowest_risk_route_id"], "route-2")
-        self.assertLess(result["routes"][1]["expected_rain_minutes"], result["routes"][0]["expected_rain_minutes"])
         requests = [call.kwargs["payload"] for call in upstream.call_args_list if call.kwargs["provider"] == "valhalla"]
         self.assertEqual(len(requests), 3)
         for payload in requests:
@@ -114,7 +111,7 @@ class RainRoutesTests(TestCase):
             self.assertNotIn("alternates", payload)
             self.assertEqual(payload["costing_options"]["motor_scooter"]["top_speed"], 60)
 
-    def test_partial_forecast_never_produces_a_dry_recommendation(self):
+    def test_route_without_station_data_is_never_ranked(self):
         with api.app.app_context(), patch.object(rr, "http_json", side_effect=self.fake_services(incomplete=True)):
             result = rr.find_routes([10, 106], [10.004, 106], "motorcycle", self.departure)
         self.assertIsNone(result["recommended_route_id"])
@@ -122,32 +119,28 @@ class RainRoutesTests(TestCase):
         self.assertEqual(result["shortest_route_id"], "route-1")
         self.assertTrue(result["warnings"])
         for route in result["routes"]:
-            self.assertIsNone(route["rain_score"])
-            self.assertIsNone(route["expected_rain_minutes"])
-            self.assertEqual(route["weather_coverage_percent"], 0)
+            self.assertIsNone(route["combined_exposure_minutes"])
+            self.assertEqual(route["heat_coverage_percent"], 0)
             self.assertTrue(all(s["risk"] == "unknown" for s in route["segments"]))
 
-    def test_weather_outage_preserves_route_but_does_not_recommend(self):
+    def test_station_outage_preserves_route_but_does_not_recommend(self):
         route = rr.unpack_trip(self.short)
         with api.app.app_context(), patch.object(rr, "http_json", side_effect=rr.RouteError("down", 503)):
             warning = rr.assess_routes([route], self.departure)
         self.assertTrue(warning)
-        self.assertFalse(route["weather_complete"])
-        self.assertIsNone(route["rain_score"])
+        self.assertFalse(route["heat_complete"])
+        self.assertIsNone(route["combined_exposure_minutes"])
         self.assertTrue(route["geometry"])
 
-    def test_motorcycle_uses_origin_timezone_including_dst(self):
+    def test_motorcycle_uses_vietnam_timezone(self):
         def service(url, *, params=None, payload=None, provider, ttl=300):
-            if params and params.get("timezone") == "auto":
-                return {"timezone": "America/New_York"}
-            self.assertEqual(payload["date_time"]["value"], "2026-11-15T22:30")
+            self.assertEqual(payload["date_time"]["value"], "2026-11-16T10:30")
             self.assertEqual(payload["costing"], "motor_scooter")
             return {"trip": self.short}
-        with api.app.app_context(), patch.object(rr, "http_json", side_effect=service), patch.object(rr, "assess_routes"):
-            # Supply a completed assessment without invoking another provider.
+        with api.app.app_context(), patch.object(rr, "http_json", side_effect=service):
             def assess(routes, departure):
                 for route in routes:
-                    route.update(weather_complete=True, combined_exposure_minutes=0)
+                    route.update(heat_complete=True, combined_exposure_minutes=0)
             with patch.object(rr, "assess_routes", side_effect=assess):
                 result = rr.find_routes([10, 106], [10.004, 106], "motorcycle", self.departure)
         self.assertEqual(len(result["routes"]), 1)
@@ -331,20 +324,15 @@ class RainRoutesTests(TestCase):
                 rr.http_json("https://example.invalid/late", provider="weather")
             upstream.assert_not_called()
 
-    def test_slow_routing_keeps_time_for_the_rain_forecast(self):
+    def test_slow_routing_stops_searching_extra_profiles(self):
         calls = []
         def service(url, *, provider, params=None, payload=None, ttl=300):
             calls.append(provider)
-            if provider == "valhalla":
-                return {"trip": self.short}
-            if params.get("timezone") == "auto":
-                return {"timezone": "Asia/Ho_Chi_Minh"}
-            return [{"hourly": {}} for _ in params["latitude"].split(",")]
+            return {"trip": self.short}
         with api.app.app_context(), patch.object(rr, "http_json", side_effect=service), \
                 patch.object(rr, "ROUTE_BUDGET_SECONDS", 10):
             result = rr.find_routes([10, 106], [10.004, 106], "motorcycle", self.departure)
-        self.assertEqual(calls.count("valhalla"), 1)
-        self.assertEqual(calls[-1], "weather")
+        self.assertEqual(calls, ["valhalla"])
         self.assertTrue(any("chậm" in warning for warning in result["warnings"]))
 
     def test_slow_first_connection_is_retried_once(self):
@@ -374,12 +362,12 @@ class RainRoutesTests(TestCase):
         return {"geometry": [[10, 106], [10.054, 106]], "elapsed": [0, 900],
                 "distance_km": 6, "duration_seconds": 900}
 
-    def station(self, key, latitude, heat=39, seconds_old=30, online=True):
+    def station(self, key, latitude, heat=39, seconds_old=30, online=True, rain=None):
         stamp = (self.departure - timedelta(seconds=seconds_old)).isoformat()
         return {"device_id": key, "name": "Trạm " + key,
                 "latitude": latitude, "longitude": 106, "enabled": True, "is_online": online,
                 "location_source": "gps", "location_status": "current", "location_updated_at": stamp, "gps_valid": True,
-                "latest": {"created_at": stamp, "temperature": 32, "humidity": 78, "heat_index": heat,
+                "latest": {"created_at": stamp, "temperature": 32, "humidity": 78, "heat_index": heat, "rain_detected": rain,
                            "latitude": latitude, "longitude": 106, "location_source": "gps", "location_updated_at": stamp, "gps_valid": True}}
 
     def test_sparse_shape_is_split_and_live_station_only_covers_nearby_segment(self):
@@ -388,18 +376,18 @@ class RainRoutesTests(TestCase):
         offline = self.station("OFFLINE", 10.045, online=False)
         route = self.long_route()
         with api.app.app_context(), patch.dict(api.app.extensions, route_heat=(lambda: [live, stale, offline], lambda station: [])), \
-                patch.object(rr, "utc_now", return_value=self.departure), patch.object(rr, "http_json", side_effect=self.fake_services()):
+                patch.object(rr, "utc_now", return_value=self.departure):
             rr.assess_routes([route], self.departure)
         self.assertEqual(len(route["geometry"]), 4)
         first, middle, last = route["segments"]
-        self.assertEqual([s["heat_source"] for s in (first, middle, last)], ["esp32", "open_meteo", "open_meteo"])
+        self.assertEqual([s["heat_source"] for s in (first, middle, last)], ["esp32", "unknown", "unknown"])
         self.assertEqual(first["station_id"], "LIVE")
         self.assertEqual((first["temperature"], first["humidity"], first["heat_index"]), (32, 78, 39))
-        self.assertEqual(first["risk"], "high")
+        self.assertEqual(first["risk"], "moderate")  # 32–41: Rất thận trọng
         self.assertEqual(round(route["heat_source_percent"]["esp32"], 1), 33.3)
-        self.assertEqual(route["max_rain_probability"], 90)
+        self.assertNotIn("max_rain_probability", route)
 
-    def test_scheduled_route_uses_bounded_lstm_and_open_meteo_if_missing(self):
+    def test_scheduled_route_uses_bounded_lstm_and_leaves_uncovered_unknown(self):
         north, south = self.station("N", 10.009), self.station("S", 10.045)
         route = self.long_route()
         hour = self.departure.replace(minute=0)
@@ -411,10 +399,10 @@ class RainRoutesTests(TestCase):
         # Same-hour weather, but far enough beyond the 15-minute measurement window.
         departure = self.departure + timedelta(hours=1)
         with api.app.app_context(), patch.dict(api.app.extensions, route_heat=(lambda: [north, south], station_forecast)), \
-                patch.object(rr, "utc_now", return_value=self.departure), patch.object(rr, "http_json", side_effect=self.fake_services()):
+                patch.object(rr, "utc_now", return_value=self.departure):
             warning = rr.assess_routes([route], departure)
         first, middle, last = route["segments"]
-        self.assertEqual([s["heat_source"] for s in (first, middle, last)], ["lstm", "open_meteo", "open_meteo"])
+        self.assertEqual([s["heat_source"] for s in (first, middle, last)], ["lstm", "unknown", "unknown"])
         self.assertEqual(first["station_id"], "N")
         self.assertIsNone(first["temperature"])
         self.assertIn("LSTM", warning)
@@ -430,14 +418,104 @@ class RainRoutesTests(TestCase):
         self.assertIs(lowest, routes[1])
         self.assertIs(recommended, routes[2])
 
-    def test_open_meteo_timezone_failure_does_not_hide_valhalla_routes(self):
+    def test_routing_never_calls_open_meteo(self):
+        called_providers = []
         def service(url, *, provider, params=None, payload=None, ttl=300):
-            if provider != "valhalla":
-                raise rr.RouteError("offline", 503)
-            self.assertNotIn("date_time", payload)
+            called_providers.append(provider)
             return {"trip": self.short}
         with api.app.app_context(), patch.object(rr, "http_json", side_effect=service):
             result = rr.find_routes([10, 106], [10.004, 106], "motorcycle", self.departure)
         self.assertEqual(result["shortest_route_id"], "route-1")
-        self.assertIsNone(result["recommended_route_id"])
-        self.assertTrue(any("múi giờ" in warning for warning in result["warnings"]))
+        self.assertEqual(set(called_providers), {"valhalla"})
+        self.assertEqual(result["attribution"]["weather"], "Trạm đo IoT & LSTM")
+
+
+    def assess(self, stations, route=None):
+        route = route or self.long_route()
+        with api.app.app_context(), patch.dict(api.app.extensions, route_heat=(lambda: stations, lambda station: [])), \
+                patch.object(rr, "utc_now", return_value=self.departure):
+            warning = rr.assess_routes([route], self.departure)
+        return route, warning
+
+    def test_simulated_station_heat_is_labelled_simulated_not_esp32(self):
+        route, _ = self.assess([self.station("ESP32_11", 10.009)])
+        first = route["segments"][0]
+        self.assertEqual(first["heat_source"], "simulated")
+        self.assertEqual(round(route["heat_source_percent"]["simulated"], 1), 33.3)
+        self.assertEqual(route["heat_source_percent"]["esp32"], 0)
+
+    def test_real_station_wins_over_a_nearer_simulated_station(self):
+        # T26a: cùng trong 2 km thì dùng trạm thật, dù trạm mô phỏng gần đoạn đường hơn.
+        real = self.station("ESP32_01", 10.012, heat=37)
+        simulated = self.station("ESP32_11", 10.009, heat=39)
+        route, _ = self.assess([simulated, real])
+        first = route["segments"][0]
+        self.assertEqual(first["heat_source"], "esp32")
+        self.assertEqual(first["station_id"], "ESP32_01")
+        self.assertEqual(first["heat_index"], 37)
+        self.assertEqual(route["heat_source_percent"]["simulated"], 0)
+
+    def lstm_route(self, stations, forecast_ids):
+        """Đi sau 30 phút: quá cửa sổ số đo 15 phút, chỉ còn dự báo LSTM."""
+        hour = self.departure.replace(minute=0)
+        forecast = [{"time": (hour + timedelta(hours=i)).isoformat(), "heat_index": 36 + i} for i in range(1, 6)]
+        route = self.long_route()
+        with api.app.app_context(), patch.dict(api.app.extensions, route_heat=(
+                lambda: stations, lambda st: forecast if st["device_id"] in forecast_ids else [])), \
+                patch.object(rr, "utc_now", return_value=self.departure):
+            rr.assess_routes([route], self.departure + timedelta(minutes=30))
+        return route["segments"][0]
+
+    def test_real_station_forecast_wins_over_a_nearer_simulated_forecast(self):
+        first = self.lstm_route([self.station("ESP32_11", 10.009), self.station("ESP32_01", 10.012)],
+                                {"ESP32_01", "ESP32_11"})
+        self.assertEqual((first["heat_source"], first["station_id"]), ("lstm", "ESP32_01"))
+
+    def test_forecast_of_a_simulated_station_is_labelled_simulated(self):
+        # Dự báo chạy trên chuỗi số liệu mô phỏng: không được ghi là LSTM của trạm thật.
+        first = self.lstm_route([self.station("ESP32_11", 10.009)], {"ESP32_11"})
+        self.assertEqual((first["heat_source"], first["station_id"]), ("simulated", "ESP32_11"))
+
+    def test_simulated_station_is_used_only_without_a_real_one(self):
+        route, _ = self.assess([self.station("ESP32_11", 10.009), self.station("ESP32_01", 10.045)])
+        first, _, last = route["segments"]
+        self.assertEqual((first["heat_source"], first["station_id"]), ("simulated", "ESP32_11"))
+        self.assertEqual((last["heat_source"], last["station_id"]), ("esp32", "ESP32_01"))
+
+    def test_real_station_near_route_reports_rain_but_does_not_change_ranking(self):
+        dry, _ = self.assess([self.station("ESP32_01", 10.009, rain=False)])
+        wet, _ = self.assess([self.station("ESP32_01", 10.009, rain=True)])
+        self.assertEqual(dry["rain_notices"], [])
+        self.assertEqual(len(wet["rain_notices"]), 1)
+        notice = wet["rain_notices"][0]
+        self.assertEqual(notice["station_id"], "ESP32_01")
+        self.assertEqual(notice["measured_at"], (self.departure - timedelta(seconds=30)).isoformat())
+        self.assertIn("Trạm ESP32_01 gần tuyến đang ghi nhận có mưa", notice["text"])
+        self.assertIn("10:29", notice["text"])  # giờ đo theo giờ Việt Nam
+        self.assertEqual(dry["combined_exposure_minutes"], wet["combined_exposure_minutes"])
+
+    def test_simulated_or_far_station_rain_is_never_reported(self):
+        simulated, _ = self.assess([self.station("ESP32_11", 10.009, rain=True)])
+        far, _ = self.assess([self.station("ESP32_01", 10.2, rain=True)])
+        stale, _ = self.assess([self.station("ESP32_01", 10.009, rain=True, seconds_old=600)])
+        self.assertEqual(simulated["rain_notices"], [])
+        self.assertEqual(far["rain_notices"], [])
+        self.assertEqual(stale["rain_notices"], [])
+
+    def test_ranking_reasons_talk_about_heat_only(self):
+        with api.app.app_context(), patch.object(rr, "http_json", return_value={"trip": self.short}):
+            result = rr.find_routes([10, 106], [10.004, 106], "motorcycle", self.departure)
+        text = " ".join(result["reasons"].values()) + " " + result["method"]
+        self.assertNotIn("mưa", text)
+        self.assertNotIn("rain", text)
+        self.assertIn("nóng bức", result["reasons"]["lowest_risk"])
+        route = result["routes"][0]
+        self.assertIn("rain_notices", route)
+        self.assertNotIn("rain_score", route)
+
+    def test_unranked_routes_explain_why_with_data_share(self):
+        route, warning = self.assess([self.station("ESP32_01", 10.009)])
+        self.assertIsNone(route["combined_exposure_minutes"])
+        self.assertIn("33%", warning)
+        self.assertIn("2 km", warning)
+        self.assertNotIn("mưa", warning)

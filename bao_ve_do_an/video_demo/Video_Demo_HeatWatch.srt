@@ -1,0 +1,302 @@
+﻿1
+00:00:01,000 --> 00:00:07,231
+Kính chào quý thầy cô.
+Em là Lê Đức Tiến, lớp D22CNTT03.
+
+2
+00:00:07,431 --> 00:00:11,461
+Sau đây em xin trình diễn sản phẩm đồ án:
+hệ thống IoT HeatWatch.
+
+3
+00:00:11,661 --> 00:00:16,162
+Hệ thống theo dõi và dự báo chỉ số nóng bức,
+giúp người dân chủ động tránh nắng nóng.
+
+4
+00:00:17,512 --> 00:00:20,970
+Hệ thống gồm trạm đo
+dùng vi điều khiển ESP32,
+
+5
+00:00:21,170 --> 00:00:24,356
+máy chủ Flask với cơ sở dữ liệu MySQL,
+
+6
+00:00:24,556 --> 00:00:28,685
+trang web công khai kèm trang quản trị,
+và ứng dụng di động Flutter.
+
+7
+00:00:28,885 --> 00:00:32,019
+Trạm gửi số đo lên máy chủ
+qua mạng di động 4G.
+
+8
+00:00:32,219 --> 00:00:34,458
+Giao thức truyền tin là MQTT.
+
+9
+00:00:34,658 --> 00:00:38,421
+Máy chủ lưu số đo
+và chạy mô hình dự báo LSTM.
+
+10
+00:00:38,621 --> 00:00:42,271
+Khi trời quá nóng, máy chủ
+gửi cảnh báo qua bot Telegram.
+
+11
+00:00:44,321 --> 00:00:49,247
+Đây là trạm đo thật ESP32_01,
+đặt tại Phú Hòa, Thủ Dầu Một.
+
+12
+00:00:49,447 --> 00:00:55,320
+Trạm đọc nhiệt độ, độ ẩm, GPS, mưa và bụi
+mỗi hai giây, hiện lên màn hình OLED.
+
+13
+00:00:55,520 --> 00:00:59,139
+Cứ mười giây, trạm gửi
+một bản tin qua 4G lên máy chủ.
+
+14
+00:00:59,339 --> 00:01:05,051
+Trang quản trị lưu hơn 43.000 số đo thật
+của trạm, từ 29/10 đến 18/12.
+
+15
+00:01:05,251 --> 00:01:09,092
+Lọc ngày 14/12,
+các dòng số đo cách nhau 10 giây.
+
+16
+00:01:11,842 --> 00:01:15,170
+Trên web công khai, khách
+không cần đăng nhập vẫn xem thời tiết.
+
+17
+00:01:15,370 --> 00:01:20,951
+Thẻ Hiện tại là số đo thật gần nhất
+của Trạm 01, ghi lúc 8 giờ 30 ngày 18/12.
+
+18
+00:01:21,151 --> 00:01:24,054
+Màu thẻ đổi theo năm mức nóng bức
+của thang NOAA.
+
+19
+00:01:24,254 --> 00:01:30,093
+Máy chủ lấy 12 giờ số đo gần nhất,
+đưa vào mô hình LSTM để dự báo 5 giờ tới.
+
+20
+00:01:30,293 --> 00:01:33,450
+Dự báo chỉ chạy
+khi số đo mới nhất chưa quá 2 giờ.
+
+21
+00:01:33,650 --> 00:01:37,805
+Trên bản đồ, Trạm 01 là trạm thật,
+các trạm khác là trạm mô phỏng.
+
+22
+00:01:41,555 --> 00:01:46,228
+Trên ứng dụng di động, người dùng
+đăng ký bằng họ tên, email và mật khẩu.
+
+23
+00:01:46,428 --> 00:01:49,480
+Ô nào nhập hợp lệ sẽ hiện
+dấu tích xanh ngay khi gõ.
+
+24
+00:01:49,680 --> 00:01:53,652
+Sau khi đăng ký, máy chủ gửi email
+chứa liên kết xác minh tài khoản.
+
+25
+00:01:53,852 --> 00:01:56,420
+Đăng nhập xong, phiên được giữ 30 ngày.
+
+26
+00:01:56,620 --> 00:01:59,701
+Nếu quên mật khẩu,
+người dùng đặt lại qua email.
+
+27
+00:02:01,951 --> 00:02:06,395
+Màn hình Thời tiết tự lấy vị trí
+và chọn trạm gần nhất trong bán kính 3 km.
+
+28
+00:02:06,595 --> 00:02:10,887
+Ứng dụng hiện số đo gần nhất của trạm,
+mức nóng bức và lời khuyên sức khỏe.
+
+29
+00:02:11,087 --> 00:02:15,089
+Biểu đồ dự báo một đến năm giờ tới
+hiện khi trạm có đủ số đo mới.
+
+30
+00:02:18,339 --> 00:02:21,078
+Tính năng tìm đường tránh nóng
+nằm ở tab Bản đồ.
+
+31
+00:02:21,278 --> 00:02:23,599
+Em nhập điểm đến và chọn giờ khởi hành.
+
+32
+00:02:23,799 --> 00:02:26,657
+Máy chủ tìm địa điểm bằng dịch vụ Nominatim.
+
+33
+00:02:26,857 --> 00:02:29,864
+Rồi lấy tối đa ba tuyến xe máy từ Valhalla.
+
+34
+00:02:30,064 --> 00:02:34,531
+Mỗi tuyến được chia thành các đoạn ngắn,
+gán chỉ số nóng bức lúc xe đi qua đoạn đó.
+
+35
+00:02:34,731 --> 00:02:38,335
+Tuyến được xếp hạng theo mức phơi nhiễm nóng,
+thời gian và quãng đường.
+
+36
+00:02:38,535 --> 00:02:42,308
+Em chọn tuyến và bấm bắt đầu,
+ứng dụng dẫn đường theo GPS.
+
+37
+00:02:46,058 --> 00:02:50,842
+Người dùng cũng có thể hỏi bằng giọng nói,
+chỉ cần nói câu gọi: Xin chào trợ lý.
+
+38
+00:02:51,042 --> 00:02:56,972
+Em hỏi: Bây giờ ngoài trời có nóng không?
+Trợ lý trả lời bằng số đo của trạm gần nhất.
+
+39
+00:02:57,172 --> 00:03:00,953
+Máy chủ ghép số đo của trạm gần nhất
+rồi nhờ Gemini trả lời.
+
+40
+00:03:01,153 --> 00:03:06,073
+Em nói: Tìm đường mát đến chợ Thủ Dầu Một,
+trợ lý tự mở bản đồ và tìm tuyến.
+
+41
+00:03:06,273 --> 00:03:10,862
+Với yêu cầu gây hại, như xâm nhập wifi
+của người khác, trợ lý từ chối.
+
+42
+00:03:14,112 --> 00:03:18,113
+Để nhận cảnh báo, em vào Cài đặt
+và bấm Kết nối Telegram.
+
+43
+00:03:18,313 --> 00:03:20,794
+Máy chủ tạo mã liên kết dùng trong 10 phút.
+
+44
+00:03:20,994 --> 00:03:24,595
+Ứng dụng mở Telegram,
+em bấm nút Start để liên kết.
+
+45
+00:03:24,795 --> 00:03:28,723
+Bot báo liên kết thành công,
+và ứng dụng hiện trạng thái Đã kết nối.
+
+46
+00:03:31,473 --> 00:03:35,814
+Tab Cảnh báo liệt kê các đợt nóng thật
+mà trạm đã ghi, kèm giờ và mức nóng bức.
+
+47
+00:03:36,014 --> 00:03:41,014
+Bình thường, bot chỉ gửi khi chỉ số nóng bức
+tại trạm thật từ 41 °C trở lên.
+
+48
+00:03:41,214 --> 00:03:45,772
+Để minh họa trong video, em hạ tạm
+ngưỡng gửi xuống thấp hơn chỉ số hiện tại.
+
+49
+00:03:45,972 --> 00:03:50,698
+Tin cảnh báo gồm tên trạm, khu vực,
+giờ đo, mức nóng bức và lời khuyên.
+
+50
+00:03:50,898 --> 00:03:55,015
+Hai nút cho phép xem chi tiết trong ứng dụng,
+hoặc tắt cảnh báo trong hai giờ.
+
+51
+00:03:58,265 --> 00:03:59,968
+Tiếp theo là trang quản trị.
+
+52
+00:04:00,168 --> 00:04:04,843
+Trang Tổng quan hiện số trạm đang hoạt động,
+số cảnh báo và vị trí trạm trên bản đồ.
+
+53
+00:04:05,043 --> 00:04:09,691
+Mục Quản lý thiết bị cho phép thêm trạm,
+sửa tên, tọa độ hoặc tạm ngưng trạm.
+
+54
+00:04:09,891 --> 00:04:12,384
+Trạm bị tạm ngưng vẫn giữ lịch sử số đo.
+
+55
+00:04:12,584 --> 00:04:15,666
+Mục Lịch sử cho phép xuất dữ liệu ra tệp CSV.
+
+56
+00:04:18,416 --> 00:04:23,131
+Mục Người dùng liệt kê tài khoản,
+ngày tạo, kết nối Telegram và trạng thái.
+
+57
+00:04:23,331 --> 00:04:27,544
+Quản trị viên có thể khóa tài khoản,
+khi đó mọi phiên đăng nhập bị hủy ngay.
+
+58
+00:04:27,744 --> 00:04:32,894
+Hoặc đặt mật khẩu tạm. Lần đăng nhập sau,
+người dùng bắt buộc đổi mật khẩu.
+
+59
+00:04:33,094 --> 00:04:37,242
+Yêu cầu hỗ trợ gửi từ ứng dụng
+cũng hiện tại đây để quản trị viên xử lý.
+
+60
+00:04:39,292 --> 00:04:45,071
+Hệ thống đã đáp ứng các nghiệp vụ chính:
+đo, dự báo, tìm đường, trợ lý và cảnh báo.
+
+61
+00:04:45,271 --> 00:04:47,731
+Hạn chế là mạng lưới mới có một trạm thật.
+
+62
+00:04:47,931 --> 00:04:53,616
+Mô hình LSTM cần học lại từ số đo của trạm,
+vì trạm đo nóng hơn dữ liệu huấn luyện.
+
+63
+00:04:53,816 --> 00:04:56,378
+Em xin cảm ơn quý thầy cô đã theo dõi.

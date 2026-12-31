@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Đăng nhập quản trị · HeatWatch</title>
+  <link rel="stylesheet" href="static/admin.css">
+  <script src="config.js"></script>
+  <script src="api_bridge.js"></script>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: #0b1220;
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    .login-card {
+      width: min(400px, calc(100vw - 32px));
+      background: #111b2e;
+      border: 1px solid #24324d;
+      border-radius: 18px;
+      padding: 28px 24px;
+      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.4);
+    }
+    .login-card h1 {
+      margin: 0 0 6px;
+      font-size: 22px;
+    }
+    .login-card p.sub {
+      margin: 0 0 18px;
+      font-size: 13px;
+      color: #94a3b8;
+    }
+    .field {
+      margin-bottom: 14px;
+    }
+    .field label {
+      display: block;
+      font-size: 13px;
+      margin-bottom: 6px;
+      color: #cbd5e1;
+    }
+    .field input {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 11px 12px;
+      border-radius: 10px;
+      border: 1px solid #334155;
+      background: #0b1220;
+      color: #f8fafc;
+      font-size: 14px;
+    }
+    .btn {
+      width: 100%;
+      padding: 12px;
+      border: 0;
+      border-radius: 10px;
+      background: #155eef;
+      color: #fff;
+      font-weight: 700;
+      font-size: 15px;
+      cursor: pointer;
+    }
+    .btn:disabled {
+      opacity: 0.6;
+      cursor: wait;
+    }
+    .err {
+      display: none;
+      margin-bottom: 14px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(220, 38, 38, 0.16);
+      border: 1px solid rgba(248, 113, 113, 0.45);
+      color: #fecaca;
+      font-size: 13px;
+    }
+    .links {
+      margin-top: 16px;
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+    }
+    .links a {
+      color: #60a5fa;
+      text-decoration: none;
+    }
+  </style>
+</head>
+<body>
+  <main class="login-card">
+    <h1>HeatWatch Admin</h1>
+    <p class="sub" id="api-label">Máy chủ: đang tải…</p>
+    <div id="err-box" class="err"></div>
+    <form id="login-form">
+      <div class="field">
+        <label for="username">Tên đăng nhập</label>
+        <input id="username" name="username" autocomplete="username" required>
+      </div>
+      <div class="field">
+        <label for="password">Mật khẩu</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+      </div>
+      <button id="submit-btn" class="btn" type="submit">Đăng nhập</button>
+    </form>
+    <div class="links">
+      <a href="index.html">← Trang công khai</a>
+    </div>
+  </main>
+  <script>
+    (function () {
+      var label = document.getElementById("api-label");
+      label.textContent = "Máy chủ API: " + (window.HEATWATCH_API_BASE || window.location.origin);
+
+      // Nếu đã có phiên đăng nhập thì vào thẳng admin.html
+      fetch("/api/admin/session")
+        .then(function (r) { return r.json(); })
+        .then(function (d) { if (d && d.authenticated) window.location.replace("admin.html"); })
+        .catch(function () {});
+
+      var form = document.getElementById("login-form");
+      var errBox = document.getElementById("err-box");
+      var btn = document.getElementById("submit-btn");
+
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        errBox.style.display = "none";
+        btn.disabled = true;
+        fetch("/api/admin/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            username: document.getElementById("username").value.trim(),
+            password: document.getElementById("password").value
+          })
+        })
+          .then(function (r) {
+            return r.json().then(function (body) { return { ok: r.ok, body: body }; });
+          })
+          .then(function (res) {
+            if (res.ok && res.body && res.body.ok) {
+              window.location.replace("admin.html");
+            } else {
+              errBox.textContent = (res.body && res.body.error) || "Đăng nhập thất bại.";
+              errBox.style.display = "block";
+            }
+          })
+          .catch(function () {
+            errBox.textContent = "Không kết nối được tới máy chủ API.";
+            errBox.style.display = "block";
+          })
+          .finally(function () {
+            btn.disabled = false;
+          });
+      });
+    })();
+  </script>
+</body>
+</html>

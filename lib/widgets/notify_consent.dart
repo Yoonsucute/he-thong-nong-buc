@@ -5,8 +5,10 @@ import 'package:flutter/services.dart';
 
 import '../l10n/app_strings.dart';
 import '../models/notify.dart';
+import '../services/account_session.dart';
 import '../services/api_service.dart';
 import '../services/open_link.dart' as links;
+import 'account_sheet.dart';
 
 IconData notifyIcon(String channel) => switch (channel) {
   'telegram' => Icons.send_rounded,
@@ -49,60 +51,83 @@ Future<String?> showNotifyConsent(
   );
 }
 
-/// Mở khung kết nối [channel] với máy chủ thật; trả về true khi đã kết nối.
+bool _telegramDialogOpen = false;
+
+/// Mở popup "Liên kết Telegram để nhận cảnh báo nắng nóng"; trả về true khi đã liên kết.
 Future<bool> connectNotifyChannel(
   BuildContext context, {
   required ApiService api,
-  required String client,
+  required String token,
   required NotifyChannel channel,
 }) async {
-  final linked = await showModalBottomSheet<bool>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    showDragHandle: true,
-    builder: (_) => NotifyLinkSheet(
-      channel: channel,
-      requestLink: () => api.notifyLink(channel.id, client),
-      checkStatus: api.notifyLinkStatus,
-      openUrl: links.openExternalUrl,
-    ),
-  );
-  return linked ?? false;
+  if (_telegramDialogOpen) return false;
+  _telegramDialogOpen = true;
+  try {
+    final linked = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => Dialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Padding(
+            padding: const EdgeInsets.only(top: 20),
+            child: NotifyLinkSheet(
+              channel: channel,
+              requestLink: ({bool resend = false}) =>
+                  api.notifyLink(channel.id, token, resend: resend),
+              verifyCode: (code) => api.notifyVerify(code, token),
+              checkStatus: (linkToken) => api.notifyLinkStatus(linkToken, token),
+              openUrl: links.openExternalUrl,
+            ),
+          ),
+        ),
+      ),
+    );
+    return linked ?? false;
+  } finally {
+    _telegramDialogOpen = false;
+  }
 }
 
-/// Khung hướng dẫn: mở bot, gửi mã 6 số; tự hỏi máy chủ tới khi kết nối xong.
+/// Popup "Liên kết Telegram để nhận cảnh báo nắng nóng":
+/// - Nút "Mở Telegram" (mở `t.me/<bot_username>?start=<link_token>`)
+/// - Ô nhập mã 6 số
+/// - Nút "Xác nhận"
+/// - Nút "Gửi lại mã" (chờ 60s)
+/// - Nút "Để sau"
 class NotifyLinkSheet extends StatefulWidget {
   const NotifyLinkSheet({
     super.key,
     required this.channel,
     required this.requestLink,
-    required this.checkStatus,
+    required this.verifyCode,
     required this.openUrl,
-    this.pollEvery = const Duration(seconds: 2),
+    this.checkStatus,
   });
 
   final NotifyChannel channel;
-  final Future<NotifyLink> Function() requestLink;
-  final Future<NotifyLinkStatus> Function(String code) checkStatus;
+  final Future<NotifyLink> Function({bool resend}) requestLink;
+  final Future<Map<String, dynamic>> Function(String code) verifyCode;
   final Future<bool> Function(String url) openUrl;
-  final Duration pollEvery;
+  final Future<NotifyLinkStatus> Function(String token)? checkStatus;
 
   @override
   State<NotifyLinkSheet> createState() => _NotifyLinkSheetState();
 }
 
-enum _LinkPhase { loading, waiting, linked, expired, failed }
+enum _LinkPhase { loading, waiting, linked, failed }
 
 class _NotifyLinkSheetState extends State<NotifyLinkSheet> {
   _LinkPhase _phase = _LinkPhase.loading;
   NotifyLink? _link;
   String _error = '', _who = '';
-  Timer? _poll;
-
-  /// Số lần đã hỏi máy chủ; đủ thời gian sống của mã thì coi như hết hạn.
-  int _ticks = 0;
-  bool _checking = false;
+  String? _verifyError;
+  bool _verifying = false;
+  int _resendCooldown = 0;
+  Timer? _cooldownTimer;
+  Timer? _pollTimer;
+  final _codeController = TextEditingController();
   int _attempt = 0;
 
   @override
@@ -113,68 +138,95 @@ class _NotifyLinkSheetState extends State<NotifyLinkSheet> {
 
   @override
   void dispose() {
-    _poll?.cancel();
+    _cooldownTimer?.cancel();
+    _pollTimer?.cancel();
+    _codeController.dispose();
     super.dispose();
   }
 
-  Future<void> _request() async {
-    _poll?.cancel();
+  void _startPolling(String linkToken) {
+    _pollTimer?.cancel();
+    if (widget.checkStatus == null) return;
+    _pollTimer = Timer.periodic(const Duration(seconds: 2), (timer) async {
+      if (!mounted || _phase != _LinkPhase.waiting) {
+        timer.cancel();
+        return;
+      }
+      try {
+        final st = await widget.checkStatus!(linkToken);
+        if (!mounted) return;
+        if (st.status == 'linked') {
+          timer.cancel();
+          setState(() {
+            _phase = _LinkPhase.linked;
+            _who = st.name;
+          });
+        }
+      } catch (_) {}
+    });
+  }
+
+  void _startCooldown([int seconds = 60]) {
+    _cooldownTimer?.cancel();
+    setState(() => _resendCooldown = seconds);
+    _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_resendCooldown <= 1) {
+        timer.cancel();
+        setState(() => _resendCooldown = 0);
+      } else {
+        setState(() => _resendCooldown--);
+      }
+    });
+  }
+
+  Future<void> _request({bool resend = false}) async {
     final attempt = ++_attempt;
     setState(() {
-      _phase = _LinkPhase.loading;
+      if (!resend) _phase = _LinkPhase.loading;
       _error = '';
+      _verifyError = null;
     });
     try {
-      final link = await widget.requestLink();
+      final link = await widget.requestLink(resend: resend);
       if (!mounted || attempt != _attempt) return;
       setState(() {
         _link = link;
         _phase = _LinkPhase.waiting;
-        _ticks = 0;
       });
-      _poll = Timer.periodic(widget.pollEvery, (_) => _check());
+      _startPolling(link.linkToken);
+      if (resend) {
+        _startCooldown(link.resendCooldown);
+        if (link.codeResent && mounted) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            SnackBar(
+              content: Text(AppStrings.of(context).notifyResentCode),
+            ),
+          );
+        }
+      }
     } catch (error) {
       if (!mounted || attempt != _attempt) return;
-      setState(() {
-        _phase = _LinkPhase.failed;
-        _error = '$error';
-      });
-    }
-  }
-
-  Future<void> _check() async {
-    final link = _link;
-    if (link == null || _checking || _phase != _LinkPhase.waiting) return;
-    _ticks++;
-    if (widget.pollEvery * _ticks >= link.expiresIn) {
-      _poll?.cancel();
-      setState(() => _phase = _LinkPhase.expired);
-      return;
-    }
-    _checking = true;
-    try {
-      final status = await widget.checkStatus(link.code);
-      if (!mounted || _link != link || _phase != _LinkPhase.waiting) return;
-      if (status.linked) {
-        _poll?.cancel();
+      if (resend) {
+        setState(() => _verifyError = '$error');
+      } else {
         setState(() {
-          _phase = _LinkPhase.linked;
-          _who = status.name;
+          _phase = _LinkPhase.failed;
+          _error = '$error';
         });
-      } else if (!status.pending) {
-        _poll?.cancel();
-        setState(() => _phase = _LinkPhase.expired);
       }
-    } catch (_) {
-      // Mất mạng một lúc: hỏi lại ở lần sau.
-    } finally {
-      _checking = false;
     }
   }
 
   Future<void> _open() async {
     final url = _link?.url;
     if (url == null) return;
+    if (_resendCooldown == 0) {
+      _startCooldown(_link?.resendCooldown ?? 60);
+    }
     final ok = await widget.openUrl(url);
     if (!ok && mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
@@ -187,14 +239,31 @@ class _NotifyLinkSheetState extends State<NotifyLinkSheet> {
     }
   }
 
-  Future<void> _copy() async {
-    final code = _link?.code;
-    if (code == null) return;
-    await Clipboard.setData(ClipboardData(text: code));
-    if (!mounted) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(content: Text(AppStrings.of(context).notifyCopied)),
-    );
+  Future<void> _verify() async {
+    final code = _codeController.text.trim();
+    if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+      setState(() => _verifyError = AppStrings.of(context).notifyNeed6Digits);
+      return;
+    }
+    setState(() {
+      _verifying = true;
+      _verifyError = null;
+    });
+    try {
+      final res = await widget.verifyCode(code);
+      if (!mounted) return;
+      setState(() {
+        _verifying = false;
+        _phase = _LinkPhase.linked;
+        _who = '${res['name'] ?? ''}';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _verifying = false;
+        _verifyError = '$error';
+      });
+    }
   }
 
   @override
@@ -202,9 +271,8 @@ class _NotifyLinkSheetState extends State<NotifyLinkSheet> {
     final s = AppStrings.of(context);
     final theme = Theme.of(context);
     final link = _link;
-    final name = widget.channel.name;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(22, 0, 22, 24),
+      padding: const EdgeInsets.fromLTRB(22, 0, 22, 20),
       child: Column(
         key: const ValueKey('notify-link-sheet'),
         mainAxisSize: MainAxisSize.min,
@@ -219,7 +287,9 @@ class _NotifyLinkSheetState extends State<NotifyLinkSheet> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  s.notifyLinkTitle(name),
+                  s.isVi
+                      ? 'Liên kết Telegram để nhận cảnh báo nắng nóng'
+                      : 'Link Telegram for heat alerts',
                   style: theme.textTheme.titleMedium,
                 ),
               ),
@@ -237,7 +307,21 @@ class _NotifyLinkSheetState extends State<NotifyLinkSheet> {
                 style: TextStyle(color: theme.colorScheme.error),
               ),
               const SizedBox(height: 12),
-              FilledButton(onPressed: _request, child: Text(s.notifyNewCode)),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    key: const ValueKey('notify-later-btn'),
+                    onPressed: () => Navigator.of(context).pop(false),
+                    child: Text(s.notifyLater),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: () => _request(),
+                    child: Text(s.notifyNewCode),
+                  ),
+                ],
+              ),
             ],
             _LinkPhase.linked => [
               Row(
@@ -246,7 +330,7 @@ class _NotifyLinkSheetState extends State<NotifyLinkSheet> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      s.notifyLinked(name, _who),
+                      s.notifyLinkedShort(_who),
                       key: const ValueKey('notify-linked'),
                     ),
                   ),
@@ -259,75 +343,74 @@ class _NotifyLinkSheetState extends State<NotifyLinkSheet> {
                 child: Text(s.notifyDone),
               ),
             ],
-            _LinkPhase.waiting || _LinkPhase.expired => [
-              Text(s.notifyStepOpen(name, link?.bot ?? '', link?.url != null)),
-              const SizedBox(height: 14),
-              Text(
-                s.notifyStepCode,
-                style: theme.textTheme.labelMedium,
-                textAlign: TextAlign.center,
-              ),
-              SelectableText(
-                link?.code ?? '',
-                key: const ValueKey('notify-code'),
-                textAlign: TextAlign.center,
-                style: theme.textTheme.displaySmall?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 6,
-                  color: _phase == _LinkPhase.expired
-                      ? theme.disabledColor
-                      : null,
+            _LinkPhase.waiting => [
+              Text(s.notifyLinkSteps(link?.bot ?? '')),
+              const SizedBox(height: 12),
+              if (link?.url != null)
+                FilledButton.icon(
+                  key: const ValueKey('notify-open'),
+                  onPressed: _open,
+                  icon: const Icon(Icons.send_rounded, size: 18),
+                  label: Text(s.isVi ? 'Mở Telegram' : 'Open Telegram'),
                 ),
+              const SizedBox(height: 14),
+              TextField(
+                key: const ValueKey('notify-otp-input'),
+                controller: _codeController,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                textAlign: TextAlign.center,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 6,
+                ),
+                decoration: InputDecoration(
+                  labelText: s.isVi ? 'Mã xác nhận 6 số' : '6-digit code',
+                  hintText: '000000',
+                  counterText: '',
+                  errorText: _verifyError,
+                  border: const OutlineInputBorder(),
+                ),
+                onSubmitted: (_) => _verifying ? null : _verify(),
               ),
               const SizedBox(height: 12),
-              if (_phase == _LinkPhase.expired) ...[
-                Text(
-                  s.notifyExpired,
-                  key: const ValueKey('notify-expired'),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: theme.colorScheme.error),
-                ),
-                const SizedBox(height: 10),
-                FilledButton(
-                  key: const ValueKey('notify-new-code'),
-                  onPressed: _request,
-                  child: Text(s.notifyNewCode),
-                ),
-              ] else ...[
-                Wrap(
-                  alignment: WrapAlignment.center,
-                  spacing: 10,
-                  runSpacing: 8,
-                  children: [
-                    if (link?.url != null)
-                      FilledButton.icon(
-                        key: const ValueKey('notify-open'),
-                        onPressed: _open,
-                        icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                        label: Text(s.notifyOpen(name)),
-                      ),
-                    OutlinedButton.icon(
-                      key: const ValueKey('notify-copy'),
-                      onPressed: _copy,
-                      icon: const Icon(Icons.copy_rounded, size: 18),
-                      label: Text(s.notifyCopy),
+              FilledButton(
+                key: const ValueKey('notify-verify-btn'),
+                onPressed: _verifying ? null : _verify,
+                child: _verifying
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text(s.isVi ? 'Xác nhận' : 'Confirm'),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  TextButton(
+                    key: const ValueKey('notify-resend-btn'),
+                    onPressed: _resendCooldown > 0
+                        ? null
+                        : () => _request(resend: true),
+                    child: Text(
+                      _resendCooldown > 0
+                          ? s.notifyResendIn(_resendCooldown)
+                          : (s.isVi ? 'Gửi lại mã' : 'Resend code'),
                     ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                    const SizedBox(width: 8),
-                    Flexible(child: Text(s.notifyWaiting)),
-                  ],
-                ),
-              ],
+                  ),
+                  TextButton(
+                    key: const ValueKey('notify-later-btn'),
+                    onPressed: () => Navigator.of(context).pop(false),
+                    child: Text(s.notifyLater),
+                  ),
+                ],
+              ),
             ],
           },
         ],
@@ -337,15 +420,17 @@ class _NotifyLinkSheetState extends State<NotifyLinkSheet> {
 }
 
 /// Thẻ trong tab Cài đặt: trạng thái từng kênh, kết nối / tắt, gửi tin thử.
+/// Liên kết gắn với tài khoản: chưa đăng nhập thì bấm Kết nối sẽ mở màn
+/// đăng ký/đăng nhập trước, xong mới tới bước kết nối.
 class NotifyChannelsCard extends StatefulWidget {
   const NotifyChannelsCard({
     super.key,
     required this.api,
-    required this.clientId,
+    required this.session,
   });
 
   final ApiService api;
-  final Future<String> Function() clientId;
+  final AccountSession session;
 
   @override
   State<NotifyChannelsCard> createState() => _NotifyChannelsCardState();
@@ -354,42 +439,67 @@ class NotifyChannelsCard extends StatefulWidget {
 class _NotifyChannelsCardState extends State<NotifyChannelsCard> {
   List<NotifyChannel>? _channels;
   String? _error;
-  String _client = '';
   bool _busy = false;
+  bool? _signedIn;
 
   @override
   void initState() {
     super.initState();
+    widget.session.addListener(_sessionChanged);
     unawaited(_load());
   }
 
+  @override
+  void dispose() {
+    widget.session.removeListener(_sessionChanged);
+    super.dispose();
+  }
+
+  void _sessionChanged() {
+    if (_signedIn != widget.session.signedIn) unawaited(_load());
+  }
+
   Future<void> _load() async {
+    final token = widget.session.token;
+    _signedIn = token != null;
     try {
-      _client = await widget.clientId();
-      final channels = await widget.api.notifyChannels(_client);
+      // Chưa đăng nhập: chỉ biết máy chủ có bot nào (API công khai).
+      final channels = token == null
+          ? await widget.api.accountConfig()
+          : await widget.api.notifyChannels(token);
       if (!mounted) return;
       setState(() {
         _channels = channels;
         _error = null;
       });
     } catch (error) {
+      if (await widget.session.handleError(error)) return;
       if (!mounted) return;
       setState(() => _error = '$error');
     }
   }
 
-  Future<void> _run(Future<void> Function() action, {String? done}) async {
+  Future<void> _run(
+    Future<void> Function(String token) action, {
+    String? done,
+  }) async {
     if (_busy) return;
+    final token = await ensureSignedIn(
+      context,
+      api: widget.api,
+      session: widget.session,
+    );
+    if (token == null || !mounted) return;
     setState(() => _busy = true);
     try {
-      await action();
+      await action(token);
       if (done != null && mounted) {
         ScaffoldMessenger.maybeOf(
           context,
         )?.showSnackBar(SnackBar(content: Text(done)));
       }
     } catch (error) {
-      if (mounted) {
+      if (!await widget.session.handleError(error) && mounted) {
         ScaffoldMessenger.maybeOf(
           context,
         )?.showSnackBar(SnackBar(content: Text('$error')));
@@ -400,10 +510,24 @@ class _NotifyChannelsCardState extends State<NotifyChannelsCard> {
     await _load();
   }
 
+  Future<void> _connect(NotifyChannel channel) => _run((token) async {
+    // Vừa đăng nhập: tài khoản có thể đã kết nối kênh này từ máy khác.
+    final current = await widget.api.notifyChannels(token);
+    if (current.any((c) => c.id == channel.id && c.linked)) return;
+    if (!mounted) return;
+    await connectNotifyChannel(
+      context,
+      api: widget.api,
+      token: token,
+      channel: channel,
+    );
+  });
+
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
     final channels = _channels;
+    final signedIn = widget.session.signedIn;
     final anyAvailable = channels?.any((c) => c.available) ?? false;
     final anyLinked = channels?.any((c) => c.linked) ?? false;
     return Column(
@@ -412,6 +536,14 @@ class _NotifyChannelsCardState extends State<NotifyChannelsCard> {
       children: [
         Text(s.notifyCardTitle, style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 6),
+        if (!signedIn)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(
+              s.accountNeedLogin,
+              key: const ValueKey('notify-need-login'),
+            ),
+          ),
         if (channels == null && _error == null)
           // Chữ tĩnh thay vòng xoay: thẻ nằm cuối trang, không cần động.
           Text(s.notifyLoading)
@@ -422,17 +554,38 @@ class _NotifyChannelsCardState extends State<NotifyChannelsCard> {
           )
         else ...[
           if (!anyAvailable) Text(s.notifyNoChannels),
-          for (final channel in channels)
+          for (final channel in channels.where((c) => c.id == 'telegram'))
             ListTile(
               key: ValueKey('notify-row-${channel.id}'),
               contentPadding: EdgeInsets.zero,
+              onTap: channel.linked && channel.botUrl.isNotEmpty
+                  ? () => links.openExternalUrl(channel.botUrl)
+                  : null,
               leading: Icon(notifyIcon(channel.id)),
-              title: Text(channel.name),
+              title: Row(
+                children: [
+                  Flexible(child: Text(channel.name)),
+                  if (channel.linked) ...[
+                    const SizedBox(width: 6),
+                    Icon(
+                      Icons.check_circle_rounded,
+                      key: ValueKey('notify-linked-${channel.id}'),
+                      size: 18,
+                      color: Colors.green,
+                      semanticLabel: s.isVi ? 'Đã liên kết' : 'Linked',
+                    ),
+                  ],
+                ],
+              ),
               subtitle: Text(
                 !channel.available
                     ? s.notifyNotOnServer
                     : channel.linked
-                    ? s.notifyLinkedAs(channel.linkedName)
+                    ? (channel.linkedName.isEmpty
+                        ? (s.isVi ? 'Đã liên kết Telegram' : 'Telegram linked')
+                        : (s.isVi
+                            ? 'Đã liên kết Telegram · ${channel.linkedName}'
+                            : 'Telegram linked · ${channel.linkedName}'))
                     : s.notifyNotLinked,
               ),
               trailing: !channel.available
@@ -443,40 +596,52 @@ class _NotifyChannelsCardState extends State<NotifyChannelsCard> {
                       onPressed: _busy
                           ? null
                           : () => _run(
-                              () =>
-                                  widget.api.notifyUnlink(channel.id, _client),
+                              (token) =>
+                                  widget.api.notifyUnlink(channel.id, token),
                             ),
-                      child: Text(s.notifyDisconnect),
+                      child: Text(s.isVi ? 'Hủy liên kết' : s.notifyDisconnect),
                     )
                   : FilledButton.tonal(
                       key: ValueKey('notify-on-${channel.id}'),
-                      onPressed: _busy
-                          ? null
-                          : () => _run(() async {
-                              await connectNotifyChannel(
-                                context,
-                                api: widget.api,
-                                client: _client,
-                                channel: channel,
-                              );
-                            }),
-                      child: Text(s.notifyConnect),
+                      onPressed: _busy ? null : () => _connect(channel),
+                      child: Text(s.isVi ? 'Liên kết Telegram' : s.notifyConnect),
                     ),
             ),
           if (anyLinked)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: OutlinedButton.icon(
-                key: const ValueKey('notify-test'),
-                onPressed: _busy
-                    ? null
-                    : () => _run(
-                        () => widget.api.notifyTest(_client),
-                        done: s.notifyTestSent,
-                      ),
-                icon: const Icon(Icons.outgoing_mail, size: 18),
-                label: Text(s.notifySendTest),
-              ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (channels
+                        .where((c) => c.id == 'telegram' && c.linked)
+                        .firstOrNull
+                        ?.botUrl
+                        .isNotEmpty ??
+                    false)
+                  FilledButton.tonalIcon(
+                    key: const ValueKey('notify-open-chat'),
+                    onPressed: _busy
+                        ? null
+                        : () => links.openExternalUrl(
+                            channels
+                                .firstWhere((c) => c.id == 'telegram')
+                                .botUrl,
+                          ),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                    label: Text(s.isVi ? 'Mở đoạn chat' : 'Open chat'),
+                  ),
+                OutlinedButton.icon(
+                  key: const ValueKey('notify-test'),
+                  onPressed: _busy
+                      ? null
+                      : () => _run(
+                          (token) => widget.api.notifyTest(token),
+                          done: s.notifyTestSent,
+                        ),
+                  icon: const Icon(Icons.outgoing_mail, size: 18),
+                  label: Text(s.notifySendTest),
+                ),
+              ],
             ),
         ],
       ],

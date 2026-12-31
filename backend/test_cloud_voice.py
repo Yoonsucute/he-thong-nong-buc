@@ -13,6 +13,7 @@ class CloudVoiceTests(unittest.TestCase):
     def setUp(self):
         cv._cache.clear()
         cv._edge_paused_until = 0.0
+        cv._stt_hits.clear()
         self.client = app.test_client()
         self.edge_calls = []
         self.piper_calls = []
@@ -124,8 +125,8 @@ class CloudVoiceTests(unittest.TestCase):
 
     def test_repeated_sentences_come_from_the_cache(self):
         for _ in range(3):
-            self.assertEqual(self.get(text="Mình đây! Bạn cần gì nào?").status_code, 200)
-        self.get(text="Mình đây! Bạn cần gì nào?", lang="en")
+            self.assertEqual(self.get(text="Xin chào bạn!").status_code, 200)
+        self.get(text="Xin chào bạn!", lang="en")
         self.assertEqual(len(self.edge_calls), 2)
 
     def test_cache_stays_small(self):
@@ -139,7 +140,7 @@ class CloudVoiceTests(unittest.TestCase):
         self.assertEqual(len(self.edge_calls), len(cv.WARM_UP))
         self.assertIn("Chào buổi tối! Mình là trợ lý AI HeatWatch. Bạn cần mình giúp gì nào? "
                       "Bạn cứ nói hoặc gõ chữ nhé.", [text for text, _ in self.edge_calls])
-        self.assertEqual(self.get(text="Mình đây! Bạn cần gì nào?").status_code, 200)
+        self.assertEqual(self.get(text="Xin chào bạn!").status_code, 200)
         self.assertEqual(len(self.edge_calls), len(cv.WARM_UP))
 
     def test_warm_up_stops_quietly_when_nothing_works(self):
@@ -156,6 +157,14 @@ class CloudVoiceTests(unittest.TestCase):
             self.assertIn("error", response.get_json())
         self.assertEqual(self.get(text="a" * 300).status_code, 200)
         self.assertEqual(len(self.edge_calls), 1)
+
+    def test_stt_rate_limited_per_ip(self):
+        with patch.dict(os.environ, {"STT_RATE_LIMIT": "2"}), \
+                patch.object(cv, "_transcribe_with_gemini", return_value="xin chào"):
+            r1 = self.client.post("/api/stt", data=b"audio-1", content_type="audio/mp4")
+            r2 = self.client.post("/api/stt", data=b"audio-2", content_type="audio/mp4")
+            r3 = self.client.post("/api/stt", data=b"audio-3", content_type="audio/mp4")
+        self.assertEqual((r1.status_code, r2.status_code, r3.status_code), (200, 200, 429))
 
 
 @unittest.skipUnless(cv.piper_available("vi"), "chưa tải giọng Piper (python backend/download_voice.py)")

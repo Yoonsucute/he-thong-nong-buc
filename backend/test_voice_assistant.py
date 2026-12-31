@@ -64,6 +64,22 @@ class RuleParserTests(unittest.TestCase):
         self.assertNotEqual(va.parse_rules("thời gian đi Huế bao lâu")["action"], "weather_at")
         self.assertNotEqual(va.parse_rules("thôi dẫn đường")["action"], "weather_at")
 
+    def test_calling_the_assistant_is_not_a_place(self):
+        # Người dùng báo 17/12: nói "Alo" thì trợ lý hỏi "tìm đường đến Alo hay xem thời tiết ở Alo?".
+        for text in ("Alo.", "alo alo", "Ê trợ lý", "trợ lý ơi", "Bạn có đó không?", "nghe rõ không"):
+            result = va.parse_rules(text)
+            self.assertEqual(result["action"], "answer", text)
+            self.assertEqual(result["awaiting"], "", text)
+            self.assertNotIn("Alo", result["reply"], text)
+        # Gọi rồi nói luôn việc cần làm thì vẫn làm việc đó.
+        self.check("Alo, tìm đường đến chợ Bến Thành", "rain_route", destination="chợ Bến Thành")
+
+    def test_small_talk_answers_without_the_model(self):
+        # Gemini lỗi mạng (17/12, 21:45) thì "Bạn ăn cơm chưa?" vẫn được đáp thân thiện, không nói "chưa hiểu".
+        for text in ("Bạn ăn cơm chưa?", "bạn có khỏe không", "bạn tên gì"):
+            reply = va.parse_rules(text)["reply"]
+            self.assertNotIn("chưa hiểu", reply, text)
+
     def test_short_question_with_a_place_asks_what_to_do(self):
         # "Đà Lạt thế nào" chưa rõ hỏi thời tiết hay muốn đi: hỏi lại, không tự đoán.
         self.check("Thủ Dầu Một thế nào", "answer", destination="Thủ Dầu Một", awaiting="intent")
@@ -114,7 +130,7 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/assistant", json={"text": "mở bản đồ"}).status_code, 429)
 
     def test_status(self):
-        self.assertEqual(self.client.get("/api/assistant/status").get_json(), {"ai": False})
+        self.assertEqual(self.client.get("/api/assistant/status").get_json(), {"ai": False, "provider": "rules"})
 
     def post_raw(self, data, content_type="application/json"):
         return self.client.post("/api/assistant", data=data, content_type=content_type)
@@ -183,7 +199,7 @@ class EndpointTests(unittest.TestCase):
             va._hits.clear()
 
 
-@patch.dict(os.environ, {"ASSISTANT_AI": "1", "ASSISTANT_MODEL": "claude-opus-5-5"})
+@patch.dict(os.environ, {"ASSISTANT_AI": "1", "ASSISTANT_MODEL": "claude-opus-5-5", "ASSISTANT_PROVIDER": "claude"})
 class ClaudeTests(unittest.TestCase):
     def setUp(self):
         self.client = app.test_client()
@@ -250,6 +266,22 @@ class ClaudeTests(unittest.TestCase):
         with self.use(boom):
             body = self.client.post("/api/assistant", json={"text": "mở cài đặt"}).get_json()
         self.assertEqual(body["source"], "rules")
+
+
+# Bộ test không bao giờ gọi mô hình thật, kể cả khi backend/.env đã có GEMINI_API_KEY.
+_no_real_ai = None
+
+
+def setUpModule():
+    global _no_real_ai
+    import os as _os
+    from unittest.mock import patch as _patch
+    _no_real_ai = _patch.dict(_os.environ, {"GEMINI_API_KEY": ""})
+    _no_real_ai.start()
+
+
+def tearDownModule():
+    _no_real_ai.stop()
 
 
 if __name__ == "__main__":

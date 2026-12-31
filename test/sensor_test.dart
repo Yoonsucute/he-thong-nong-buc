@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:he_thong_nong_buc/l10n/app_strings.dart';
 
 import 'package:he_thong_nong_buc/models/sensor.dart';
 
@@ -38,10 +39,15 @@ void main() {
   );
 
   test('classifies project warning boundaries consistently', () {
-    expect(warningLevel(31.9), 0);
-    expect(warningLevel(32), 1);
-    expect(warningLevel(37.9), 1);
-    expect(warningLevel(38), 2);
+    // Thang NOAA/National Weather Service: 27, 32, 41, 54 °C.
+    expect(warningLevel(26.9), 0);
+    expect(warningLevel(27), 1);
+    expect(warningLevel(31.9), 1);
+    expect(warningLevel(32), 2);
+    expect(warningLevel(40.9), 2);
+    expect(warningLevel(41), 3);
+    expect(warningLevel(53.9), 3);
+    expect(warningLevel(54), 4);
     expect(warningLevel(null), -1);
   });
 
@@ -235,4 +241,29 @@ void main() {
       expect(row.createdAt!.toUtc(), DateTime.utc(2026, 10, 29, 3, 5));
     },
   );
+
+  test('simulated station never claims a GPS module or satellites', () {
+    // Trạm mô phỏng gửi location_source "gps" và số vệ tinh giả lập: không được
+    // hiện "GPS ATGM336H · 20 vệ tinh" như trạm có module GPS thật.
+    final station = Station.fromJson({
+      'device_id': 'ESP32_11',
+      'is_virtual': true,
+      'is_online': true,
+      'latitude': 10.98,
+      'longitude': 106.68,
+      'location_source': 'gps',
+      'satellites': 20,
+      'gps_valid': true,
+      'location_updated_at': DateTime.now().toIso8601String(),
+      'last_seen': DateTime.now().toIso8601String(),
+    });
+    expect(station.locationDescription, startsWith('Vị trí mô phỏng'));
+    expect(station.locationDescription, isNot(contains('GPS')));
+    expect(station.locationDescription, isNot(contains('vệ tinh')));
+    const en = AppStrings(AppLanguage.en);
+    final english = en.stationLocationDescription(station);
+    expect(english, startsWith('Simulated location'));
+    expect(english, isNot(contains('GPS')));
+    expect(english, isNot(contains('satellites')));
+  });
 }

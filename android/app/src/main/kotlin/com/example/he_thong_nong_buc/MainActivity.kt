@@ -9,29 +9,46 @@ import android.net.Uri
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
+import androidx.core.content.FileProvider
+import java.io.File
+import java.io.FileInputStream
+import java.security.MessageDigest
 import com.google.android.gms.common.api.ResolvableApiException
-import com.google.android.gms.location.CurrentLocationRequest
+import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.LocationSettingsRequest
 import com.google.android.gms.location.Priority
-import com.google.android.gms.tasks.CancellationTokenSource
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private companion object {
+        const val GOOD_ACCURACY_M = 15f
+        const val REFINE_MS = 15000L
+        const val QUICK_REFINE_MS = 2000L
+        const val LAST_WAIT_MS = 7000L
+        const val MAX_FIX_AGE_MS = 10000L
+    }
     private val permissionCode = 4201
     private val settingsCode = 4202
     private val handler = Handler(Looper.getMainLooper())
     private val preferences by lazy { getSharedPreferences("location_flow", MODE_PRIVATE) }
     private var pending: MethodChannel.Result? = null
-    private var cancellation: CancellationTokenSource? = null
+    private var acquiring = false
+    private var refineOver = false
+    private var refineMs = REFINE_MS
+    private var bestFix: Location? = null
+    private var fusedCallback: LocationCallback? = null
     private var deadline: Runnable? = null
     private var platformListener: LocationListener? = null
     private val locationManager by lazy { getSystemService(LOCATION_SERVICE) as LocationManager }
@@ -46,6 +63,7 @@ class MainActivity : FlutterActivity() {
                             result.success(mapOf("status" to "busy"))
                         } else {
                             val automatic = call.argument<Boolean>("automatic") == true
+                            refineMs = if (call.argument<Boolean>("quick") == true) QUICK_REFINE_MS else REFINE_MS
                             // Remember only dismissal, never coordinates. A deferred
                             // launch may silently locate if permission/settings were
                             // subsequently enabled, but it never reopens a dialog.
@@ -56,7 +74,7 @@ class MainActivity : FlutterActivity() {
                                 } else result.success(mapOf("status" to "deferred"))
                             } else {
                                 pending = result
-                                ensurePermission()
+                                ensurePermission(automatic)
                             }
                         }
                     }
@@ -72,13 +90,30 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "openUrl" -> result.success(openUrl(call.argument<String>("url")))
                     "startNavigation" -> result.success(
-                        startNavigation(call.argument<String>("title") ?: "HeatWatch", call.argument<String>("text") ?: ""))
+                        startNavigation(
+                            call.argument<String>("title") ?: "HeatWatch",
+                            call.argument<String>("text") ?: "",
+                            call.argument<Int>("progress") ?: 0,
+                            call.argument<String>("stopLabel") ?: "THOÁT DẪN ĐƯỜNG",
+                        )
+                    )
                     "updateNavigation" -> {
                         NavigationService.instance?.update(
-                            call.argument<String>("title") ?: "HeatWatch", call.argument<String>("text") ?: "")
+                            call.argument<String>("title") ?: "HeatWatch",
+                            call.argument<String>("text") ?: "",
+                            call.argument<Int>("progress") ?: 0,
+                            call.argument<String>("stopLabel") ?: "THOÁT DẪN ĐƯỜNG",
+                        )
                         result.success(null)
                     }
                     "stopNavigation" -> { stopNavigation(); result.success(null) }
+                    "getAppVersion" -> result.success(getAppVersionInfo())
+                    "installApk" -> result.success(
+                        installApk(
+                            call.argument<String>("path") ?: "",
+                            call.argument<String>("sha256") ?: "",
+                        )
+                    )
                     else -> result.notImplemented()
                 }
             }
@@ -88,6 +123,9 @@ class MainActivity : FlutterActivity() {
                     NavigationService.listener = { location ->
                         events.success(mapOf("latitude" to location.latitude, "longitude" to location.longitude,
                             "accuracy" to location.accuracy.toDouble(), "timestamp" to location.time))
+                    }
+                    NavigationService.onStopRequested = {
+                        handler.post { events.success(mapOf("action" to "stop")) }
                     }
                 }
                 override fun onCancel(arguments: Any?) { stopNavigation() }
@@ -104,14 +142,16 @@ class MainActivity : FlutterActivity() {
     }
 
     /** Bật dịch vụ dẫn đường nền; gọi khi người dùng bấm bắt đầu (app đang mở). */
-    private fun startNavigation(title: String, text: String): Boolean {
+    private fun startNavigation(title: String, text: String, progress: Int = 0, stopLabel: String = "THOÁT DẪN ĐƯỜNG"): Boolean {
         if (!hasPermission()) return false
         val intent = Intent(this, NavigationService::class.java)
             .putExtra(NavigationService.EXTRA_TITLE, title)
             .putExtra(NavigationService.EXTRA_TEXT, text)
+            .putExtra(NavigationService.EXTRA_PROGRESS, progress)
+            .putExtra(NavigationService.EXTRA_STOP_LABEL, stopLabel)
         return try {
             if (NavigationService.instance != null) {
-                NavigationService.instance?.update(title, text)
+                NavigationService.instance?.update(title, text, progress, stopLabel)
             } else if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(intent)
             else startService(intent)
             true
@@ -123,8 +163,80 @@ class MainActivity : FlutterActivity() {
 
     private fun stopNavigation() {
         NavigationService.listener = null
+        NavigationService.onStopRequested = null
         stopService(Intent(this, NavigationService::class.java))
     }
+
+    /** Trả về versionName và versionCode hiện tại của ứng dụng trên Android. */
+    private fun getAppVersionInfo(): Map<String, Any> {
+        return try {
+            val info = if (Build.VERSION.SDK_INT >= 33) {
+                packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(packageName, 0)
+            }
+            val build = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+            mapOf("version" to (info.versionName ?: "1.0.0"), "build" to build.toInt())
+        } catch (_: Exception) {
+            mapOf("version" to "1.0.0", "build" to 1)
+        }
+    }
+
+    private fun sha256Of(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** Kiểm tra toàn vẹn SHA-256 và mở trình cài đặt đè APK (giữ nguyên dữ liệu app). */
+    private fun installApk(path: String, expectedSha256: String): Map<String, Any> {
+        if (path.isBlank()) return mapOf("status" to "error", "message" to "Đường dẫn APK trống.")
+        val file = File(path)
+        if (!file.isFile) return mapOf("status" to "error", "message" to "Không tìm thấy tệp APK đã tải.")
+        if (expectedSha256.isNotBlank()) {
+            val actual = try { sha256Of(file) } catch (_: Exception) { "" }
+            if (!actual.equals(expectedSha256.trim(), ignoreCase = true)) {
+                file.delete()
+                return mapOf("status" to "checksum_mismatch", "message" to "Tệp cập nhật bị lỗi khi tải (sai SHA-256).")
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            val permIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:$packageName"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try { startActivity(permIntent) } catch (_: Exception) {}
+            return mapOf(
+                "status" to "permission_needed",
+                "message" to "Hãy bật quyền 'Cài đặt ứng dụng không xác định' cho HeatWatch rồi bấm Cài đặt lại.",
+            )
+        }
+        return try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(intent)
+            mapOf("status" to "launched")
+        } catch (err: Exception) {
+            mapOf("status" to "error", "message" to "Không mở được trình cài đặt: ${err.message}")
+        }
+    }
+
+    private fun hasPrecisePermission() =
+        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     private fun hasPermission() = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
         checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -140,8 +252,10 @@ class MainActivity : FlutterActivity() {
         pending = null
         deadline?.let { handler.removeCallbacks(it) }
         deadline = null
-        cancellation?.cancel()
-        cancellation = null
+        acquiring = false
+        bestFix = null
+        fusedCallback?.let { LocationServices.getFusedLocationProviderClient(this).removeLocationUpdates(it) }
+        fusedCallback = null
         platformListener?.let {
             try { locationManager.removeUpdates(it) } catch (_: SecurityException) { }
         }
@@ -154,9 +268,16 @@ class MainActivity : FlutterActivity() {
         finish(status)
     }
 
-    private fun ensurePermission() {
+    private fun ensurePermission(automatic: Boolean) {
         if (hasPermission()) {
             preferences.edit().putBoolean("permanent_denial", false).apply()
+            // Chỉ có quyền "Vị trí gần đúng" (lệch khoảng 2 km): xin đổi sang chính
+            // xác. Tự định vị lúc mở app chỉ hỏi một lần; bấm Định vị tôi thì hỏi lại.
+            if (!hasPrecisePermission() && (!automatic || !preferences.getBoolean("precise_asked", false))) {
+                preferences.edit().putBoolean("precise_asked", true).apply()
+                requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), permissionCode)
+                return
+            }
             ensureSettings(); return
         }
         // Persist only an observed permanent denial. A one-time permission can
@@ -208,55 +329,82 @@ class MainActivity : FlutterActivity() {
         if (!hasPermission()) { dismissed("permission_denied"); return }
         if (!deviceLocationEnabled()) { dismissed("services_declined"); return }
         preferences.edit().putBoolean("dismissed", false).putBoolean("permanent_denial", false).apply()
-        val token = CancellationTokenSource()
-        cancellation = token
-        val timeout = Runnable { if (cancellation === token) finish("timeout") }
+        acquiring = true
+        bestFix = null
+        refineOver = false
+        val timeout = Runnable {
+            // Hết giờ chờ: trả tọa độ tốt nhất đã nhận; chưa có thì chờ thêm tới hạn cuối.
+            val best = bestFix
+            refineOver = true
+            if (best != null) deliverFix(best) else {
+                val last = Runnable { finish("timeout") }
+                deadline = last
+                handler.postDelayed(last, LAST_WAIT_MS)
+            }
+        }
         deadline = timeout
-        handler.postDelayed(timeout, 22000)
-        // A single framework fix also works on emulators/devices where the
-        // Play-services fused provider has no fresh fix. Both stop on first
-        // result, timeout or onStop; neither is background tracking.
-        platformFix(token)
-        val request = CurrentLocationRequest.Builder().setPriority(Priority.PRIORITY_HIGH_ACCURACY)
-            .setMaxUpdateAgeMillis(0).setDurationMillis(20000).build()
+        handler.postDelayed(timeout, refineMs)
+        // Tọa độ đầu tiên thường tính từ Wi-Fi/trạm sóng, lệch hàng trăm mét. Nghe
+        // liên tục cả hai nguồn trong vài giây để GPS kịp khóa rồi mới trả kết quả.
+        // Dừng khi đủ chính xác, hết giờ hoặc rời app; không theo dõi nền.
+        platformFix()
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
+            .setMinUpdateIntervalMillis(500L).setMaxUpdateAgeMillis(0L).build()
+        val callback = object : LocationCallback() {
+            override fun onLocationResult(result: LocationResult) {
+                if (fusedCallback === this) result.locations.forEach { offerFix(it) }
+            }
+        }
+        fusedCallback = callback
         try {
-            LocationServices.getFusedLocationProviderClient(this).getCurrentLocation(request, token.token)
-                .addOnSuccessListener { location ->
-                    if (pending == null || cancellation !== token) return@addOnSuccessListener
-                    if (location != null) deliverFix(location)
-                }.addOnFailureListener { error ->
-                    android.util.Log.w("HeatWatchLocation", "Fused current fix unavailable; waiting for one framework fix", error)
-                    // The framework one-shot request remains bounded by deadline.
+            LocationServices.getFusedLocationProviderClient(this)
+                .requestLocationUpdates(request, callback, Looper.getMainLooper())
+                .addOnFailureListener { error ->
+                    android.util.Log.w("HeatWatchLocation", "Fused updates unavailable; waiting for framework fixes", error)
                 }
         } catch (_: SecurityException) { dismissed("permission_denied") }
     }
 
+    /** Giữ tọa độ có sai số nhỏ nhất; đủ chính xác thì trả ngay. */
+    private fun offerFix(location: Location) {
+        if (pending == null || !acquiring || !location.hasAccuracy()) return
+        val ageMs = (SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos) / 1_000_000L
+        if (ageMs > MAX_FIX_AGE_MS) return
+        val best = bestFix
+        if (best == null || location.accuracy <= best.accuracy) bestFix = location
+        // Quyền "gần đúng": chờ thêm cũng không chính xác hơn.
+        if (location.accuracy <= GOOD_ACCURACY_M || !hasPrecisePermission()) deliverFix(bestFix ?: location)
+        // Đã qua thời gian chờ GPS mà giờ mới có tọa độ đầu tiên: trả luôn.
+        else if (refineOver) deliverFix(bestFix ?: location)
+    }
+
     private fun deliverFix(location: Location) {
         finish("success", mapOf("latitude" to location.latitude, "longitude" to location.longitude,
-            "accuracy" to location.accuracy.toDouble(), "timestamp" to location.time))
+            "accuracy" to location.accuracy.toDouble(), "timestamp" to location.time,
+            "precise" to hasPrecisePermission()))
     }
 
     @Suppress("MissingPermission", "DEPRECATION")
-    private fun platformFix(token: CancellationTokenSource) {
-        val provider = if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED &&
+    private fun platformFix() {
+        val provider = if (hasPrecisePermission() &&
             locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) LocationManager.GPS_PROVIDER else LocationManager.NETWORK_PROVIDER
         if (!locationManager.isProviderEnabled(provider)) return
         val listener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
-                if (pending != null && cancellation === token) deliverFix(location)
+                if (platformListener === this) offerFix(location)
             }
             override fun onProviderDisabled(provider: String) { }
             override fun onProviderEnabled(provider: String) { }
             override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) { }
         }
         platformListener = listener
-        try { locationManager.requestSingleUpdate(provider, listener, Looper.getMainLooper()) }
+        try { locationManager.requestLocationUpdates(provider, 1000L, 0f, listener, Looper.getMainLooper()) }
         catch (_: Exception) { platformListener = null }
     }
 
     override fun onStop() {
         // No location acquisition while the application is in the background.
-        if (cancellation != null) finish("interrupted")
+        if (acquiring) finish("interrupted")
         super.onStop()
     }
 

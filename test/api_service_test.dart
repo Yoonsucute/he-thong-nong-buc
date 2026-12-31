@@ -223,7 +223,9 @@ void main() {
       ),
     );
     expect(
-      problemInEnglish('Máy chủ phản hồi quá lâu. Vui lòng thử lại sau ít phút.'),
+      problemInEnglish(
+        'Máy chủ phản hồi quá lâu. Vui lòng thử lại sau ít phút.',
+      ),
       contains('taking too long'),
     );
   });

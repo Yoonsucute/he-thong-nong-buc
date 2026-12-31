@@ -14,10 +14,10 @@ from .app import app
 from .test_rain_routes import encode
 
 NAV = {"nav": {"active": True, "destination": "chợ Bến Thành", "remaining_km": 3.46, "remaining_min": 12.4,
-               "next": "Rẽ phải vào Lê Lợi", "next_m": 230, "rain_ahead": 62, "heat_ahead": 38, "off_route": False}}
+               "next": "Rẽ phải vào Lê Lợi", "next_m": 230, "rain_note": "Trạm 01 gần tuyến đang ghi nhận có mưa (đo lúc 10:05).", "heat_ahead": 38,
+               "off_route": False}}
 OFF_ROUTE = {"nav": dict(NAV["nav"], off_route=True)}
-ROUTE = {"route": {"destination": "chợ Bến Thành", "distance_km": 5.2, "duration_min": 18, "peak_rain": 42,
-                   "peak_heat": 36}}
+ROUTE = {"route": {"destination": "chợ Bến Thành", "distance_km": 5.2, "duration_min": 18, "peak_heat": 36}}
 ASK_DEST = {"awaiting": "destination"}
 ASK_START = dict(ROUTE, awaiting="confirm_nav")
 NONE = {}
@@ -58,7 +58,7 @@ DIALOG = [
     (NAV, "how far is it", "answer", "3.5 km", ""),
     (NAV, "rẽ đâu", "answer", "230 mét nữa, rẽ phải vào Lê Lợi", ""),
     (NAV, "tiếp theo đi thế nào", "answer", "rẽ phải vào Lê Lợi", ""),
-    (NAV, "phía trước có mưa không", "answer", "62%", ""),
+    (NAV, "phía trước có mưa không", "answer", "Trạm 01 gần tuyến đang ghi nhận có mưa", ""),
     (NAV, "trên đường có nóng không", "answer", "38 độ", ""),
     (NAV, "tôi có đi đúng đường không", "answer", "đúng tuyến", ""),
     (OFF_ROUTE, "tôi có đi đúng đường không", "reroute", "lệch", ""),
@@ -85,7 +85,7 @@ DIALOG = [
     (ROUTE, "dẫn đường đi", "nav_start", "", ""),
     (ROUTE, "còn bao xa", "answer", "5,2 km", "confirm_nav"),
     (ROUTE, "rẽ đâu", "answer", "bắt đầu", "confirm_nav"),
-    (ROUTE, "trên đường có mưa không", "answer", "42%", ""),
+    (ROUTE, "trên đường có mưa không", "answer", "Chưa có trạm đo thật gần tuyến báo mưa", ""),
     (ROUTE, "tìm đường khác", "reroute", "", ""),
     (ROUTE, "dừng dẫn đường", "answer", "không dẫn đường", ""),
     # Chưa có tuyến
@@ -178,7 +178,8 @@ class DialogTests(unittest.TestCase):
         result = va.parse_rules("rẽ đâu", {"nav": {"active": True}})
         self.assertIn("sắp đến nơi", result["reply"])
         result = va.parse_rules("phía trước có mưa không", {"nav": {"active": True}})
-        self.assertIn("chưa có dự báo mưa", result["reply"])
+        self.assertIn("Chưa có trạm đo thật gần tuyến báo mưa", result["reply"])
+        self.assertNotIn("dự báo mưa", result["reply"])
         result = va.parse_rules("còn bao xa", {"nav": {"active": True, "remaining_km": 0.02}})
         self.assertIn("đến nơi rồi", result["reply"])
 
@@ -219,3 +220,19 @@ class DialogEndpointTests(unittest.TestCase):
         self.assertEqual(va._validated(dict(base, action="reroute"))["action"], "reroute")
         self.assertIn("awaiting", va.OUTPUT_SCHEMA["required"])
         self.assertIn("nav_start", va.OUTPUT_SCHEMA["properties"]["action"]["enum"])
+
+
+# Bộ test không bao giờ gọi mô hình thật, kể cả khi backend/.env đã có GEMINI_API_KEY.
+_no_real_ai = None
+
+
+def setUpModule():
+    global _no_real_ai
+    import os as _os
+    from unittest.mock import patch as _patch
+    _no_real_ai = _patch.dict(_os.environ, {"GEMINI_API_KEY": ""})
+    _no_real_ai.start()
+
+
+def tearDownModule():
+    _no_real_ai.stop()

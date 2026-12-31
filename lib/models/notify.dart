@@ -6,6 +6,7 @@ class NotifyChannel {
     required this.available,
     required this.linked,
     this.linkedName = '',
+    this.botUrl = '',
   });
 
   factory NotifyChannel.fromJson(Map<String, dynamic> json) => NotifyChannel(
@@ -14,6 +15,7 @@ class NotifyChannel {
     available: json['available'] == true,
     linked: json['linked'] == true,
     linkedName: json['linked_name'] is String ? json['linked_name'] : '',
+    botUrl: json['bot_url'] is String ? json['bot_url'] : '',
   );
 
   final String id, name;
@@ -24,41 +26,53 @@ class NotifyChannel {
   /// Máy này đã nhận cảnh báo qua kênh này.
   final bool linked;
   final String linkedName;
+  final String botUrl;
 }
 
-/// Mã 6 số để gửi cho bot.
+/// Yêu cầu liên kết Telegram (`link_token` mở bot `t.me/<bot>?start=<link_token>`).
 class NotifyLink {
   const NotifyLink({
     required this.channel,
-    required this.code,
+    required this.linkToken,
     this.url,
     this.bot = '',
     this.expiresIn = const Duration(minutes: 10),
+    this.resendCooldown = 60,
+    this.codeResent = false,
   });
 
   static NotifyLink? tryParse(Map<String, dynamic> json) {
+    final linkToken = json['link_token'];
     final code = json['code'];
+    final String? token = linkToken is String && linkToken.isNotEmpty
+        ? linkToken
+        : (code is String && RegExp(r'^\d{6}$').hasMatch(code) ? code : null);
     final channel = json['channel'];
-    if (code is! String || !RegExp(r'^\d{6}$').hasMatch(code)) return null;
+    if (token == null) return null;
     if (channel is! String || channel.isEmpty) return null;
     final url = json['url'];
     final seconds = json['expires_in'];
+    final cooldown = json['resend_cooldown'];
     return NotifyLink(
       channel: channel,
-      code: code,
+      linkToken: token,
       url: url is String && url.startsWith('https://') ? url : null,
       bot: json['bot'] is String ? json['bot'] : '',
       expiresIn: Duration(
         seconds: seconds is num && seconds > 0 ? seconds.toInt() : 600,
       ),
+      resendCooldown: cooldown is num && cooldown > 0 ? cooldown.toInt() : 60,
+      codeResent: json['code_resent'] == true,
     );
   }
 
-  final String channel, code, bot;
+  final String channel, linkToken, bot;
 
-  /// Đường dẫn mở chat với bot (Telegram tự gửi mã khi bấm Bắt đầu).
+  /// Đường dẫn mở chat với bot (`t.me/<bot>?start=<link_token>`).
   final String? url;
   final Duration expiresIn;
+  final int resendCooldown;
+  final bool codeResent;
 }
 
 class NotifyLinkStatus {

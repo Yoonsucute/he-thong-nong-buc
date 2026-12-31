@@ -31,7 +31,8 @@ class BackgroundAlerts {
   static bool get supported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
-  /// Gọi 1 lần khi mở app: đăng ký tác vụ nền và xin quyền thông báo.
+  /// Gọi 1 lần khi mở app: đăng ký tác vụ nền (quyền thông báo xin tuần tự
+  /// trong DashboardScreen để không đè lên hộp xin quyền vị trí / micro).
   static Future<void> setup() async {
     if (!supported) return;
     try {
@@ -39,7 +40,6 @@ class BackgroundAlerts {
       final prefs = await SharedPreferences.getInstance();
       if (prefs.getBool(enabledKey) ?? true) {
         await _register();
-        await _requestPermission();
       }
     } catch (error) {
       debugPrint('Không bật được thông báo nền: $error');
@@ -57,7 +57,7 @@ class BackgroundAlerts {
     if (!supported) return;
     if (enabled) {
       await _register();
-      await _requestPermission();
+      await requestPermission();
     } else {
       await Workmanager().cancelByUniqueName(_taskName);
     }
@@ -73,7 +73,8 @@ class BackgroundAlerts {
     final value = prefs.getString(serverUrlKey);
     if (value == null) return null;
     try {
-      return ApiService.normalizeUrl(value);
+      final url = ApiService.normalizeUrl(value);
+      return ApiService.isRetiredUrl(url) ? null : url;
     } on ApiException {
       return null;
     }
@@ -87,13 +88,16 @@ class BackgroundAlerts {
     existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
   );
 
-  static Future<void> _requestPermission() async {
-    final plugin = await _plugin();
-    await plugin
-        .resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin
-        >()
-        ?.requestNotificationsPermission();
+  static Future<void> requestPermission() async {
+    if (!supported) return;
+    try {
+      final plugin = await _plugin();
+      await plugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >()
+          ?.requestNotificationsPermission();
+    } catch (_) {}
   }
 
   static Future<FlutterLocalNotificationsPlugin> _plugin() async {
@@ -106,11 +110,23 @@ class BackgroundAlerts {
     return plugin;
   }
 
+  /// Địa chỉ chỉ vào được trong mạng nội bộ (Wi-Fi nhà).
+  static bool isLanAddress(String url) {
+    final host = Uri.tryParse(url)?.host ?? '';
+    return RegExp(
+      r'^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|localhost$)',
+    ).hasMatch(host);
+  }
+
   /// Chạy trong tác vụ nền: kiểm tra cảnh báo và hiện thông báo nếu cần.
   static Future<void> runCheck() async {
     final prefs = await SharedPreferences.getInstance();
     if (!(prefs.getBool(enabledKey) ?? true)) return;
-    final url = prefs.getString(serverUrlKey);
+    var url = prefs.getString(serverUrlKey);
+    // Địa chỉ trong mạng nhà (192.168.x...) đã lưu từ bản cũ: ra ngoài không vào
+    // được, nên bản phát hành dùng link công khai mặc định.
+    if (kReleaseMode && url != null && isLanAddress(url)) url = null;
+    if (url != null && ApiService.isRetiredUrl(url)) url = null;
     final api = ApiService(baseUrl: url);
     try {
       final results = await Future.wait<Object>([api.alerts(), api.devices()]);
@@ -190,7 +206,11 @@ AlertDecision decideNotification({
   final newestByDevice = <String, Reading>{};
   for (final a in alerts) {
     final at = a.createdAt;
-    if (a.level < 1 || at == null || virtualIds.contains(a.deviceId)) continue;
+    if (a.level < kAlertLevel ||
+        at == null ||
+        virtualIds.contains(a.deviceId)) {
+      continue;
+    }
     final age = now.difference(at);
     if (age.isNegative && age.abs() > const Duration(minutes: 5)) continue;
     if (age > BackgroundAlerts.recentWindow) continue;
@@ -222,12 +242,14 @@ AlertDecision decideNotification({
   final others = ranked.length - 1;
   final String title, body;
   if (english) {
-    title = level >= 2 ? 'Dangerous heat' : 'Heat caution';
+    title = level >= kDangerLevel ? 'Dangerous heat' : 'Heat: extreme caution';
     body =
         '$name: heat index $hi °C'
         '${others > 0 ? ' · $others more station${others > 1 ? 's' : ''}' : ''}';
   } else {
-    title = level >= 2 ? 'Nóng bức nguy hiểm' : 'Cảnh báo nóng bức';
+    title = level >= kDangerLevel
+        ? 'Nóng bức nguy hiểm'
+        : 'Nóng bức: rất thận trọng';
     body =
         '$name: chỉ số nóng ${hi.replaceAll('.', ',')} °C'
         '${others > 0 ? ' · thêm $others trạm' : ''}';
