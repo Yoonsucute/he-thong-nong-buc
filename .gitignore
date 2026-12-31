@@ -62,3 +62,6 @@ backend/ml/phu_hoa_tdm_45d.csv
 assets/models/*.zip
 # Bản sao mã nguồn thư viện vosk_flutter_fixed (CHUAN_BI_VOSK.bat chép từ pub cache)
 _vosk_src/
+
+# Phieu theo doi tien do co so dien thoai: chi giu tren may
+bao_ve_do_an/BM05_*
