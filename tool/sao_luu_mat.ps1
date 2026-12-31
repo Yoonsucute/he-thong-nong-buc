@@ -9,6 +9,7 @@ param(
     [string]$Output = (Join-Path (Split-Path -Parent $PSScriptRoot) 'sao_luu\heatwatch_du_lieu_mat.7z'),
     [securestring]$Password
 )
+$typedByHand = -not $Password
 
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
@@ -31,6 +32,10 @@ $plain = ConvertTo-PlainText $Password
 # ASCII only, so 7-Zip reads the piped password exactly as a person would type it.
 if ($plain -cnotmatch '^[\x21-\x7E]{12,}$') { throw 'Mat khau phai tu 12 ky tu, khong dau va khong co khoang trang.' }
 $OutputEncoding = New-Object System.Text.ASCIIEncoding
+# In a UTF-8 console, Windows PowerShell puts a hidden BOM before piped text, which
+# would become part of the password. An ASCII console input encoding has no BOM.
+$previousInputEncoding = [Console]::InputEncoding
+[Console]::InputEncoding = New-Object System.Text.ASCIIEncoding
 
 function Test-Database {
     [bool](Get-NetTCPConnection -LocalPort 3307 -State Listen -ErrorAction SilentlyContinue)
@@ -70,9 +75,16 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'The archive could not be opened again.' }
     & $sevenZip l '-pkiem-tra-sai-mat-khau' -bso0 -bse0 -bsp0 $partial
     if ($LASTEXITCODE -eq 0) { throw 'The archive is not encrypted.' }
+    if ($typedByHand) {
+        # Real check: 7-Zip reads this one straight from the keyboard, as it will on restore.
+        Write-Host 'Go mat khau lan cuoi de thu mo file (go vao se KHONG hien gi):'
+        & $sevenZip t $partial
+        if ($LASTEXITCODE -ne 0) { throw 'Khong mo duoc file bang mat khau vua go. File cu van giu nguyen, hay chay lai.' }
+    }
     Move-Item -LiteralPath $partial -Destination $Output -Force
     Write-Host ('Xong: {0} ({1:N1} MB)' -f $Output, ((Get-Item -LiteralPath $Output).Length / 1MB))
 } finally {
+    [Console]::InputEncoding = $previousInputEncoding
     Remove-Item Env:MYSQL_PWD -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial }
     if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }

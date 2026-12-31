@@ -1,6 +1,6 @@
 # Tiến độ dự án HeatWatch
 
-Cập nhật: 31/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md) (báo cáo cũ 05/12 đã lưu trữ ở [docs_archive/BAO_CAO_TINH_TRANG.md](docs_archive/BAO_CAO_TINH_TRANG.md)). Dựa trên mã nguồn hiện tại và cấu hình `backend/.env` trên máy phát triển.
+Cập nhật: 01/01/2027. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md) (báo cáo cũ 05/12 đã lưu trữ ở [docs_archive/BAO_CAO_TINH_TRANG.md](docs_archive/BAO_CAO_TINH_TRANG.md)). Dựa trên mã nguồn hiện tại và cấu hình `backend/.env` trên máy phát triển.
 
 ## ✅ Đã làm được
 
@@ -12,6 +12,7 @@ Cập nhật: 31/12/2026. Bảng tổng hợp tích xanh/đỏ: [PROJECT_HANDOFF
 - [x] Collaborators trên GitHub: 0 người, chỉ chủ repo sửa được.
 - [x] Gộp vào `main`; bỏ phiếu BM05 khỏi lịch sử hai nhánh; đã gửi phiếu nhờ GitHub Support xóa bản lưu ở commit cũ.
 - [ ] Chờ GitHub Support trả lời qua email, rồi kiểm tra đường dẫn commit cũ đã báo 404.
+- [x] (01/01/2027) File khóa đầu tiên không mở được: Terminal UTF-8 làm PowerShell chèn BOM ẩn vào mật khẩu. Đã sửa `tool/sao_luu_mat.ps1` (thêm bước gõ tay mở thử) và tạo lại file, người dùng đã mở thử đạt.
 - [x] Trước khi cài lại Win: chép khóa ký app, BM05, APK b16, tài liệu ngoài repo ra USB `HeatWatch_SAO_LUU_2026-12-31` (cách khôi phục trong `DOC_TRUOC.txt`).
 
 ### Video demo nộp trường (kiểm tra 19–20/12/2026)
